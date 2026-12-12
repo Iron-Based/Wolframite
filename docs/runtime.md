@@ -5,7 +5,8 @@ undefined `wfr_std_*` symbols for runtime calls; Ferro resolves them against the
 archive in `zig-out/lib` (`wfr_std.lib` for Windows, `libwfr_std.a` for Linux).
 
 The implementation lives in `libs/std/src`. This document is the stable program-facing
-contract for allocation, memory operations, standard I/O, and process exit.
+contract for allocation, memory operations, standard I/O, filesystem access, and process
+exit.
 
 ## Calling convention and representation
 
@@ -140,6 +141,48 @@ than being silently redirected.
   request, and returns `-1` on an OS error. Interrupted transfers are retried.
 - For nonzero lengths, the supplied range must be valid for reading (`write`) or writing
   (`read`). The runtime does not add NUL terminators or interpret the bytes as text.
+
+### Filesystem
+
+```wfr
+extern fn wfr_std_file_read(path: String, dst: String) -> i64
+extern fn wfr_std_file_write(path: String, data: String) -> i64
+extern fn wfr_std_file_exists(path: String) -> i32
+extern fn wfr_std_file_delete(path: String) -> i64
+```
+
+Paths are UTF-8 byte strings (a `String`); Windows converts them to UTF-16 for the wide
+kernel32 APIs, and paths longer than 4096 bytes report a generic error. New files are
+created with mode `0644` on Linux. Like the descriptor I/O above, no libc is involved:
+Linux uses `openat`/`read`/`write`/`faccessat`/`unlinkat`, Windows uses `CreateFileW` +
+`ReadFile`/`WriteFile`/`GetFileAttributesW`/`DeleteFileW` + `CloseHandle`.
+
+Fallible filesystem operations return an `i64`: a nonnegative result on success, or one
+of these negative codes on failure:
+
+| Code | Meaning |
+|---|---|
+| `-1` | generic I/O error (OS refused, read/write failed, path too long or not valid UTF-8) |
+| `-2` | path does not exist (`ENOENT`; `ERROR_FILE_NOT_FOUND`/`ERROR_PATH_NOT_FOUND`) |
+| `-3` | permission denied (`EACCES`/`EPERM`; `ERROR_ACCESS_DENIED`) |
+| `-4` | buffer too small — `wfr_std_file_read` only: the file is larger than `dst.len` |
+
+- `wfr_std_file_read(path, dst)` slurps the file at `path` into the caller's buffer `dst`
+  (capacity `dst.len`) and returns the byte count. A file larger than `dst.len` fills the
+  buffer but returns `-4` (detected by a one-byte probe read after a full buffer), so the
+  caller can grow its buffer and retry. A zero-length or empty destination returns `0`
+  only for an empty file. `dst` is a caller-owned buffer — typically allocated in the
+  active region, so the bytes live until that region resets.
+- `wfr_std_file_write(path, data)` creates or truncates the file at `path` and writes all
+  of `data`, returning the byte count (`0` for empty input, which still creates the file).
+- `wfr_std_file_exists(path)` returns `1` when the path exists and can be queried, `0`
+  otherwise — any failure (missing path, unreadable parent, overlong path) reports `0`.
+- `wfr_std_file_delete(path)` removes the file, returning `1` on success or a negative
+  code (`-2` for a missing path, `-3` when the directory denies the removal).
+
+Handles are closed before every entry point returns; partial writes report `-1`. These
+entry points are not in the prelude — declare them explicitly with `extern fn`, like the
+allocation hooks. `examples/file_io.wfr` exercises the whole contract end to end.
 
 ### Process exit
 

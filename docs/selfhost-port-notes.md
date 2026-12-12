@@ -221,6 +221,7 @@ noted. Multi-file programs list their entry and imported modules.
 | `enums.wfr` | — | H1–H7 | |
 | `error_propagation.wfr` | — | H1–H7 | |
 | `externs.wfr` | — | H1–H7 | links `wfr_std_*` externs |
+| `file_io.wfr` | — | H1–H7 | filesystem contract (`wfr_std_file_*`); H7 output is `file_io ok\n`, exit 0; writes and deletes `zig-out/file_io_example.tmp` |
 | `functions.wfr` | — | H1–H7 | |
 | `generics.wfr` | — | H1–H7 | |
 | `globals.wfr` | — | H1–H7 | |
@@ -272,7 +273,7 @@ noted. Multi-file programs list their entry and imported modules.
 | `examples/smeltfile` | ore-level (outside the compiler harness) | `ore smelt` manifest fixture; covered by ore tests |
 | `docs/syntax.md` marked examples (26 `wfr`/`wfr-body`/`wfr-imports` fences) | H1–H7 | extracted by `compiler/doc_conformance.zig` into synthetic corpus files; currently enforced through IR verification + object emission |
 | `docs/semantics.md` marked examples (1 `wfr` fence) | H1–H7 | same extraction path |
-| `docs/runtime.md` `wfr` fences (5) | not currently wired | present in the doc but not scanned by `compiler/doc_conformance.zig`; decide at harness bring-up whether they join the conformance corpus |
+| `docs/runtime.md` `wfr` fences (6) | not currently wired | present in the doc but not scanned by `compiler/doc_conformance.zig`; decide at harness bring-up whether they join the conformance corpus |
 
 The negative corpus (unterminated strings, bad escapes, invalid bytes,
 truncated input, exhaustiveness failures) currently lives in the seed's

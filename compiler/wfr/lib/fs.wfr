@@ -1,0 +1,192 @@
+// Filesystem wrappers over the wfr_std file contract (docs/runtime.md,
+// "Filesystem"). The raw entry points return i64 counts or negative codes
+// (-1 generic I/O error, -2 not found, -3 permission denied, -4 buffer too
+// small); these wrappers map them onto the typed FileError enum.
+//
+// Buffers come from the ambient region (mem.alloc), so a read_file/slurp
+// result stays valid until the caller's region resets — the same discipline
+// as every other lib module.
+
+import mem
+
+extern fn wfr_std_file_read(path: String, dst: String) -> i64
+extern fn wfr_std_file_write(path: String, data: String) -> i64
+extern fn wfr_std_file_exists(path: String) -> i32
+extern fn wfr_std_file_delete(path: String) -> i64
+
+// Note: payload-free enums cannot be compared with == in the current
+// backend, so tests match on variants instead of comparing.
+
+enum FileError { Io, NotFound, Permission, TooLarge }
+
+fn code_to_error(code: i64) -> FileError {
+    if code == -2 { return NotFound }
+    if code == -3 { return Permission }
+    if code == -4 { return TooLarge }
+    return Io
+}
+
+// Read path into buf (capacity buf.len); Ok(n) is the number of bytes read.
+// A file larger than buf fills it but reports Err(TooLarge) — grow and retry.
+fn read_file(path: String, buf: []u8) -> Result[usize, FileError] {
+    let n = wfr_std_file_read(path, buf)
+    if n >= 0 {
+        return Ok(n as usize)
+    }
+    return Err(code_to_error(n))
+}
+
+// Create or truncate path and write all of data; Ok(n) is the byte count.
+fn write_file(path: String, data: []u8) -> Result[usize, FileError] {
+    let n = wfr_std_file_write(path, data)
+    if n >= 0 {
+        return Ok(n as usize)
+    }
+    return Err(code_to_error(n))
+}
+
+fn file_exists(path: String) -> bool {
+    return wfr_std_file_exists(path) == 1
+}
+
+// Delete path; Ok(1) on success.
+fn delete_file(path: String) -> Result[usize, FileError] {
+    let r = wfr_std_file_delete(path)
+    if r > 0 {
+        return Ok(r as usize)
+    }
+    return Err(code_to_error(r))
+}
+
+// Read the whole file into a fresh ambient-region buffer, doubling the
+// capacity on TooLarge. On success out.* is set to the file contents and
+// Ok(n) is returned; on failure out.* is empty and the typed error is
+// returned. The slice travels through a caller-owned out-param because the
+// backend stores aggregate fields of a by-value returned struct as pointers
+// to the callee's stack, which dangle after return (see README) — the
+// returned Result[usize, FileError] is scalar-only and safe.
+fn slurp_file(path: String, out: &mut []u8) -> Result[usize, FileError] {
+    mut cap: usize = 4096
+    while true {
+        let addr = mem.alloc(cap)
+        if addr == 0 {
+            out.* = mem.raw_slice[u8](0, 0)
+            return Err(Io)
+        }
+        let buf = mem.raw_slice[u8](addr, cap)
+        let n = wfr_std_file_read(path, buf)
+        if n >= 0 {
+            out.* = mem.raw_slice[u8](addr, n as usize)
+            return Ok(n as usize)
+        }
+        // Region-owned allocations ignore free; outside a region this
+        // releases the too-small attempt before growing.
+        mem.free(addr)
+        if n == -4 && cap < 1099511627776 {
+            cap = cap * 2
+            continue
+        }
+        out.* = mem.raw_slice[u8](0, 0)
+        return Err(code_to_error(n))
+    }
+}
+
+test "write, exists, read round trip; delete; region accounting balanced" {
+    let baseline = mem.allocation_count()
+    region work {
+        let path = "zig-out/fs-test-roundtrip.tmp"
+        let payload = "wolframite file io\n"
+        let plen = payload.len as usize
+        let w = write_file(path, payload)
+        assert(match w { Ok(n) => n == plen, Err(_) => false })
+        assert(file_exists(path))
+
+        mut slurped: []u8 = mem.raw_slice[u8](0, 0)
+        let sr = slurp_file(path, &mut slurped)
+        assert(match sr { Ok(n) => n == plen, Err(_) => false })
+        assert(string_eq(slurped, payload))
+
+        let addr = mem.alloc(plen)
+        assert(addr != 0)
+        let buf = mem.raw_slice[u8](addr, plen)
+        let r = read_file(path, buf)
+        assert(match r { Ok(n) => n == plen, Err(_) => false })
+
+        let d = delete_file(path)
+        assert(match d { Ok(n) => n == 1, Err(_) => false })
+        assert(!file_exists(path))
+    }
+    assert(mem.allocation_count() == baseline)
+}
+
+test "missing file and missing directory are typed NotFound" {
+    region work {
+        let addr = mem.alloc(16)
+        assert(addr != 0)
+        let buf = mem.raw_slice[u8](addr, 16)
+
+        let r = read_file("zig-out/fs-test-missing.tmp", buf)
+        assert(match r { Ok(_) => false, Err(NotFound) => true, Err(_) => false })
+
+        let w = write_file("zig-out/fs-test-no-such-dir/x.tmp", "x")
+        assert(match w { Ok(_) => false, Err(NotFound) => true, Err(_) => false })
+
+        mut slurped: []u8 = mem.raw_slice[u8](0, 0)
+        let sr = slurp_file("zig-out/fs-test-missing.tmp", &mut slurped)
+        assert(match sr { Ok(_) => false, Err(NotFound) => true, Err(_) => false })
+        assert(slurped.len == 0)
+
+        let d = delete_file("zig-out/fs-test-missing.tmp")
+        assert(match d { Ok(_) => false, Err(NotFound) => true, Err(_) => false })
+    }
+}
+
+test "too-small buffer is typed TooLarge and slurp grows past it" {
+    region work {
+        let path = "zig-out/fs-test-grow.tmp"
+        let payload = "0123456789abcdef0123456789"
+        let w = write_file(path, payload)
+        assert(match w { Ok(_) => true, Err(_) => false })
+
+        let addr = mem.alloc(4)
+        assert(addr != 0)
+        let buf = mem.raw_slice[u8](addr, 4)
+        let r = read_file(path, buf)
+        assert(match r { Ok(_) => false, Err(TooLarge) => true, Err(_) => false })
+
+        mut slurped: []u8 = mem.raw_slice[u8](0, 0)
+        let sr = slurp_file(path, &mut slurped)
+        assert(match sr { Ok(_) => true, Err(_) => false })
+        assert(string_eq(slurped, payload))
+
+        let d = delete_file(path)
+        assert(match d { Ok(_) => true, Err(_) => false })
+    }
+}
+
+test "reading a directory is a typed error, never a success" {
+    region work {
+        // The OS-dependent code differs (Windows denies opening a directory,
+        // Linux fails the read itself), but both must surface as Err.
+        let addr = mem.alloc(8)
+        assert(addr != 0)
+        let buf = mem.raw_slice[u8](addr, 8)
+        let r = read_file("zig-out", buf)
+        assert(match r { Ok(_) => false, Err(_) => true })
+    }
+}
+
+test "write creates an empty file that reads back as zero bytes" {
+    region work {
+        let path = "zig-out/fs-test-empty.tmp"
+        let w = write_file(path, "")
+        assert(match w { Ok(n) => n == 0, Err(_) => false })
+        assert(file_exists(path))
+        mut slurped: []u8 = mem.raw_slice[u8](0, 0)
+        let sr = slurp_file(path, &mut slurped)
+        assert(match sr { Ok(n) => n == 0, Err(_) => false })
+        assert(slurped.len == 0)
+        let d = delete_file(path)
+        assert(match d { Ok(_) => true, Err(_) => false })
+    }
+}

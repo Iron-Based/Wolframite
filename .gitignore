@@ -10,3 +10,4 @@ wfr-bin/
 *.ir
 *.obj
 *.exe
+zig-out-linux/

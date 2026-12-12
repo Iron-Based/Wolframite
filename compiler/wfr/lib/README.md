@@ -7,6 +7,13 @@ reach them through relative imports (for example `import lib::list` loads
 
 ## Modules
 
+- `fs.wfr` — typed filesystem wrappers over the `wfr_std_file_*` contract
+  (docs/runtime.md "Filesystem"): `read_file`/`write_file`/`delete_file`
+  return `Result[usize, FileError]`, `file_exists` returns `bool`, and
+  `slurp_file(path, &mut out)` reads a whole file into an ambient-region
+  buffer (growing on `TooLarge`), returning `Ok(n)`/`Err(FileError)` and
+  setting `out` — the slice travels through a caller-owned out-param because
+  aggregate fields of a by-value returned struct dangle (see below).
 - `mem.wfr` — raw allocation helpers over `wfr_std_alloc`/`wfr_std_free`
   (the ambient region), `copy_bytes`, `raw_slice`, `allocation_count`.
 - `list.wfr` — `List[T]`: growable array (`data`/`len`/`capacity`) with
@@ -49,6 +56,10 @@ the workarounds are greppable:
   payload loses its type — use nested patterns (`Err(Overflow) => ...`).
 - Result/Option payloads wider than 8 bytes mis-store, so `to_string`
   returns the `String` directly (trapping on OOM) rather than `Ok(...)`.
+- A by-value returned struct stores its aggregate fields (slices, enums) as
+  pointers to the callee's stack allocas, which dangle after the return —
+  read such a field immediately or pass it back through a `&mut` out-param
+  in the caller's frame instead (`fs.slurp_file` does the latter).
 - `mem.raw_slice` allocates its descriptor in the ambient region; a stack
   local would dangle after return.
 

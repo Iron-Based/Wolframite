@@ -1,0 +1,92 @@
+// Filesystem contract exercise (docs/runtime.md "Filesystem"): write bytes to
+// a file, read them back into an allocated buffer, verify the round trip,
+// then check the negative codes for a too-small buffer and a missing file.
+// Prints "file_io ok" and exits 0 on success.
+//
+//   zig build ore -- run examples/file_io.wfr
+//   zig build ore -- build examples/file_io.wfr --target linux --emit-bin
+//     (cross link proves the wfr_std_file_* symbols resolve in the target
+//     runtime archive; the binary needs its target OS to run)
+
+extern fn wfr_std_alloc(size: usize) -> usize
+extern fn wfr_std_free(address: usize)
+extern fn wfr_std_file_read(path: String, dst: String) -> i64
+extern fn wfr_std_file_write(path: String, data: String) -> i64
+extern fn wfr_std_file_exists(path: String) -> i32
+extern fn wfr_std_file_delete(path: String) -> i64
+
+fn main() -> i32 {
+    let path = "zig-out/file_io_example.tmp"
+    let payload = "wolframite file round trip\n"
+    let plen = payload.len as usize
+
+    if wfr_std_file_write(path, payload) != plen as i64 {
+        return 1
+    }
+    if wfr_std_file_exists(path) != 1 {
+        return 2
+    }
+
+    // Build a String descriptor ([data pointer][length]) over a raw buffer,
+    // the same construction as compiler/wfr/lib/mem.wfr raw_slice: the
+    // descriptor itself needs storage, so it is allocated too.
+    let cap: usize = 64
+    let address = wfr_std_alloc(cap)
+    if address == 0 {
+        return 3
+    }
+    let desc = wfr_std_alloc(16)
+    if desc == 0 {
+        wfr_std_free(address)
+        return 3
+    }
+    unsafe { ((desc as &mut u64)).* = address as u64 }
+    unsafe { (((desc + 8 as usize) as &mut u64)).* = cap as u64 }
+    let buf = unsafe { ((desc as &String).*) }
+
+    let n = wfr_std_file_read(path, buf)
+    if n != plen as i64 {
+        return 4
+    }
+    mut i: usize = 0
+    while i < plen {
+        if unsafe { ((address + i) as &u8).* } != payload[i] {
+            return 5
+        }
+        i += 1 as usize
+    }
+
+    // A destination smaller than the file reports -4 (buffer too small).
+    // buf is a by-value copy of the descriptor, so shrink the descriptor
+    // first and take a fresh view for the call.
+    unsafe { (((desc + 8 as usize) as &mut u64)).* = 4 }
+    let small = unsafe { ((desc as &String).*) }
+    if wfr_std_file_read(path, small) != -4 {
+        return 6
+    }
+
+    // A missing file reports -2 (not found) on read and delete, and 0 on
+    // the exists predicate.
+    let missing = "zig-out/file_io_missing.tmp"
+    if wfr_std_file_read(missing, buf) != -2 {
+        return 7
+    }
+    if wfr_std_file_exists(missing) != 0 {
+        return 8
+    }
+    if wfr_std_file_delete(missing) != -2 {
+        return 9
+    }
+
+    if wfr_std_file_delete(path) != 1 {
+        return 10
+    }
+    if wfr_std_file_exists(path) != 0 {
+        return 11
+    }
+
+    wfr_std_free(desc)
+    wfr_std_free(address)
+    print("file_io ok")
+    return 0
+}
