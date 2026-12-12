@@ -1,0 +1,144 @@
+// StringBuilder — a growable byte buffer for assembling text. A StringBuilder
+// IS a List[u8]: this module provides the text-assembly operations directly on
+// the buffer (a wrapper struct cannot be used — reading a generic-typed struct
+// field through a &/&mut parameter mis-lowers in the current backend, so the
+// buffer is only ever passed as a List[u8] parameter or touched on a local).
+//
+// Diagnostics and IR text compose itoa/utoa/string_concat plus this builder;
+// there is no general formatting subsystem (ADR-0001 §2).
+//
+// bytes() is a live view of the buffer (invalidated by a later grow);
+// to_string() returns a stable exact-size copy. clear() keeps capacity, so
+// an append/clear loop performs no net allocation growth.
+
+import list
+import mem
+
+enum BuildError { OutOfMemory }
+
+fn new() -> list.List[u8] {
+    return list.new[u8]()
+}
+
+fn len(buf: &list.List[u8]) -> usize {
+    return buf.len
+}
+
+fn is_empty(buf: &list.List[u8]) -> bool {
+    return buf.len == 0
+}
+
+fn clear(buf: &mut list.List[u8]) {
+    list.clear(buf)
+}
+
+// Live view of the buffered bytes.
+fn bytes(buf: &list.List[u8]) -> []u8 {
+    return mem.raw_slice[u8](buf.data, buf.len)
+}
+
+fn append_byte(buf: &mut list.List[u8], b: u8) -> Result[usize, BuildError] {
+    let r = { list.append(buf, b) }
+    match r {
+        Ok(i) => { return Ok(i) },
+        Err(_) => { return Err(OutOfMemory) },
+    }
+}
+
+fn append(buf: &mut list.List[u8], s: String) -> Result[usize, BuildError] {
+    let old_len = buf.len
+    let s_len = s.len as usize
+    let needed = old_len + s_len
+    if buf.capacity < needed {
+        {
+            let r = list.grow(buf, needed)
+            match r {
+                Ok(_) => {},
+                Err(_) => { return Err(OutOfMemory) },
+            }
+        }
+    }
+    mut i: usize = 0
+    while i < s_len {
+        list.write_at[u8](buf.data, old_len + i, s[i])
+        i += 1 as usize
+    }
+    buf.len = needed
+    return Ok(old_len)
+}
+
+fn append_i64(buf: &mut list.List[u8], value: i64) -> Result[usize, BuildError] {
+    return append(buf, itoa(value))
+}
+
+fn append_u64(buf: &mut list.List[u8], value: u64) -> Result[usize, BuildError] {
+    return append(buf, utoa(value))
+}
+
+// Stable exact-size copy as a String. Traps on OOM (same contract as the
+// list bounds traps): Result payloads wider than 8 bytes mis-store in the
+// current backend, so the String is returned directly, not wrapped in Ok.
+fn to_string(buf: &list.List[u8]) -> String {
+    let n = buf.len
+    if n == 0 {
+        let empty = mem.raw_slice[u8](0, 0)
+        return empty
+    }
+    let addr = mem.alloc(n)
+    if addr == 0 { unreachable }
+    if !mem.copy_bytes(addr, buf.data, n) {
+        mem.free(addr)
+        unreachable
+    }
+    let s = mem.raw_slice[u8](addr, n)
+    return s
+}
+
+test "build and read a string" {
+    region work {
+        mut buf = new()
+        { let _ = append(&mut buf, "hello ") }
+        { let _ = append_i64(&mut buf, 42) }
+        { let _ = append_byte(&mut buf, '!') }
+        { assert(len(&buf) == 9) }
+        let text = { to_string(&buf) }
+        assert(string_eq(text, "hello 42!"))
+        { assert(string_eq(bytes(&buf), "hello 42!")) }
+        { assert(!is_empty(&buf)) }
+    }
+}
+
+test "negative and unsigned formatting compose" {
+    region work {
+        mut buf = new()
+        { let _ = append_i64(&mut buf, -9223372036854775807 - 1) }
+        { let _ = append(&mut buf, " / ") }
+        { let _ = append_u64(&mut buf, (-1 as i64) as u64) }
+        let text = { to_string(&buf) }
+        assert(string_eq(text, "-9223372036854775808 / 18446744073709551615"))
+    }
+}
+
+test "clear reuses capacity: append/clear loop shows no net growth" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut buf = new()
+        mut round: usize = 0
+        while round < 10 {
+            { let _ = append(&mut buf, "some diagnostic text") }
+            { clear(&mut buf) }
+            round += 1 as usize
+        }
+        let steady = mem.allocation_count()
+        assert(steady > baseline)
+        mut round2: usize = 0
+        while round2 < 10 {
+            { let _ = append(&mut buf, "some diagnostic text") }
+            { clear(&mut buf) }
+            assert(mem.allocation_count() == steady)
+            round2 += 1 as usize
+        }
+        { assert(is_empty(&buf)) }
+    }
+    assert(mem.allocation_count() == baseline)
+}

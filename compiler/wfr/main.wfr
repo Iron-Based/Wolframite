@@ -4,6 +4,17 @@
 // import tree rooted at its entry directory (docs/syntax.md §4.5), with the
 // pass modules as sibling files and the shared core under lib/. The module map
 // and port conventions live in docs/selfhost-port-notes.md.
+//
+// The lib imports below pull the shared core into the program's import graph
+// (and thereby into `ore test` runs against this entry).
+
+import lib::intern
+import lib::list
+import lib::map
+import lib::mem
+import lib::parse
+import lib::string_builder
+import lib::text
 
 fn main() -> i32 {
     print("wfc: self-hosted Wolframite compiler (driver skeleton)")

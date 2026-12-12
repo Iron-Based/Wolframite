@@ -1,0 +1,87 @@
+// Low-level memory helpers for the wfc shared core.
+//
+// All allocation routes through wfr_std_alloc, which the runtime serves from
+// the innermost active region arena when one is active and from the ordinary
+// OS allocator otherwise — so "the ambient region" is simply whatever region
+// the caller has opened around the pipeline stage. free() on region-owned
+// storage is a no-op; only the region reset releases it (docs/runtime.md).
+//
+// Raw addresses are usize values. Conversion to references happens only
+// inside unsafe blocks, and bulk copies go through copy_bytes so the
+// reference-typed extern arguments are rooted at copy_bytes' own parameters
+// (passing list-derived pointers as reference arguments directly trips the
+// conservative borrow/origin tracking).
+
+extern fn wfr_std_alloc(size: usize) -> usize
+extern fn wfr_std_free(address: usize)
+extern fn wfr_std_memcpy(dst: &mut u8, src: &u8, len: usize) -> i64
+extern fn wfr_std_allocation_count() -> usize
+
+fn alloc(size: usize) -> usize {
+    return wfr_std_alloc(size)
+}
+
+fn free(address: usize) {
+    wfr_std_free(address)
+}
+
+fn allocation_count() -> usize {
+    return wfr_std_allocation_count()
+}
+
+// Bulk byte copy between two raw buffers; returns false on short copy.
+fn copy_bytes(dst: usize, src: usize, len: usize) -> bool {
+    if len == 0 {
+        return true
+    }
+    let copied = wfr_std_memcpy(unsafe { dst as &mut u8 }, unsafe { src as &u8 }, len)
+    return copied == len as i64
+}
+
+// Build a slice descriptor over raw storage: [data pointer][length]. The
+// descriptor is allocated in the ambient region (a stack local would dangle
+// once this fn returns) and read out through a pointer bitcast, because safe
+// raw-to-slice construction is deliberately not in the language
+// (docs/selfhost-checklist.md §7); the unsafe blocks are the audited spots.
+fn raw_slice[T](data: usize, len: usize) -> []T {
+    let desc = alloc(16)
+    if desc == 0 && (data != 0 || len != 0) { unreachable }
+    unsafe { ((desc as &mut u64)).* = data as u64 }
+    unsafe { (((desc + 8 as usize) as &mut u64)).* = len as u64 }
+    return unsafe { ((desc as &[]T).*) }
+}
+
+test "alloc, copy, free round trip" {
+    let baseline = allocation_count()
+    let a = alloc(16)
+    assert(a != 0)
+    assert(allocation_count() == baseline + 1 as usize)
+    let b = alloc(16)
+    assert(b != 0)
+    assert(copy_bytes(b, a, 16))
+    unsafe { ((a as &mut u8) + 3).* = 0x5a }
+    assert(copy_bytes(b, a, 16))
+    assert(unsafe { ((b as &u8) + 3).* } == 0x5a)
+    free(a)
+    free(b)
+    assert(allocation_count() == baseline)
+}
+
+test "raw_slice views raw storage" {
+    region work {
+        let addr = alloc(4)
+        assert(addr != 0)
+        let view = raw_slice[u8](addr, 4)
+        view[0] = 'w'
+        view[1] = 'f'
+        view[2] = 'r'
+        view[3] = '!'
+        assert(view.len == 4)
+        assert(string_eq(view, "wfr!"))
+        assert(unsafe { ((addr as &u8) + 2).* } == 'r')
+    }
+}
+
+test "zero-length alloc returns zero" {
+    assert(alloc(0) == 0)
+}

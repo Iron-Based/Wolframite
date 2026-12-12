@@ -1,0 +1,120 @@
+// String interning: each distinct String gets one stable u32 sid. The
+// interner state is a pair: `strings` (sid -> String, a List[String]) and
+// `ids` (String -> sid, a Map[String, u32]); both live in the ambient region
+// of the caller (the driver resets per compilation unit, so no global state).
+//
+// The functions take the pair directly instead of a wrapper struct: reading a
+// generic-typed struct field through a &/&mut parameter mis-lowers in the
+// current backend, so List/Map fields are only ever touched on local bindings.
+
+import list
+import map
+import text
+
+enum InternError { OutOfMemory }
+
+// Local fn values for the map's key operations: module members cannot be
+// passed as values, so these wrap text.hash_string/text.eq_string.
+fn hash_string(s: String) -> u64 {
+    return text.hash_string(s)
+}
+
+fn eq_string(a: String, b: String) -> bool {
+    return text.eq_string(a, b)
+}
+
+// Number of distinct interned strings.
+fn count(strings: &list.List[String]) -> usize {
+    return strings.len
+}
+
+// Look up the sid of s without inserting.
+fn lookup(ids: &map.Map[String, u32], s: String) -> Option[u32] {
+    return map.get(ids, s, hash_string, eq_string)
+}
+
+// The interned string for sid.
+fn get(strings: &list.List[String], sid: u32) -> String {
+    return list.get(strings, sid as usize)
+}
+
+// Intern s, returning its sid (existing or newly assigned).
+fn intern(strings: &mut list.List[String], ids: &mut map.Map[String, u32], s: String) -> Result[u32, InternError] {
+    let found = { map.get(&ids.*, s, hash_string, eq_string) }
+    match found {
+        Some(sid) => { return Ok(sid) },
+        None => {},
+    }
+    let appended = { list.append(strings, s) }
+    match appended {
+        Ok(idx) => {
+            let idxv: usize = idx
+            let sid = idxv as u32
+            // re-read the stored copy: s was moved into the list by append
+            let stored = { list.get(&strings.*, idxv) }
+            let r = { map.set(ids, stored, sid, hash_string, eq_string) }
+            match r {
+                Ok(_) => { return Ok(sid) },
+                Err(_) => { return Err(OutOfMemory) },
+            }
+        },
+        Err(_) => { return Err(OutOfMemory) },
+    }
+}
+
+// Intern s and return its sid; fails the test on OOM.
+fn must_intern(strings: &mut list.List[String], ids: &mut map.Map[String, u32], s: String) -> u32 {
+    let r = { intern(strings, ids, s) }
+    match r {
+        Ok(sid) => { return sid },
+        Err(_) => { assert(false) },
+    }
+    return 0
+}
+
+test "intern assigns stable ids" {
+    region work {
+        mut strings = list.new[String]()
+        mut ids = map.new[String, u32]()
+        mut a: u32 = 0
+        mut b: u32 = 0
+        mut a2: u32 = 0
+        { a = must_intern(&mut strings, &mut ids, "alpha") }
+        { b = must_intern(&mut strings, &mut ids, "beta") }
+        { a2 = must_intern(&mut strings, &mut ids, "alpha") }
+        assert(a != b)
+        assert(a == a2)
+        { assert(count(&strings) == 2) }
+        { assert(string_eq(get(&strings, a), "alpha")) }
+        { assert(string_eq(get(&strings, b), "beta")) }
+        { assert(match lookup(&ids, "beta") { Some(sid) => sid == b, None => false }) }
+        { assert(match lookup(&ids, "gamma") { Some(_) => false, None => true }) }
+    }
+}
+
+test "intern many distinct strings" {
+    region work {
+        mut strings = list.new[String]()
+        mut ids = map.new[String, u32]()
+        mut i: usize = 0
+        while i < 100 {
+            let s = "sym" + itoa(i as i64)
+            mut sid: u32 = 0
+            { sid = must_intern(&mut strings, &mut ids, s) }
+            assert(sid == i as u32)
+            { assert(string_eq(get(&strings, sid), s)) }
+            i += 1 as usize
+        }
+        { assert(count(&strings) == 100) }
+        // re-interning everything is a pure lookup
+        mut j: usize = 0
+        while j < 100 {
+            let s = "sym" + itoa(j as i64)
+            mut sid: u32 = 0
+            { sid = must_intern(&mut strings, &mut ids, s) }
+            assert(sid == j as u32)
+            j += 1 as usize
+        }
+        { assert(count(&strings) == 100) }
+    }
+}

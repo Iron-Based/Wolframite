@@ -1,0 +1,290 @@
+// Map[K, V] — open-addressing hash map (linear probing, tombstones) over
+// three parallel raw slot buffers: u8 states, K keys, V values. Capacity is
+// a power of two; the slot index is hash & (capacity - 1). The load factor
+// is kept below 3/4 by rehashing into a doubled slot array. Occupancy lives
+// only in states[] (0 empty, 1 occupied, 2 tombstone), so slots store raw
+// K/V — Option is only used at the API boundary, never in raw storage.
+//
+// Key operations are supplied per call as fn values (fn-typed struct fields
+// do not accept fn values in the frozen language): integer keys use
+// hash_u64/eq_u64, String keys use the local hash_string/eq_string wrappers
+// over text.hash_string/text.eq_string (module members cannot be passed as
+// values).
+//
+// Storage is region-owned: buffers come from mem.alloc (the ambient region)
+// and the old buffers are freed on rehash — a no-op for region-owned
+// storage, a real free otherwise. set returns Result because growth can
+// fail. Slot reads/writes go through raw addresses (list.read_at/write_at),
+// so no borrows of the map binding are created inside these helpers.
+//
+// Borrow discipline at call sites: every &mut/& on the map binding goes in
+// its own braces, because a borrow lives until its enclosing block exits.
+
+import list
+import mem
+import text
+
+enum MapError { OutOfMemory, SizeOverflow }
+
+// Integer key helpers. hash_u64 mixes via FNV-1a over the key's bytes,
+// extracted by division (kept shift-free on purpose).
+fn hash_u64(key: u64) -> u64 {
+    mut h: u64 = 1469598103934665603
+    mut k = key
+    mut i: usize = 0
+    while i < 8 {
+        h = h ^ (k % 256)
+        h = h * 1099511628211
+        k = k / 256
+        i += 1 as usize
+    }
+    return h
+}
+
+fn eq_u64(a: u64, b: u64) -> bool {
+    return a == b
+}
+
+// Local fn values for String keys (module members are not values).
+fn hash_string(s: String) -> u64 {
+    return text.hash_string(s)
+}
+
+fn eq_string(a: String, b: String) -> bool {
+    return text.eq_string(a, b)
+}
+
+struct Map[K, V] {
+    states: usize,      // u8 per slot: 0 empty, 1 occupied, 2 tombstone
+    keys: usize,        // K per slot
+    values: usize,      // V per slot
+    capacity: usize,    // power of two, or 0 when empty
+    count: usize,       // occupied slots
+    tombstones: usize,
+}
+
+fn new[K, V]() -> Map[K, V] {
+    return Map[K, V]{ .states = 0, .keys = 0, .values = 0, .capacity = 0, .count = 0, .tombstones = 0 }
+}
+
+fn len[K, V](map: &Map[K, V]) -> usize {
+    return map.count
+}
+
+fn state_at(states: usize, idx: usize) -> u8 {
+    return list.read_at[u8](states, idx)
+}
+
+// First occupied slot holding key, or None.
+fn find_occupied[K, V](map: &Map[K, V], key: K, hash: fn(K) -> u64, eq: fn(K, K) -> bool) -> Option[usize] {
+    if map.capacity == 0 {
+        return None
+    }
+    let mask = map.capacity - 1 as usize
+    mut idx = (hash(key) as usize) & mask
+    while state_at(map.states, idx) != 0 {
+        if state_at(map.states, idx) == 1 {
+            let existing = list.read_at[K](map.keys, idx)
+            if eq(existing, key) {
+                return Some(idx)
+            }
+        }
+        idx = (idx + 1 as usize) & mask
+    }
+    return None
+}
+
+fn get[K, V](map: &Map[K, V], key: K, hash: fn(K) -> u64, eq: fn(K, K) -> bool) -> Option[V] {
+    let found = find_occupied(map, key, hash, eq)
+    match found {
+        Some(idx) => {
+            let idxv: usize = idx
+            return Some(list.read_at[V](map.values, idxv))
+        },
+        None => { return None },
+    }
+}
+
+fn contains[K, V](map: &Map[K, V], key: K, hash: fn(K) -> u64, eq: fn(K, K) -> bool) -> bool {
+    match get(map, key, hash, eq) {
+        Some(_) => { return true },
+        None => { return false },
+    }
+}
+
+// Rehash all occupied entries into fresh slot buffers of new_capacity slots.
+fn grow_slots[K, V](map: &mut Map[K, V], new_capacity: usize, hash: fn(K) -> u64) -> Result[usize, MapError] {
+    let key_size = @sizeOf(K) as usize
+    let val_size = @sizeOf(V) as usize
+    let max_usize: usize = (-1 as i64) as usize
+    if new_capacity > max_usize / 3 || (key_size != 0 && new_capacity > max_usize / key_size) || (val_size != 0 && new_capacity > max_usize / val_size) {
+        return Err(SizeOverflow)
+    }
+    let new_states = mem.alloc(new_capacity)
+    if new_states == 0 {
+        return Err(OutOfMemory)
+    }
+    let new_keys = mem.alloc(new_capacity * key_size)
+    if new_keys == 0 {
+        mem.free(new_states)
+        return Err(OutOfMemory)
+    }
+    let new_values = mem.alloc(new_capacity * val_size)
+    if new_values == 0 {
+        mem.free(new_states)
+        mem.free(new_keys)
+        return Err(OutOfMemory)
+    }
+    mut i: usize = 0
+    while i < new_capacity {
+        list.write_at[u8](new_states, i, 0)
+        i += 1 as usize
+    }
+    let mask = new_capacity - 1 as usize
+    let old_capacity = map.capacity
+    mut j: usize = 0
+    while j < old_capacity {
+        if state_at(map.states, j) == 1 {
+            let k = list.read_at[K](map.keys, j)
+            let v = list.read_at[V](map.values, j)
+            let hv = hash(k)
+            mut idx = (hv as usize) & mask
+            while state_at(new_states, idx) == 1 {
+                idx = (idx + 1 as usize) & mask
+            }
+            list.write_at[u8](new_states, idx, 1)
+            list.write_at[K](new_keys, idx, k)
+            list.write_at[V](new_values, idx, v)
+        }
+        j += 1 as usize
+    }
+    if map.states != 0 {
+        mem.free(map.states)
+        mem.free(map.keys)
+        mem.free(map.values)
+    }
+    map.states = new_states
+    map.keys = new_keys
+    map.values = new_values
+    map.capacity = new_capacity
+    map.tombstones = 0
+    return Ok(new_capacity)
+}
+
+// Insert or update. Ok(true) when a new key was inserted, Ok(false) when an
+// existing key's value was replaced.
+fn set[K, V](map: &mut Map[K, V], key: K, value: V, hash: fn(K) -> u64, eq: fn(K, K) -> bool) -> Result[bool, MapError] {
+    if map.capacity == 0 || (map.count + map.tombstones + 1 as usize) * 4 >= map.capacity * 3 {
+        let cap = if map.capacity == 0 { 8 as usize } else { map.capacity * 2 }
+        {
+            let grown = grow_slots(map, cap, hash)
+            match grown {
+                Ok(_) => {},
+                Err(e) => { return Err(e) },
+            }
+        }
+    }
+    let found = { find_occupied(&map.*, key, hash, eq) }
+    match found {
+        Some(idx) => {
+            let idxv: usize = idx
+            list.write_at[V](map.values, idxv, value)
+            return Ok(false)
+        },
+        None => {},
+    }
+    let mask = map.capacity - 1 as usize
+    let h = hash(key)
+    mut idx = (h as usize) & mask
+    while state_at(map.states, idx) == 1 {
+        idx = (idx + 1 as usize) & mask
+    }
+    let was_tombstone = state_at(map.states, idx) == 2
+    list.write_at[u8](map.states, idx, 1)
+    list.write_at[K](map.keys, idx, key)
+    list.write_at[V](map.values, idx, value)
+    map.count += 1 as usize
+    if was_tombstone {
+        map.tombstones -= 1 as usize
+    }
+    return Ok(true)
+}
+
+fn remove[K, V](map: &mut Map[K, V], key: K, hash: fn(K) -> u64, eq: fn(K, K) -> bool) -> bool {
+    let found = { find_occupied(&map.*, key, hash, eq) }
+    match found {
+        Some(idx) => {
+            let idxv: usize = idx
+            list.write_at[u8](map.states, idxv, 2)
+            map.count -= 1 as usize
+            map.tombstones += 1 as usize
+            return true
+        },
+        None => { return false },
+    }
+}
+
+test "integer keys: set, get, update, remove" {
+    region work {
+        mut map = new[u64, i32]()
+        { assert(match set(&mut map, 1 as u64, 10, hash_u64, eq_u64) { Ok(true) => true, _ => false }) }
+        { assert(match set(&mut map, 2 as u64, 20, hash_u64, eq_u64) { Ok(true) => true, _ => false }) }
+        { assert(len(&map) == 2) }
+        { assert(match get(&map, 1 as u64, hash_u64, eq_u64) { Some(v) => v == 10, None => false }) }
+        { assert(contains(&map, 2 as u64, hash_u64, eq_u64)) }
+        { assert(match set(&mut map, 1 as u64, 11, hash_u64, eq_u64) { Ok(false) => true, _ => false }) }
+        { assert(len(&map) == 2) }
+        { assert(match get(&map, 1 as u64, hash_u64, eq_u64) { Some(v) => v == 11, None => false }) }
+        { assert(remove(&mut map, 1 as u64, hash_u64, eq_u64)) }
+        { assert(!contains(&map, 1 as u64, hash_u64, eq_u64)) }
+        { assert(match get(&map, 2 as u64, hash_u64, eq_u64) { Some(v) => v == 20, None => false }) }
+        { assert(len(&map) == 1) }
+        { assert(!remove(&mut map, 99 as u64, hash_u64, eq_u64)) }
+    }
+}
+
+test "string keys" {
+    region work {
+        mut map = new[String, u32]()
+        { let _ = set(&mut map, "alpha", 1 as u32, hash_string, eq_string) }
+        { let _ = set(&mut map, "beta", 2 as u32, hash_string, eq_string) }
+        { assert(match get(&map, "alpha", hash_string, eq_string) { Some(v) => v == 1, None => false }) }
+        { assert(match get(&map, "beta", hash_string, eq_string) { Some(v) => v == 2, None => false }) }
+        { assert(match get(&map, "gamma", hash_string, eq_string) { Some(_) => false, None => true }) }
+        { assert(remove(&mut map, "alpha", hash_string, eq_string)) }
+        { assert(match get(&map, "alpha", hash_string, eq_string) { Some(_) => false, None => true }) }
+        { let _ = set(&mut map, "alpha", 7 as u32, hash_string, eq_string) }
+        { assert(match get(&map, "alpha", hash_string, eq_string) { Some(v) => v == 7, None => false }) }
+    }
+}
+
+test "rehash preserves all entries" {
+    region work {
+        mut map = new[u64, u64]()
+        mut i: usize = 0
+        while i < 200 {
+            { let _ = set(&mut map, i as u64 * 2654435761, i as u64, hash_u64, eq_u64) }
+            i += 1 as usize
+        }
+        { assert(len(&map) == 200) }
+        assert(map.capacity >= 256)
+        mut j: usize = 0
+        while j < 200 {
+            let key = j as u64 * 2654435761
+            { assert(match get(&map, key, hash_u64, eq_u64) { Some(v) => v == j as u64, None => false }) }
+            j += 1 as usize
+        }
+        mut k: usize = 0
+        while k < 100 {
+            { assert(remove(&mut map, k as u64 * 2654435761, hash_u64, eq_u64)) }
+            k += 1 as usize
+        }
+        { assert(len(&map) == 100) }
+        mut m: usize = 100
+        while m < 200 {
+            let key = m as u64 * 2654435761
+            { assert(match get(&map, key, hash_u64, eq_u64) { Some(v) => v == m as u64, None => false }) }
+            m += 1 as usize
+        }
+    }
+}

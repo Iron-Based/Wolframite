@@ -1,0 +1,119 @@
+// Checked integer parsing over []u8. Decimal u64/i64 plus a general
+// base-2..36 unsigned parser (the lexer's numeric forms route through
+// parse_uint with base 16/8/2/10 after the 0x/0b/0o/0 prefix).
+
+enum ParseError { Empty, InvalidDigit, Overflow, BadBase }
+
+// Note: payload-free enums cannot be compared with == in the current
+// backend, and a match-bound Err payload loses its enum type, so the tests
+// use nested patterns (Err(Overflow) => ...) instead.
+
+// Digit value of one byte, or -1 when not a digit.
+fn digit_value(byte: u8) -> i32 {
+    if byte >= '0' && byte <= '9' {
+        return (byte - '0') as i32
+    }
+    if byte >= 'a' && byte <= 'z' {
+        return (byte - 'a') as i32 + 10
+    }
+    if byte >= 'A' && byte <= 'Z' {
+        return (byte - 'A') as i32 + 10
+    }
+    return -1
+}
+
+// Parse s as an unsigned integer in base (2..36), no sign, no prefix.
+fn parse_uint(s: []u8, base: u32) -> Result[u64, ParseError] {
+    if base < 2 || base > 36 {
+        return Err(BadBase)
+    }
+    if s.len == 0 {
+        return Err(Empty)
+    }
+    let max_u64: u64 = (-1 as i64) as u64
+    let b = base as u64
+    mut acc: u64 = 0
+    for byte in s {
+        let d = digit_value(byte)
+        if d < 0 || d as u32 >= base {
+            return Err(InvalidDigit)
+        }
+        let dv = d as u64
+        if acc > (max_u64 - dv) / b {
+            return Err(Overflow)
+        }
+        acc = acc * b + dv
+    }
+    return Ok(acc)
+}
+
+fn parse_u64(s: []u8) -> Result[u64, ParseError] {
+    return parse_uint(s, 10)
+}
+
+fn parse_i64(s: []u8) -> Result[i64, ParseError] {
+    if s.len == 0 {
+        return Err(Empty)
+    }
+    let max_u64: u64 = (-1 as i64) as u64
+    let two63: u64 = (max_u64 / 2) + 1 as u64
+    let i64_max: u64 = two63 - 1
+    mut negative = false
+    mut start: usize = 0
+    if s[0] == '-' {
+        negative = true
+        start = 1
+        if s.len == 1 {
+            return Err(InvalidDigit)
+        }
+    }
+    let s_len = s.len as usize
+    let mag = parse_uint(s[start..s_len], 10)
+    match mag {
+        Ok(m) => {
+            let mv: u64 = m
+            if negative {
+                if mv > two63 {
+                    return Err(Overflow)
+                }
+                if mv == two63 {
+                    return Ok(-9223372036854775807 - 1)
+                }
+                return Ok(0 - mv as i64)
+            }
+            if mv > i64_max {
+                return Err(Overflow)
+            }
+            return Ok(mv as i64)
+        },
+        Err(e) => { return Err(e) },
+    }
+}
+
+test "parse_u64 decimal" {
+    assert(match parse_u64("0") { Ok(v) => v == 0, Err(_) => false })
+    assert(match parse_u64("42") { Ok(v) => v == 42, Err(_) => false })
+    assert(match parse_u64("18446744073709551615") { Ok(v) => v == (-1 as i64) as u64, Err(_) => false })
+    assert(match parse_u64("18446744073709551616") { Ok(_) => false, Err(Overflow) => true, Err(_) => false })
+    assert(match parse_u64("12a") { Ok(_) => false, Err(InvalidDigit) => true, Err(_) => false })
+    assert(match parse_u64("") { Ok(_) => false, Err(Empty) => true, Err(_) => false })
+}
+
+test "parse_uint other bases" {
+    assert(match parse_uint("ff", 16) { Ok(v) => v == 255, Err(_) => false })
+    assert(match parse_uint("101", 2) { Ok(v) => v == 5, Err(_) => false })
+    assert(match parse_uint("777", 8) { Ok(v) => v == 511, Err(_) => false })
+    assert(match parse_uint("z", 36) { Ok(v) => v == 35, Err(_) => false })
+    assert(match parse_uint("10", 1) { Ok(_) => false, Err(BadBase) => true, Err(_) => false })
+    assert(match parse_uint("8", 8) { Ok(_) => false, Err(InvalidDigit) => true, Err(_) => false })
+}
+
+test "parse_i64 signed range" {
+    assert(match parse_i64("0") { Ok(v) => v == 0, Err(_) => false })
+    assert(match parse_i64("-42") { Ok(v) => v == -42, Err(_) => false })
+    assert(match parse_i64("9223372036854775807") { Ok(v) => v == 9223372036854775807, Err(_) => false })
+    assert(match parse_i64("-9223372036854775808") { Ok(v) => v == -9223372036854775807 - 1, Err(_) => false })
+    assert(match parse_i64("9223372036854775808") { Ok(_) => false, Err(Overflow) => true, Err(_) => false })
+    assert(match parse_i64("-9223372036854775809") { Ok(_) => false, Err(Overflow) => true, Err(_) => false })
+    assert(match parse_i64("-") { Ok(_) => false, Err(InvalidDigit) => true, Err(_) => false })
+}

@@ -1,9 +1,55 @@
 # wfc shared core
 
 Shared library modules for the wfc program live in this directory: growable
-containers, text utilities, filesystem wrappers, and the shared diagnostic
-model. Pass modules reach them through relative imports (for example
-`import lib::list` loads `lib/list.wfr` beside the importing file).
+containers, text utilities, and the shared diagnostic model. Pass modules
+reach them through relative imports (for example `import lib::list` loads
+`lib/list.wfr` beside the importing file).
 
-No modules yet — the directory is the designated home for the shared core as
-the port lands.
+## Modules
+
+- `mem.wfr` — raw allocation helpers over `wfr_std_alloc`/`wfr_std_free`
+  (the ambient region), `copy_bytes`, `raw_slice`, `allocation_count`.
+- `list.wfr` — `List[T]`: growable array (`data`/`len`/`capacity`) with
+  checked `append`/`insert`/`grow` (`Result` returns) and trapping
+  `get`/`set`/`remove`/`pop` on bounds violations.
+- `map.wfr` — `Map[K, V]`: open addressing with linear probing and
+  tombstones over raw slot buffers; integer keys via `hash_u64`/`eq_u64`,
+  String keys via the local `hash_string`/`eq_string` wrappers. Key ops are
+  passed per call as fn values.
+- `text.wfr` — generic slice helpers (`equals`/`starts_with`/`index_of`)
+  plus byte/string equality and `hash_string`.
+- `intern.wfr` — string interning: each distinct String gets one stable
+  `u32` sid, backed by a `List[String]` (sid -> text) plus a
+  `Map[String, u32]` (text -> sid) pair.
+- `string_builder.wfr` — a StringBuilder is a `List[u8]`; the module adds
+  `append`/`append_byte`/`append_i64`/`append_u64` (Result returns),
+  `bytes` (live view), `to_string` (stable copy), `clear`.
+- `parse.wfr` — checked integer parsing over `[]u8`: `parse_u64`,
+  `parse_i64`, `parse_uint` (base 2..36) with a `ParseError` enum.
+
+All allocation routes through the ambient region (plain `wfr_std_alloc`
+calls). There is no general formatting subsystem: diagnostics compose
+`itoa`/`utoa`/`string_concat` (ADR-0001 §2).
+
+## Backend workarounds in use
+
+The modules avoid several current-backend miscompilations, kept local so
+the workarounds are greppable:
+
+- Typed pointer arithmetic (`(&T) + i`) mis-scales for element sizes other
+  than 1 and 8, and typed stores through `&mut T` are always 8 bytes wide —
+  so `list.read_at`/`write_at` compute the byte address by hand
+  (`index * @sizeOf(T)`) and copy exactly `@sizeOf(T)` bytes.
+- Struct-init with inline generic fn calls mis-assigns fields; bind the
+  field values to locals first.
+- Reading a generic-typed struct field through a `&`/`&mut` parameter
+  returns garbage, so `intern`/`string_builder` take the `List`/`Map`
+  directly instead of a wrapper struct.
+- Enum values cannot be compared with `==`, and a match-bound `Err`/`Some`
+  payload loses its type — use nested patterns (`Err(Overflow) => ...`).
+- Result/Option payloads wider than 8 bytes mis-store, so `to_string`
+  returns the `String` directly (trapping on OOM) rather than `Ok(...)`.
+- `mem.raw_slice` allocates its descriptor in the ambient region; a stack
+  local would dangle after return.
+
+Run the tests with `ore test compiler/wfr/main.wfr`.

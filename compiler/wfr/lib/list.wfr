@@ -1,0 +1,253 @@
+// List[T] — growable array over a raw buffer: { data, len, capacity } with
+// allocation through the ambient region (mem.alloc -> wfr_std_alloc).
+//
+// Bounds violations trap (unreachable), matching slice/array semantics
+// (R47a/R48a). append/insert return Result because growth can fail.
+// Growth frees the old buffer: a no-op for region-owned storage, a real
+// free for non-region storage, so capacity reuse and region reset both
+// leave allocation accounting balanced.
+//
+// Borrow-discipline note: &mut/& on a binding lives until its enclosing
+// block exits, so every call that takes &mut list goes in its own braces
+// when list is used again later in the same block.
+
+import mem
+
+enum AllocError { OutOfMemory, SizeOverflow }
+
+struct List[T] {
+    data: usize,
+    len: usize,
+    capacity: usize,
+}
+
+// Raw element access. These take the buffer address as usize so internal
+// helpers never create borrows of the list binding. The byte address is
+// computed by hand: typed pointer arithmetic (`(&T) + index`) mis-scales for
+// element sizes other than 1 and 8 in the current backend, so the index is
+// multiplied by @sizeOf(T) here and only a bare inttoptr is unsafe.
+fn read_at[T](data: usize, index: usize) -> T {
+    let addr = data + index * (@sizeOf(T) as usize)
+    return unsafe { (addr as &T).* }
+}
+
+fn write_at[T](data: usize, index: usize, value: T) {
+    let addr = data + index * (@sizeOf(T) as usize)
+    // Stores through a typed &mut T are pointer-width (8 bytes) in the
+    // current backend regardless of T, which clobbers neighboring elements;
+    // copy exactly @sizeOf(T) bytes from the value's own address instead.
+    let n = @sizeOf(T) as usize
+    if n != 0 {
+        let src = unsafe { ((&value) as usize) }
+        if !mem.copy_bytes(addr, src, n) { unreachable }
+    }
+}
+
+fn new[T]() -> List[T] {
+    return List[T]{ .data = 0, .len = 0, .capacity = 0 }
+}
+
+fn get[T](list: &List[T], index: usize) -> T {
+    if index >= list.len { unreachable }
+    return read_at[T](list.data, index)
+}
+
+fn set[T](list: &mut List[T], index: usize, value: T) {
+    if index >= list.len { unreachable }
+    write_at[T](list.data, index, value)
+}
+
+fn clear[T](list: &mut List[T]) {
+    list.len = 0
+}
+
+// Grow the buffer to at least min_capacity elements. Returns the new
+// capacity, or Err on overflow/OOM. The old buffer is freed (a no-op when
+// region-owned).
+fn grow[T](list: &mut List[T], min_capacity: usize) -> Result[usize, AllocError] {
+    if list.capacity >= min_capacity {
+        return Ok(list.capacity)
+    }
+    let elem_size = @sizeOf(T) as usize
+    mut new_capacity: usize = if list.capacity == 0 { 8 as usize } else { list.capacity * 2 }
+    while new_capacity < min_capacity {
+        new_capacity *= 2 as usize
+    }
+    let max_usize: usize = (-1 as i64) as usize
+    if elem_size != 0 && new_capacity > max_usize / elem_size {
+        return Err(SizeOverflow)
+    }
+    let bytes = new_capacity * elem_size
+    let new_data = mem.alloc(bytes)
+    if new_data == 0 {
+        return Err(OutOfMemory)
+    }
+    let old_data = list.data
+    let old_len = list.len
+    if old_len != 0 && !mem.copy_bytes(new_data, old_data, old_len * elem_size) {
+        mem.free(new_data)
+        return Err(OutOfMemory)
+    }
+    if old_data != 0 {
+        mem.free(old_data)
+    }
+    list.data = new_data
+    list.capacity = new_capacity
+    return Ok(new_capacity)
+}
+
+fn append[T](list: &mut List[T], value: T) -> Result[usize, AllocError] {
+    let needed = list.len + 1 as usize
+    if list.capacity < needed {
+        let grown = grow(list, needed)
+        match grown {
+            Ok(_) => {},
+            Err(e) => { return Err(e) },
+        }
+    }
+    let index = list.len
+    write_at[T](list.data, index, value)
+    list.len = index + 1 as usize
+    return Ok(index)
+}
+
+fn insert[T](list: &mut List[T], index: usize, value: T) -> Result[usize, AllocError] {
+    if index > list.len { unreachable }
+    let needed = list.len + 1 as usize
+    if list.capacity < needed {
+        let grown = grow(list, needed)
+        match grown {
+            Ok(_) => {},
+            Err(e) => { return Err(e) },
+        }
+    }
+    mut i = list.len
+    while i > index {
+        // bind first: a nested read_at call as write_at's value argument
+        // mis-lowers (writes 0) in the current backend
+        let v = read_at[T](list.data, i - 1 as usize)
+        write_at[T](list.data, i, v)
+        i -= 1 as usize
+    }
+    write_at[T](list.data, index, value)
+    list.len = list.len + 1 as usize
+    return Ok(index)
+}
+
+fn remove[T](list: &mut List[T], index: usize) -> T {
+    if index >= list.len { unreachable }
+    let value = read_at[T](list.data, index)
+    mut i = index
+    while i + 1 as usize < list.len {
+        // bind first: a nested read_at call as write_at's value argument
+        // mis-lowers (writes 0) in the current backend
+        let v = read_at[T](list.data, i + 1 as usize)
+        write_at[T](list.data, i, v)
+        i += 1 as usize
+    }
+    list.len = list.len - 1 as usize
+    return value
+}
+
+fn pop[T](list: &mut List[T]) -> Option[T] {
+    if list.len == 0 {
+        return None
+    }
+    return Some(remove(list, list.len - 1 as usize))
+}
+
+test "append, get, set" {
+    region work {
+        mut list = new[i32]()
+        { assert(match append(&mut list, 10) { Ok(i) => i == 0, Err(_) => false }) }
+        { assert(match append(&mut list, 20) { Ok(i) => i == 1, Err(_) => false }) }
+        { assert(match append(&mut list, 30) { Ok(_) => true, Err(_) => false }) }
+        assert(list.len == 3)
+        { assert(get(&list, 0 as usize) == 10) }
+        { assert(get(&list, 2 as usize) == 30) }
+        { set(&mut list, 1 as usize, 99) }
+        { assert(get(&list, 1 as usize) == 99) }
+    }
+}
+
+test "grow keeps contents and doubles capacity" {
+    region work {
+        mut list = new[u64]()
+        mut i: usize = 0
+        while i < 100 {
+            { assert(match append(&mut list, i * 7 as u64) { Ok(_) => true, Err(_) => false }) }
+            i += 1 as usize
+        }
+        assert(list.len == 100)
+        assert(list.capacity >= 100)
+        { assert(get(&list, 0 as usize) == 0) }
+        { assert(get(&list, 99 as usize) == 99 * 7 as u64) }
+    }
+}
+
+test "insert, remove, pop" {
+    region work {
+        mut list = new[i32]()
+        { let _ = append(&mut list, 1) }
+        { let _ = append(&mut list, 3) }
+        { assert(match insert(&mut list, 1 as usize, 2) { Ok(_) => true, Err(_) => false }) }
+        assert(list.len == 3)
+        { assert(get(&list, 0 as usize) == 1) }
+        { assert(get(&list, 1 as usize) == 2) }
+        { assert(get(&list, 2 as usize) == 3) }
+        { assert(remove(&mut list, 1 as usize) == 2) }
+        assert(list.len == 2)
+        { assert(get(&list, 1 as usize) == 3) }
+        { assert(match pop(&mut list) { Some(v) => v == 3, None => false }) }
+        { assert(match pop(&mut list) { Some(v) => v == 1, None => false }) }
+        { assert(match pop(&mut list) { Some(_) => false, None => true }) }
+        assert(list.len == 0)
+    }
+}
+
+test "region discipline: append/clear loop shows no net growth" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut list = new[u64]()
+        mut round: usize = 0
+        while round < 20 {
+            mut i: usize = 0
+            while i < 100 {
+                { assert(match append(&mut list, i) { Ok(_) => true, Err(_) => false }) }
+                i += 1 as usize
+            }
+            { clear(&mut list) }
+            round += 1 as usize
+        }
+        // Capacity is retained across clear(), so after the first round no
+        // further allocations happen: the count is steady for later rounds.
+        let steady = mem.allocation_count()
+        mut round2: usize = 0
+        while round2 < 20 {
+            mut i: usize = 0
+            while i < 100 {
+                { let _ = append(&mut list, i) }
+                i += 1 as usize
+            }
+            { clear(&mut list) }
+            assert(mem.allocation_count() == steady)
+            round2 += 1 as usize
+        }
+    }
+    assert(mem.allocation_count() == baseline)
+}
+
+test "region reset releases the whole list" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut list = new[u64]()
+        mut i: usize = 0
+        while i < 1000 {
+            { let _ = append(&mut list, i) }
+            i += 1 as usize
+        }
+        assert(list.len == 1000)
+        assert(mem.allocation_count() > baseline)
+    }
+    assert(mem.allocation_count() == baseline)
+}

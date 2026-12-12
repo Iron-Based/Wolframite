@@ -1,0 +1,115 @@
+// Text utilities: generic slice helpers (equals / starts_with / index_of)
+// over []T with an element equality function, plus byte/string key helpers
+// (eq_u8, eq_string, hash_string) used by the map and the interner.
+//
+// No general formatting subsystem: diagnostics compose itoa/utoa and
+// string_concat (ADR-0001 §2).
+
+fn eq_u8(a: u8, b: u8) -> bool {
+    return a == b
+}
+
+fn eq_string(a: String, b: String) -> bool {
+    return string_eq(a, b)
+}
+
+// FNV-1a-style byte hash. Constants fit in i64 so they lex as integers and
+// are typed u64 by the annotation (literals above i64::MAX lex as floats).
+let hash_basis: u64 = 1469598103934665603
+let hash_prime: u64 = 1099511628211
+
+fn hash_string(s: String) -> u64 {
+    mut h: u64 = hash_basis
+    for byte in s {
+        h = h ^ (byte as u64)
+        h = h * hash_prime
+    }
+    return h
+}
+
+fn equals[T](a: []T, b: []T, eq: fn(T, T) -> bool) -> bool {
+    if a.len != b.len {
+        return false
+    }
+    let a_len = a.len as usize
+    mut i: usize = 0
+    while i < a_len {
+        if !eq(a[i], b[i]) {
+            return false
+        }
+        i += 1 as usize
+    }
+    return true
+}
+
+fn starts_with[T](a: []T, prefix: []T, eq: fn(T, T) -> bool) -> bool {
+    if prefix.len > a.len {
+        return false
+    }
+    let p_len = prefix.len as usize
+    mut i: usize = 0
+    while i < p_len {
+        if !eq(a[i], prefix[i]) {
+            return false
+        }
+        i += 1 as usize
+    }
+    return true
+}
+
+fn index_of[T](a: []T, needle: []T, eq: fn(T, T) -> bool) -> Option[usize] {
+    if needle.len == 0 {
+        return Some(0 as usize)
+    }
+    if needle.len > a.len {
+        return None
+    }
+    let a_len = a.len as usize
+    let n_len = needle.len as usize
+    mut i: usize = 0
+    while i + n_len <= a_len {
+        if starts_with(a[i..a_len], needle, eq) {
+            return Some(i)
+        }
+        i += 1 as usize
+    }
+    return None
+}
+
+fn eq_i32(a: i32, b: i32) -> bool {
+    return a == b
+}
+
+test "equals on byte slices" {
+    assert(equals("hello" , "hello", eq_u8))
+    assert(!equals("hello", "hellp", eq_u8))
+    assert(!equals("hello", "hello!", eq_u8))
+    assert(equals("", "", eq_u8))
+}
+
+test "starts_with and index_of on bytes" {
+    assert(starts_with("compiler/wfr", "compiler", eq_u8))
+    assert(!starts_with("compiler", "compiler/wfr", eq_u8))
+    assert(match index_of("compiler/wfr", "wfr", eq_u8) { Some(i) => i == 9, None => false })
+    assert(match index_of("compiler/wfr", "wfr!", eq_u8) { Some(_) => false, None => true })
+    assert(match index_of("abc", "", eq_u8) { Some(i) => i == 0, None => false })
+    assert(match index_of("abcabc", "bc", eq_u8) { Some(i) => i == 1, None => false })
+}
+
+test "generic slice helpers over i32" {
+    let values = [10, 20, 30, 20, 10]
+    let view: []i32 = values[..]
+    let needle = [20, 30]
+    let needle_view: []i32 = needle[..]
+    assert(equals(view, view, eq_i32))
+    assert(starts_with(view, values[0..2], eq_i32))
+    assert(match index_of(view, needle_view, eq_i32) { Some(i) => i == 1, None => false })
+    let missing = [30, 30]
+    assert(match index_of(view, missing[..], eq_i32) { Some(_) => false, None => true })
+}
+
+test "hash_string is deterministic" {
+    assert(hash_string("wfc") == hash_string("wfc"))
+    assert(hash_string("wfc") != hash_string("wfc "))
+    assert(hash_string("") == hash_basis)
+}
