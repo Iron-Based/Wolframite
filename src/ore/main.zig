@@ -420,6 +420,10 @@ fn reportLinkError(io: Io, err: link_mod.LinkError, target: @import("Tungsten").
     switch (err) {
         link_mod.LinkError.CompileFailed => reportErr(io, "error: compilation failed\n", .{}),
         link_mod.LinkError.LinkFailed => reportErr(io, "error: link failed (ferro link error)\n", .{}),
+        link_mod.LinkError.HostLibMissing => {
+            reportErr(io, "error: could not find the wfr_abi host archive 'wfr_abi_host'\n", .{});
+            reportErr(io, "       run 'zig build' from the repository root for the selected target first\n", .{});
+        },
         link_mod.LinkError.StdLibMissing => {
             reportErr(io, "error: could not find the Wolframite runtime archive 'wfr_std'\n", .{});
             if (target != hostTarget()) {
@@ -980,6 +984,10 @@ fn cmdSmelt(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
                     reportErr(io, "error: link failed\n", .{});
                     return 1;
                 },
+                link_mod.LinkError.HostLibMissing => {
+                    reportErr(io, "error: could not find wfr_abi_host archive\n", .{});
+                    return 1;
+                },
                 link_mod.LinkError.StdLibMissing => {
                     reportErr(io, "error: could not find wfr_std runtime\n", .{});
                     return 1;
@@ -1008,6 +1016,10 @@ fn runWfrFile(gpa: Allocator, io: Io, source_path: []const u8, prog_args: []cons
         },
         link_mod.LinkError.LinkFailed => {
             reportErr(io, "error: link failed\n", .{});
+            return 1;
+        },
+        link_mod.LinkError.HostLibMissing => {
+            reportErr(io, "error: could not find wfr_abi_host archive\n", .{});
             return 1;
         },
         link_mod.LinkError.StdLibMissing => {
@@ -1238,6 +1250,12 @@ fn cmdTest(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
         link_mod.LinkError.LinkFailed => {
             reportErr(io, "error: link failed (ferro link error)\n", .{});
             reportErr(io, "test result: FAILED (link)\n", .{});
+            return 1;
+        },
+        link_mod.LinkError.HostLibMissing => {
+            reportErr(io, "error: could not find the wfr_abi host archive 'wfr_abi_host'\n", .{});
+            reportErr(io, "       run 'zig build' from the repository root first\n", .{});
+            reportErr(io, "test result: FAILED (host archive missing)\n", .{});
             return 1;
         },
         link_mod.LinkError.StdLibMissing => {

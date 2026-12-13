@@ -1,0 +1,199 @@
+// Drive Tungsten + Ferro without the Zig frontend through wfr_abi_host_*.
+// Run from the repository root after `zig build`:
+//
+//   zig-out/bin/ore build examples/wfr_abi_host.wfr --emit-bin
+//   zig-out/bin/ore run examples/wfr_abi_host.wfr
+//   zig-out/wfr_abi_host_hello.exe       # Windows
+//   zig-out/wfr_abi_host_hello           # Linux
+//
+// The generated hello executable prints "Hello from wfr_abi!". The driver
+// also checks that malformed IR returns a line/column diagnostic record.
+
+struct HostByteSlice {
+    data: &u8,
+    len: usize,
+}
+
+struct HostDiagnostic {
+    line: u32,
+    col: u32,
+    code: u32,
+    message_len: u32,
+    message: [256]u8,
+}
+
+extern fn wfr_abi_host_version() -> u32
+extern fn wfr_abi_host_parse(source: &u8, source_len: usize, out_handle: &mut u32, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
+extern fn wfr_abi_host_verify(handle: u32, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
+extern fn wfr_abi_host_emit_object(handle: u32, output: &mut u8, output_capacity: usize, out_size: &mut usize, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
+extern fn wfr_abi_host_destroy(handle: u32) -> i32
+extern fn wfr_abi_host_link(objects: &HostByteSlice, object_count: usize, archives: &HostByteSlice, archive_count: usize, output_path: &u8, output_path_len: usize, target: u32, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
+
+extern fn wfr_std_alloc(size: usize) -> usize
+extern fn wfr_std_file_read(path: String, dst: String) -> i64
+extern fn wfr_std_file_write(path: String, data: String) -> i64
+extern fn wfr_std_file_exists(path: String) -> i32
+extern fn wfr_std_write(fd: i64, source: &u8, len: usize) -> i64
+
+fn store_u64(address: usize, value: u64) {
+    unsafe { ((address as &mut u64)).* = value }
+}
+
+fn load_u64(address: usize) -> u64 {
+    return unsafe { ((address as &u64)).* }
+}
+
+fn raw_string(data: usize, len: usize, descriptor: usize) -> String {
+    store_u64(descriptor, data as u64)
+    store_u64(descriptor + 8 as usize, len as u64)
+    return unsafe { ((descriptor as &String).*) }
+}
+
+fn report_diagnostic(diagnostic_address: usize) {
+    let message_len = unsafe { ((diagnostic_address + 12 as usize) as &u32).* }
+    if message_len == 0 { return }
+    let message = unsafe { (diagnostic_address + 16 as usize) as &u8 }
+    let _ = wfr_std_write(2, message, message_len as usize)
+    let newline = "\n"
+    let _ = wfr_std_write(2, &newline[0], 1)
+}
+
+// Each wrapper owns the short-lived mutable borrows required by its extern
+// call. Results cross back to the driver as scalars or raw scalar slots.
+fn check_malformed(diagnostic_address: usize) -> i32 {
+    let malformed = "wfr_abi 1\ntarget invalid\n\n"
+    mut handle: u32 = 0
+    mut count: usize = 0
+    let status = { wfr_abi_host_parse(&malformed[0], malformed.len as usize, &mut handle, unsafe { diagnostic_address as &mut HostDiagnostic }, 4 as usize, &mut count) }
+    if status != 4 || handle != 0 || count != 1 { return 1 }
+    let line = unsafe { (diagnostic_address as &HostDiagnostic).*.line }
+    let col = unsafe { (diagnostic_address as &HostDiagnostic).*.col }
+    if line != 2 || col == 0 { return 2 }
+    return 0
+}
+
+fn check_empty(diagnostic_address: usize) -> i32 {
+    let source = "wfr_abi 1\ntarget windows_x86_64\n\n"
+    mut handle: u32 = 0
+    mut count: usize = 0
+    let status = { wfr_abi_host_parse(&source[0], source.len as usize, &mut handle, unsafe { diagnostic_address as &mut HostDiagnostic }, 4 as usize, &mut count) }
+    if status != 0 { return 1 }
+    return wfr_abi_host_destroy(handle)
+}
+
+fn parse_module(source_address: usize, source_size: usize, diagnostic_address: usize, handle_slot: usize) -> i32 {
+    mut handle: u32 = 0
+    mut count: usize = 0
+    let status = { wfr_abi_host_parse(unsafe { source_address as &u8 }, source_size, &mut handle, unsafe { diagnostic_address as &mut HostDiagnostic }, 4 as usize, &mut count) }
+    store_u64(handle_slot, handle as u64)
+    return status
+}
+
+fn verify_module(handle: u32, diagnostic_address: usize) -> i32 {
+    mut count: usize = 0
+    let status = { wfr_abi_host_verify(handle, unsafe { diagnostic_address as &mut HostDiagnostic }, 4 as usize, &mut count) }
+    return status
+}
+
+fn emit_module(handle: u32, output_address: usize, output_capacity: usize, diagnostic_address: usize, size_slot: usize) -> i32 {
+    mut size: usize = 0
+    mut count: usize = 0
+    let status = { wfr_abi_host_emit_object(handle, unsafe { output_address as &mut u8 }, output_capacity, &mut size, unsafe { diagnostic_address as &mut HostDiagnostic }, 4 as usize, &mut count) }
+    store_u64(size_slot, size as u64)
+    return status
+}
+
+fn link_module(object_path: String, runtime_path: String, executable_path: String, target: u32, diagnostic_address: usize) -> i32 {
+    let objects = [HostByteSlice{ .data = &object_path[0], .len = object_path.len as usize }]
+    let archives = [HostByteSlice{ .data = &runtime_path[0], .len = runtime_path.len as usize }]
+    mut count: usize = 0
+    let status = { wfr_abi_host_link(&objects[0], 1 as usize, &archives[0], 1 as usize, &executable_path[0], executable_path.len as usize, target, unsafe { diagnostic_address as &mut HostDiagnostic }, 4 as usize, &mut count) }
+    return status
+}
+
+fn main() -> i32 {
+    if wfr_abi_host_version() != 1 { return 1 }
+
+    region work {
+        let diagnostic_address = wfr_std_alloc(272 * 4)
+        let handle_slot = wfr_std_alloc(8)
+        let size_slot = wfr_std_alloc(8)
+        if diagnostic_address == 0 || handle_slot == 0 || size_slot == 0 { return 2 }
+        print("host stage: malformed")
+        if check_malformed(diagnostic_address) != 0 { return 3 }
+        print("host stage: empty")
+        if check_empty(diagnostic_address) != 0 { return 16 }
+        print("host stage: select")
+
+        // Select the IR and archive matching the installed host runtime.
+        mut ir_path = "examples/wfr_abi_hello_linux.wfir"
+        mut runtime_path = "zig-out/lib/libwfr_std.a"
+        mut object_path = "zig-out/wfr_abi_host_hello.o"
+        mut executable_path = "zig-out/wfr_abi_host_hello"
+        mut target: u32 = 0
+        if wfr_std_file_exists("zig-out/lib/wfr_std.lib") == 1 {
+            ir_path = "examples/wfr_abi_hello_windows.wfir"
+            runtime_path = "zig-out/lib/wfr_std.lib"
+            object_path = "zig-out/wfr_abi_host_hello.obj"
+            executable_path = "zig-out/wfr_abi_host_hello.exe"
+            target = 1
+        } else if wfr_std_file_exists(runtime_path) != 1 {
+            return 4
+        }
+
+        // Slurp the checked-in module into a raw caller-owned buffer.
+        let source_capacity: usize = 4096
+        let source_address = wfr_std_alloc(source_capacity)
+        let source_descriptor = wfr_std_alloc(16)
+        if source_address == 0 || source_descriptor == 0 { return 5 }
+        let source_buffer = raw_string(source_address, source_capacity, source_descriptor)
+        let source_size = wfr_std_file_read(ir_path, source_buffer)
+        if source_size <= 0 { return 6 }
+
+        print("host stage: parse")
+        let parse_status = parse_module(source_address, source_size as usize, diagnostic_address, handle_slot)
+        if parse_status != 0 {
+            report_diagnostic(diagnostic_address)
+            return 7 + parse_status
+        }
+        print("host stage: verify")
+        let handle = load_u64(handle_slot) as u32
+        if handle == 0 { return 8 }
+        if verify_module(handle, diagnostic_address) != 0 {
+            let _ = wfr_abi_host_destroy(handle)
+            return 9
+        }
+
+        // A zero-capacity emission is a size query; the second call writes the
+        // exact object bytes into storage owned by this Wolframite program.
+        print("host stage: size")
+        let size_status = emit_module(handle, diagnostic_address, 0, diagnostic_address, size_slot)
+        let object_size = load_u64(size_slot) as usize
+        if size_status != 6 || object_size == 0 {
+            let _ = wfr_abi_host_destroy(handle)
+            return 10
+        }
+        let object_address = wfr_std_alloc(object_size)
+        let object_descriptor = wfr_std_alloc(16)
+        if object_address == 0 || object_descriptor == 0 {
+            let _ = wfr_abi_host_destroy(handle)
+            return 11
+        }
+        let emit_status = emit_module(handle, object_address, object_size, diagnostic_address, size_slot)
+        if emit_status != 0 || load_u64(size_slot) as usize != object_size {
+            let _ = wfr_abi_host_destroy(handle)
+            return 12
+        }
+        if wfr_abi_host_destroy(handle) != 0 { return 13 }
+
+        print("host stage: write")
+        let object_data = raw_string(object_address, object_size, object_descriptor)
+        if wfr_std_file_write(object_path, object_data) != object_size as i64 { return 14 }
+        print("host stage: link")
+        if link_module(object_path, runtime_path, executable_path, target, diagnostic_address) != 0 { return 15 }
+        print("host stage: linked")
+    }
+
+    print("wfr_abi_host ok")
+    return 0
+}

@@ -165,11 +165,28 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(wfr_std_lib);
 
+    // wfr_abi_host — Tungsten + Ferro behind the serialized wfr_abi boundary.
+    // ore adds this archive only when the program object references one of its
+    // exported host entry points.
+    const wfr_abi_host_lib = b.addLibrary(.{
+        .name = "wfr_abi_host",
+        .linkage = .static,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("libs/backend/src/host.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = false,
+        }),
+        .use_llvm = false,
+    });
+    b.installArtifact(wfr_abi_host_lib);
+
     // Gate every artifact's compile step on the build-start message so the
     // message is guaranteed to print before any compilation begins.
     exe.step.dependOn(build_start);
     ore_exe.step.dependOn(build_start);
     wfr_std_lib.step.dependOn(build_start);
+    wfr_abi_host_lib.step.dependOn(build_start);
 
     const run_ore_cmd = b.addRunArtifact(ore_exe);
     run_ore_cmd.step.dependOn(b.getInstallStep());
@@ -315,9 +332,10 @@ pub fn build(b: *std.Build) void {
 
     // Compiles the toolchain and installs it to the install directory:
     // `%USERPROFILE%\wolframite\bin` (ore/Wolframite) and `%USERPROFILE%\wolframite\lib`
-    // (wfr_std) on Windows, `/usr/local/bin` + `/usr/local/wolframite/lib` on Linux.
-    const install_compiler_step = b.step("install-compiler", "Install Wolframite, ore, and the wfr_std runtime");
-    addInstallCompilerStep(b, install_compiler_step, &.{ exe, ore_exe }, wfr_std_lib);
+    // (runtime/toolchain archives) on Windows, `/usr/local/bin` +
+    // `/usr/local/wolframite/lib` on Linux.
+    const install_compiler_step = b.step("install-compiler", "Install Wolframite, ore, and the runtime/toolchain archives");
+    addInstallCompilerStep(b, install_compiler_step, &.{ exe, ore_exe }, &.{ wfr_std_lib, wfr_abi_host_lib });
     // std.debug.print("[wolframite] toolchain installed\n", .{});  // see NOTE above
 
     // Just like flags, top level steps are also listed in the `--help` menu.
@@ -355,8 +373,9 @@ fn addPrintStep(
 ///   `$HOME/wolframite/bin` + `$HOME/wolframite/lib` when those locations cannot
 ///   be written to (e.g. running unprivileged)
 ///
-/// `lib_artifact`, when provided, is installed into the `lib` directory next to
-/// `bin` so `ore` (which resolves `<exedir>/../lib`) can find `wfr_std`.
+/// `lib_artifacts` are installed into the `lib` directory next to `bin` so
+/// `ore` (which resolves `<exedir>/../lib`) can find the runtime and on-demand
+/// wfr_abi host archive.
 ///
 /// Returns the step performing the installation; wire it up with
 /// `step.dependOn(...)`.
@@ -364,14 +383,14 @@ fn addInstallCompilerStep(
     b: *std.Build,
     install_step: *std.Build.Step,
     bin_artifacts: []const *std.Build.Step.Compile,
-    lib_artifact: ?*std.Build.Step.Compile,
+    lib_artifacts: []const *std.Build.Step.Compile,
 ) void {
     // Requesting the emitted binaries is what pulls the compilation of each
     // artifact into the graph.
     for (bin_artifacts) |artifact| {
         artifact.getEmittedBin().addStepDependencies(&install_step.*);
     }
-    if (lib_artifact) |lib| {
+    for (lib_artifacts) |lib| {
         lib.getEmittedBin().addStepDependencies(&install_step.*);
     }
 

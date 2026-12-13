@@ -27,6 +27,8 @@ pub const LinkError = error{
     CompileFailed,
     /// Ferro failed to link the object into an executable.
     LinkFailed,
+    /// The program references wfr_abi host entry points but their archive is absent.
+    HostLibMissing,
 };
 
 /// Directories, relative to the working directory, where `zig build` may have
@@ -49,6 +51,13 @@ fn stdLibNames(target: ferro.Target) []const []const u8 {
     };
 }
 
+fn hostLibNames(target: ferro.Target) []const []const u8 {
+    return switch (target) {
+        .windows_x86_64 => &.{"wfr_abi_host.lib"},
+        .linux_x86_64 => &.{ "libwfr_abi_host.a", "wfr_abi_host.a" },
+    };
+}
+
 /// Locate the Wolframite runtime object/archive for `target`, or fail with
 /// `StdLibMissing`.
 ///
@@ -66,9 +75,7 @@ fn stdLibNames(target: ferro.Target) []const []const u8 {
 /// Only archive names matching `target` are tried (see `stdLibNames`), so a
 /// cross-link either finds the target's runtime or fails with a clear
 /// `StdLibMissing` instead of linking a wrong-format archive.
-fn findWfrStdLib(io: std.Io, gpa: Allocator, target: ferro.Target) LinkError![]u8 {
-    const names = stdLibNames(target);
-
+fn findInstalledArchive(io: std.Io, gpa: Allocator, names: []const []const u8) LinkError![]u8 {
     // Project-local layouts (zig-out/), tried first.
     for (std_lib_dirs) |dir| {
         for (names) |name| {
@@ -112,6 +119,17 @@ fn findWfrStdLib(io: std.Io, gpa: Allocator, target: ferro.Target) LinkError![]u
     }
 
     return error.StdLibMissing;
+}
+
+fn findWfrStdLib(io: std.Io, gpa: Allocator, target: ferro.Target) LinkError![]u8 {
+    return findInstalledArchive(io, gpa, stdLibNames(target));
+}
+
+fn findWfrAbiHostLib(io: std.Io, gpa: Allocator, target: ferro.Target) LinkError![]u8 {
+    return findInstalledArchive(io, gpa, hostLibNames(target)) catch |err| switch (err) {
+        error.StdLibMissing => error.HostLibMissing,
+        else => err,
+    };
 }
 
 pub fn fileExists(io: std.Io, path: []const u8) bool {
@@ -235,19 +253,7 @@ fn linkBinaryImpl(
         object_paths.append(gpa, obj_path.?) catch return error.LinkFailed;
     }
 
-    if (!separate_objects) {
-        return linkObjectFile(io, gpa, object_paths.items[0], exe_path, dump_image, target);
-    }
-
-    const wfr_std_lib = try findWfrStdLib(io, gpa, target);
-    defer gpa.free(wfr_std_lib);
-
-    var opts = ferro.defaultLinkOptions(target);
-    opts.dump = dump_image;
-    ferro.linkObjects(io, gpa, object_paths.items, wfr_std_lib, exe_path, opts) catch |err| {
-        reportFerroError(io, err);
-        return error.LinkFailed;
-    };
+    return linkObjectFiles(io, gpa, object_paths.items, exe_path, dump_image, target);
 }
 
 /// Link an already-emitted relocatable object with the target runtime. This is
@@ -260,12 +266,55 @@ pub fn linkObjectFile(
     dump_image: bool,
     target: ferro.Target,
 ) LinkError!void {
+    return linkObjectFiles(io, gpa, &.{obj_path}, exe_path, dump_image, target);
+}
+
+fn objectUsesWfrAbiHost(object: *const ferro.Object) bool {
+    for (object.symbols.items) |symbol| {
+        if (symbol.section == null and std.mem.startsWith(u8, symbol.name, "wfr_abi_host_")) return true;
+    }
+    return false;
+}
+
+fn objectsUseWfrAbiHost(io: std.Io, gpa: Allocator, object_paths: []const []const u8) LinkError!bool {
+    for (object_paths) |path| {
+        var object = ferro.readObject(io, gpa, path) catch |err| {
+            reportFerroError(io, err);
+            return error.LinkFailed;
+        };
+        defer object.deinit(gpa);
+        if (objectUsesWfrAbiHost(&object)) return true;
+    }
+    return false;
+}
+
+fn linkObjectFiles(
+    io: std.Io,
+    gpa: Allocator,
+    object_paths: []const []const u8,
+    exe_path: []const u8,
+    dump_image: bool,
+    target: ferro.Target,
+) LinkError!void {
+    if (object_paths.len == 0) return error.LinkFailed;
+
+    var archive_paths: std.ArrayList([]const u8) = .empty;
+    defer archive_paths.deinit(gpa);
+
     const wfr_std_lib = try findWfrStdLib(io, gpa, target);
     defer gpa.free(wfr_std_lib);
+    archive_paths.append(gpa, wfr_std_lib) catch return error.LinkFailed;
+
+    var host_lib: ?[]u8 = null;
+    defer if (host_lib) |path| gpa.free(path);
+    if (try objectsUseWfrAbiHost(io, gpa, object_paths)) {
+        host_lib = try findWfrAbiHostLib(io, gpa, target);
+        archive_paths.append(gpa, host_lib.?) catch return error.LinkFailed;
+    }
 
     var opts = ferro.defaultLinkOptions(target);
     opts.dump = dump_image;
-    ferro.linkObject(io, gpa, obj_path, wfr_std_lib, exe_path, opts) catch |err| {
+    ferro.linkObjectsWithArchives(io, gpa, object_paths, archive_paths.items, exe_path, opts) catch |err| {
         reportFerroError(io, err);
         return error.LinkFailed;
     };
@@ -408,6 +457,56 @@ test "linkBinary reports StdLibMissing when the runtime archive is absent" {
         }
     } else |err| {
         try std.testing.expectEqual(true, runtime_absent);
+        try std.testing.expectEqual(LinkError.StdLibMissing, err);
+    }
+}
+
+test "linkBinary links the wfr_abi host archive on demand" {
+    const io = std.testing.io;
+    const gpa = std.testing.allocator;
+
+    const source_path = "link_binary_host_on_demand.wfr";
+    const exe_path = "link_binary_host_on_demand.exe";
+    const obj_path = replaceExt(gpa, exe_path, hostObjectExt()) catch {
+        return;
+    };
+    defer gpa.free(obj_path);
+    defer {
+        _ = std.Io.Dir.cwd().deleteFile(io, source_path) catch {};
+        _ = std.Io.Dir.cwd().deleteFile(io, exe_path) catch {};
+        _ = std.Io.Dir.cwd().deleteFile(io, obj_path) catch {};
+    }
+
+    // The extern reference is what the on-demand archive detection scans for.
+    const source = "extern fn wfr_abi_host_version() -> u32\n\nfn main() -> i32 { return wfr_abi_host_version() as i32 }\n";
+    if (std.Io.Dir.cwd().writeFile(io, .{ .sub_path = source_path, .data = source })) |_| {} else |_| {
+        return;
+    }
+
+    // Whether the host archive is present decides the outcome: a successful
+    // link+run of a program referencing the shim requires it on disk.
+    var host_absent: bool = true;
+    if (findWfrAbiHostLib(io, gpa, hostTarget())) |path| {
+        gpa.free(path);
+        host_absent = false;
+    } else |_| {}
+
+    if (host_absent) {
+        if (linkBinary(io, gpa, source_path, exe_path, false, false, hostTarget())) |_| {
+            try std.testing.expect(false);
+        } else |err| {
+            try std.testing.expectEqual(LinkError.HostLibMissing, err);
+        }
+        return;
+    }
+
+    if (linkBinary(io, gpa, source_path, exe_path, false, false, hostTarget())) |_| {
+        if (std.Io.Dir.cwd().statFile(io, exe_path, .{})) |_| {} else |_| {
+            try std.testing.expect(false);
+        }
+    } else |err| {
+        // A present archive can still fail if wfr_std is missing; that error
+        // must not be masked as HostLibMissing.
         try std.testing.expectEqual(LinkError.StdLibMissing, err);
     }
 }

@@ -3,9 +3,9 @@
 
 Copies the built artifacts from zig-out/ to the platform install location:
 
-* Windows: %USERPROFILE%\wolframite\{bin,lib}  (ore.exe, Wolframite.exe, wfr_std.lib)
+* Windows: %USERPROFILE%\wolframite\{bin,lib}  (ore.exe, Wolframite.exe, runtime/toolchain .lib files)
 * Unix:    /usr/local/wolframite\{bin,lib} when root, else $HOME/wolframite\{bin,lib}
-           (ore, Wolframite, libwfr_std.a)
+           (ore, Wolframite, runtime/toolchain .a files)
 """
 from __future__ import annotations
 
@@ -20,7 +20,10 @@ BIN_SRC = ZIG_OUT / "bin"
 LIB_SRC = ZIG_OUT / "lib"
 
 BINARIES = ("ore", "Wolframite")
-LIB_NAMES = {"windows": "wfr_std.lib", "posix": "libwfr_std.a"}
+LIB_NAMES = {
+    "windows": ("wfr_std.lib", "wfr_abi_host.lib"),
+    "posix": ("libwfr_std.a", "libwfr_abi_host.a"),
+}
 
 
 def is_windows() -> bool:
@@ -61,13 +64,13 @@ def main() -> int:
         if not is_windows():
             dst.chmod(dst.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
-    # Copy the runtime library next to bin so ore can resolve wfr_std
-    lib_name = LIB_NAMES["windows" if is_windows() else "posix"]
-    lib_src = LIB_SRC / lib_name
-    if not lib_src.is_file():
-        print(f"missing built artifact: {lib_src}", file=sys.stderr)
-        return 1
-    shutil.copy2(lib_src, lib_dir / lib_name)
+    # Copy runtime/toolchain archives next to bin so ore can resolve them.
+    for lib_name in LIB_NAMES["windows" if is_windows() else "posix"]:
+        lib_src = LIB_SRC / lib_name
+        if not lib_src.is_file():
+            print(f"missing built artifact: {lib_src}", file=sys.stderr)
+            return 1
+        shutil.copy2(lib_src, lib_dir / lib_name)
 
     print(f"Successfully installed Wolframite to {install}")
     return 0

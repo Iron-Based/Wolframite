@@ -265,6 +265,7 @@ noted. Multi-file programs list their entry and imported modules.
 | `examples/casts.ir`, `control_flow.ir`, `regions.ir`, `slices.ir` | H6, H7 | wfr_abi IR text as fixed input: object bytes + linked run output |
 | `examples/wfr_abi_hello_linux.wfir` | H6, H7 (target `linux_x86_64`) | frontend-independent ore `.wfir` pipeline |
 | `examples/wfr_abi_hello_windows.wfir` | H6, H7 (target `windows_x86_64`) | cross-target object + behavior |
+| `examples/wfr_abi_host.wfr` | host-shim (S0.4) | Wolframite-only driver over the `wfr_abi_host_*` entry points: version, parse/verify of the checked-in `.wfir`, object emission, Ferro link, run |
 
 ### 5.4 ore-level and doc-conformance inputs
 

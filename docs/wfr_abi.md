@@ -686,3 +686,72 @@ binary previously produced by `ore build input.wfir`; as with source input, it
 does not compile or link and cannot run a foreign-target executable. Syntax and
 verification failures are reported with the input path and the reader's
 one-based line and column when available.
+
+## 18. Host entry points for non-Zig frontends
+
+Tungsten and Ferro are exposed to non-Zig frontends — the self-hosted compiler
+in particular — through a fixed, non-variadic C-ABI surface compiled into the
+static archive `wfr_abi_host` (`zig build` installs it next to `wfr_std` as
+`wfr_abi_host.lib` / `libwfr_abi_host.a`). The surface is part of this
+contract and is versioned together with the format: the version query returns
+the `wfr_abi` format version, and any change to these signatures or record
+layouts requires a format-version bump under the same rules as section 1.
+
+All handles are u32 registry indexes into shim-owned module slots; a zero or
+stale handle is `invalid_handle` and never a pointer. All shim-owned memory is
+obtained through the runtime's `wfr_std_alloc`/`wfr_std_free` allocator
+adapter, so shim state obeys the caller's region discipline. Diagnostics are
+returned through caller-owned records — `{line, col, code, message_len,
+message[256]}` with `message_len` bytes initialized and `message`
+NUL-free — because no Zig slice, error union, or pointer to a module crosses
+the boundary. Every entry point returns a status code: 0 ok, 1
+invalid_argument, 2 invalid_handle, 3 out_of_memory, 4 malformed_ir,
+5 verification_failed, 6 buffer_too_small, 7 object_emission_failed,
+8 link_failed.
+
+```c
+// wfr_abi text format version implemented by this archive.
+uint32_t wfr_abi_host_version(void);
+
+// Parse one module. On success *out_handle is a nonzero handle released with
+// wfr_abi_host_destroy. Malformed input reports the reader's one-based
+// line/column in diagnostics[0].
+int32_t wfr_abi_host_parse(const uint8_t *source, size_t source_len,
+    uint32_t *out_handle, Diagnostic *diagnostics,
+    size_t diagnostic_capacity, size_t *diagnostic_count);
+
+// Re-run Tungsten verification; each verifier report is one diagnostic record
+// (line/col zero for module-level reports).
+int32_t wfr_abi_host_verify(uint32_t handle, Diagnostic *diagnostics,
+    size_t diagnostic_capacity, size_t *diagnostic_count);
+
+// Emit a relocatable object for the module's header target. A zero-capacity
+// call is a size query: *out_size receives the required byte count and the
+// buffer is not written. Byte counts always match section 12's object rules.
+int32_t wfr_abi_host_emit_object(uint32_t handle, uint8_t *output,
+    size_t output_capacity, size_t *out_size, Diagnostic *diagnostics,
+    size_t diagnostic_capacity, size_t *diagnostic_count);
+
+// Destroy a handle; its slot may be reused by a later parse.
+int32_t wfr_abi_host_destroy(uint32_t handle);
+
+// Link object files and one or more archives into an executable at
+// output_path. Target: 0 = Linux x86-64, 1 = Windows x86-64. Paths are passed
+// as {const uint8_t *data, size_t len} byte ranges.
+int32_t wfr_abi_host_link(const ByteRange *objects, size_t object_count,
+    const ByteRange *archives, size_t archive_count,
+    const uint8_t *output_path, size_t output_path_len, uint32_t target,
+    Diagnostic *diagnostics, size_t diagnostic_capacity,
+    size_t *diagnostic_count);
+```
+
+Diagnostics beyond `diagnostic_capacity` increment `diagnostic_count` but are
+not stored, so callers can size the buffer from a first attempt. Status and
+diagnostic codes are stable; message text is not.
+
+ore resolves the archive on demand: a program object referencing any
+`wfr_abi_host_*` symbol links the host archive alongside the runtime archive
+(`multi-archive linking`), so toolchain archives can join the link without
+frontends naming them. `examples/wfr_abi_host.wfr` drives the full chain —
+version, parse, verify, emit, link, run — from Wolframite source with extern
+declarations only.
