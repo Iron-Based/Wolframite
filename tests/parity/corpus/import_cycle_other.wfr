@@ -1,0 +1,5 @@
+import import_cycle
+
+fn value() -> i32 {
+    return 1
+}

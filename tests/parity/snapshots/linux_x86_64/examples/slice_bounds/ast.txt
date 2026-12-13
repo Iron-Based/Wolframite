@@ -1,0 +1,66 @@
+wfr-ast-corpus 1
+module slice_bounds.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..7 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=13..16 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=27..33 text="values"
+                  .ty null
+                  .init_expr
+                    array_literal
+                      [0]
+                        int_literal 10
+                      [1]
+                        int_literal 20
+                      [2]
+                        int_literal 30
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=57..62 text="slice"
+                  .ty null
+                  .init_expr
+                    index_access
+                      .object
+                        identifier source=0 span=65..71 text="values"
+                      .index
+                        range_expr
+                          .start none
+                          .end none
+              [2]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=84..89 text="index"
+                  .ty null
+                  .init_expr
+                    int_literal 1
+              [3]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op add_assign
+                      .left
+                        identifier source=0 span=98..103 text="index"
+                      .right
+                        int_literal 2
+              [4]
+                return_stmt
+                  .value
+                    index_access
+                      .object
+                        identifier source=0 span=120..125 text="slice"
+                      .index
+                        identifier source=0 span=126..131 text="index"

@@ -1,0 +1,2 @@
+wfr-symbols 1
+function __wfr_m0_doc_example

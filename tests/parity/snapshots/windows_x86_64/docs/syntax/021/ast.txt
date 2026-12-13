@@ -1,0 +1,48 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      let_stmt
+        .mutable false
+        .name source=0 span=4..12 text="inferred"
+        .ty null
+        .init_expr
+          array_literal
+            [0]
+              int_literal 1
+            [1]
+              int_literal 2
+            [2]
+              int_literal 3
+    [1]
+      let_stmt
+        .mutable false
+        .name source=0 span=48..56 text="ascribed"
+        .ty
+          array_type
+            .size
+              int_literal 3
+            .elem
+              identifier source=0 span=61..64 text="i64"
+        .init_expr
+          array_literal
+            [0]
+              int_literal 1
+            [1]
+              int_literal 2
+            [2]
+              int_literal 3
+    [2]
+      let_stmt
+        .mutable false
+        .name source=0 span=91..96 text="empty"
+        .ty
+          array_type
+            .size
+              int_literal 0
+            .elem
+              identifier source=0 span=101..104 text="i32"
+        .init_expr
+          array_literal []

@@ -1,0 +1,806 @@
+wfr-ast-corpus 1
+module table_switch.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..8 text="dense"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=9..10 text="x"
+              .ty
+                identifier source=0 span=12..15 text="i32"
+        .return_type
+          identifier source=0 span=20..23 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    match_expr
+                      .keyword source=0 span=37..42 text="match"
+                      .scrutinee
+                        identifier source=0 span=43..44 text="x"
+                      .arms
+                        [0]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 32
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 64
+                        [1]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 31
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 62
+                        [2]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 30
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 60
+                        [3]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 29
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 58
+                        [4]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 28
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 56
+                        [5]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 27
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 54
+                        [6]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 26
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 52
+                        [7]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 25
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 50
+                        [8]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 24
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 48
+                        [9]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 23
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 46
+                        [10]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 22
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 44
+                        [11]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 21
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 42
+                        [12]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 20
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 40
+                        [13]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 19
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 38
+                        [14]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 18
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 36
+                        [15]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 17
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 34
+                        [16]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 16
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 32
+                        [17]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 15
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 30
+                        [18]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 14
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 28
+                        [19]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 13
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 26
+                        [20]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 12
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 24
+                        [21]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 11
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 22
+                        [22]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 10
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 20
+                        [23]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 9
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 18
+                        [24]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 8
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 16
+                        [25]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 7
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 14
+                        [26]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 6
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 12
+                        [27]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 5
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 10
+                        [28]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 4
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 8
+                        [29]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 3
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 6
+                        [30]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 2
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 4
+                        [31]
+                          match_arm
+                            .pattern
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 1
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 2
+                        [32]
+                          match_arm
+                            .pattern
+                              int_literal 0
+                            .guard null
+                            .body
+                              int_literal 0
+                        [33]
+                          match_arm
+                            .pattern
+                              int_literal 1
+                            .guard null
+                            .body
+                              int_literal 2
+                        [34]
+                          match_arm
+                            .pattern
+                              int_literal 2
+                            .guard null
+                            .body
+                              int_literal 4
+                        [35]
+                          match_arm
+                            .pattern
+                              int_literal 3
+                            .guard null
+                            .body
+                              int_literal 6
+                        [36]
+                          match_arm
+                            .pattern
+                              int_literal 4
+                            .guard null
+                            .body
+                              int_literal 8
+                        [37]
+                          match_arm
+                            .pattern
+                              int_literal 5
+                            .guard null
+                            .body
+                              int_literal 10
+                        [38]
+                          match_arm
+                            .pattern
+                              int_literal 6
+                            .guard null
+                            .body
+                              int_literal 12
+                        [39]
+                          match_arm
+                            .pattern
+                              int_literal 7
+                            .guard null
+                            .body
+                              int_literal 14
+                        [40]
+                          match_arm
+                            .pattern
+                              int_literal 8
+                            .guard null
+                            .body
+                              int_literal 16
+                        [41]
+                          match_arm
+                            .pattern
+                              int_literal 9
+                            .guard null
+                            .body
+                              int_literal 18
+                        [42]
+                          match_arm
+                            .pattern
+                              int_literal 10
+                            .guard null
+                            .body
+                              int_literal 20
+                        [43]
+                          match_arm
+                            .pattern
+                              int_literal 11
+                            .guard null
+                            .body
+                              int_literal 22
+                        [44]
+                          match_arm
+                            .pattern
+                              int_literal 12
+                            .guard null
+                            .body
+                              int_literal 24
+                        [45]
+                          match_arm
+                            .pattern
+                              int_literal 13
+                            .guard null
+                            .body
+                              int_literal 26
+                        [46]
+                          match_arm
+                            .pattern
+                              int_literal 14
+                            .guard null
+                            .body
+                              int_literal 28
+                        [47]
+                          match_arm
+                            .pattern
+                              int_literal 15
+                            .guard null
+                            .body
+                              int_literal 30
+                        [48]
+                          match_arm
+                            .pattern
+                              int_literal 16
+                            .guard null
+                            .body
+                              int_literal 32
+                        [49]
+                          match_arm
+                            .pattern
+                              int_literal 17
+                            .guard null
+                            .body
+                              int_literal 34
+                        [50]
+                          match_arm
+                            .pattern
+                              int_literal 18
+                            .guard null
+                            .body
+                              int_literal 36
+                        [51]
+                          match_arm
+                            .pattern
+                              int_literal 19
+                            .guard null
+                            .body
+                              int_literal 38
+                        [52]
+                          match_arm
+                            .pattern
+                              int_literal 20
+                            .guard null
+                            .body
+                              int_literal 40
+                        [53]
+                          match_arm
+                            .pattern
+                              int_literal 21
+                            .guard null
+                            .body
+                              int_literal 42
+                        [54]
+                          match_arm
+                            .pattern
+                              int_literal 22
+                            .guard null
+                            .body
+                              int_literal 44
+                        [55]
+                          match_arm
+                            .pattern
+                              int_literal 23
+                            .guard null
+                            .body
+                              int_literal 46
+                        [56]
+                          match_arm
+                            .pattern
+                              int_literal 24
+                            .guard null
+                            .body
+                              int_literal 48
+                        [57]
+                          match_arm
+                            .pattern
+                              int_literal 25
+                            .guard null
+                            .body
+                              int_literal 50
+                        [58]
+                          match_arm
+                            .pattern
+                              int_literal 26
+                            .guard null
+                            .body
+                              int_literal 52
+                        [59]
+                          match_arm
+                            .pattern
+                              int_literal 27
+                            .guard null
+                            .body
+                              int_literal 54
+                        [60]
+                          match_arm
+                            .pattern
+                              int_literal 28
+                            .guard null
+                            .body
+                              int_literal 56
+                        [61]
+                          match_arm
+                            .pattern
+                              int_literal 29
+                            .guard null
+                            .body
+                              int_literal 58
+                        [62]
+                          match_arm
+                            .pattern
+                              int_literal 30
+                            .guard null
+                            .body
+                              int_literal 60
+                        [63]
+                          match_arm
+                            .pattern
+                              int_literal 31
+                            .guard null
+                            .body
+                              int_literal 62
+    [1]
+      fn_decl
+        .name source=0 span=1247..1251 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=1257..1260 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=1270..1275 text="dense"
+                          .args
+                            [0]
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 32
+                      .right
+                        unary_op
+                          .op neg
+                          .operand
+                            int_literal 64
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [1]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=1308..1313 text="dense"
+                          .args
+                            [0]
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 1
+                      .right
+                        unary_op
+                          .op neg
+                          .operand
+                            int_literal 2
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 2
+                  .else_body null
+              [2]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=1344..1349 text="dense"
+                          .args
+                            [0]
+                              int_literal 0
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 3
+                  .else_body null
+              [3]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=1378..1383 text="dense"
+                          .args
+                            [0]
+                              int_literal 21
+                      .right
+                        int_literal 42
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 4
+                  .else_body null
+              [4]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=1414..1419 text="dense"
+                          .args
+                            [0]
+                              int_literal 31
+                      .right
+                        int_literal 62
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 5
+                  .else_body null
+              [5]
+                return_stmt
+                  .value
+                    int_literal 0

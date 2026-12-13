@@ -1,0 +1,5 @@
+wfr-symbols 1
+extern wfr_std_panic
+function __wfr_m0_classify
+function main
+global __wfr_m0_$str_0

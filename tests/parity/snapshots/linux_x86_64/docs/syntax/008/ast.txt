@@ -1,0 +1,94 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..6 text="abs"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=7..8 text="x"
+              .ty
+                identifier source=0 span=10..13 text="i32"
+        .return_type
+          identifier source=0 span=18..21 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              if_expr
+                .cond
+                  binary_op
+                    .op gt
+                    .left
+                      identifier source=0 span=27..28 text="x"
+                    .right
+                      int_literal 0
+                .then_body
+                  block
+                    .stmts
+                      [0]
+                        expr_stmt
+                          .expr
+                            identifier source=0 span=35..36 text="x"
+                .else_body
+                  block
+                    .stmts
+                      [0]
+                        expr_stmt
+                          .expr
+                            unary_op
+                              .op neg
+                              .operand
+                                identifier source=0 span=47..48 text="x"
+    [1]
+      fn_decl
+        .name source=0 span=54..63 text="sum_range"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=69..72 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=83..84 text="s"
+                  .ty
+                    identifier source=0 span=86..89 text="i32"
+                  .init_expr
+                    int_literal 0
+              [1]
+                for_range
+                  .label null
+                  .var_name source=0 span=102..103 text="i"
+                  .start
+                    int_literal 0
+                  .end
+                    int_literal 10
+                  .body
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              binary_op
+                                .op assign
+                                .left
+                                  identifier source=0 span=115..116 text="s"
+                                .right
+                                  binary_op
+                                    .op add
+                                    .left
+                                      identifier source=0 span=119..120 text="s"
+                                    .right
+                                      identifier source=0 span=123..124 text="i"
+              [2]
+                return_stmt
+                  .value
+                    identifier source=0 span=138..139 text="s"

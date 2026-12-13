@@ -1,0 +1,205 @@
+wfr-ast-corpus 1
+module result_errors.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..9 text="divide"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=10..11 text="a"
+              .ty
+                identifier source=0 span=13..16 text="i32"
+          [1]
+            param
+              .name source=0 span=18..19 text="b"
+              .ty
+                identifier source=0 span=21..24 text="i32"
+        .return_type
+          generic_app
+            .base
+              identifier source=0 span=29..35 text="Result"
+            .args
+              [0]
+                identifier source=0 span=36..39 text="i32"
+              [1]
+                identifier source=0 span=41..47 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    binary_op
+                      .op eq
+                      .left
+                        identifier source=0 span=58..59 text="b"
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              call
+                                .func
+                                  identifier source=0 span=82..85 text="Err"
+                                .args
+                                  [0]
+                                    string_literal source=0 span=86..104 text="\"division by zero\""
+                  .else_body null
+              [1]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=123..125 text="Ok"
+                      .args
+                        [0]
+                          binary_op
+                            .op div
+                            .left
+                              identifier source=0 span=126..127 text="a"
+                            .right
+                              identifier source=0 span=130..131 text="b"
+    [1]
+      fn_decl
+        .name source=0 span=139..146 text="compute"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=147..148 text="a"
+              .ty
+                identifier source=0 span=150..153 text="i32"
+          [1]
+            param
+              .name source=0 span=155..156 text="b"
+              .ty
+                identifier source=0 span=158..161 text="i32"
+          [2]
+            param
+              .name source=0 span=163..164 text="c"
+              .ty
+                identifier source=0 span=166..169 text="i32"
+        .return_type
+          generic_app
+            .base
+              identifier source=0 span=174..180 text="Result"
+            .args
+              [0]
+                identifier source=0 span=181..184 text="i32"
+              [1]
+                identifier source=0 span=186..192 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=204..205 text="x"
+                  .ty null
+                  .init_expr
+                    try_propagate
+                      call
+                        .func
+                          identifier source=0 span=208..214 text="divide"
+                        .args
+                          [0]
+                            identifier source=0 span=215..216 text="a"
+                          [1]
+                            identifier source=0 span=218..219 text="b"
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=230..231 text="y"
+                  .ty null
+                  .init_expr
+                    try_propagate
+                      call
+                        .func
+                          identifier source=0 span=234..240 text="divide"
+                        .args
+                          [0]
+                            identifier source=0 span=241..242 text="x"
+                          [1]
+                            identifier source=0 span=244..245 text="c"
+              [2]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=259..261 text="Ok"
+                      .args
+                        [0]
+                          binary_op
+                            .op add
+                            .left
+                              identifier source=0 span=262..263 text="y"
+                            .right
+                              int_literal 1
+    [2]
+      fn_decl
+        .name source=0 span=275..279 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=285..288 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=299..300 text="r"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=303..310 text="compute"
+                      .args
+                        [0]
+                          int_literal 100
+                        [1]
+                          int_literal 5
+                        [2]
+                          int_literal 2
+              [1]
+                return_stmt
+                  .value
+                    match_expr
+                      .keyword source=0 span=333..338 text="match"
+                      .scrutinee
+                        identifier source=0 span=339..340 text="r"
+                      .arms
+                        [0]
+                          match_arm
+                            .pattern
+                              call
+                                .func
+                                  identifier source=0 span=351..353 text="Ok"
+                                .args
+                                  [0]
+                                    identifier source=0 span=354..355 text="v"
+                            .guard null
+                            .body
+                              identifier source=0 span=360..361 text="v"
+                        [1]
+                          match_arm
+                            .pattern
+                              call
+                                .func
+                                  identifier source=0 span=371..374 text="Err"
+                                .args
+                                  [0]
+                                    identifier source=0 span=375..376 text="e"
+                            .guard null
+                            .body
+                              int_literal 0

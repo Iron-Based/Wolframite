@@ -1,0 +1,348 @@
+wfr_abi 1
+target windows_x86_64
+
+type %t0 = void
+type %t1 = bool
+type %t2 = i8
+type %t3 = i16
+type %t4 = i32
+type %t5 = i64
+type %t6 = u8
+type %t7 = u16
+type %t8 = u32
+type %t9 = u64
+type %t10 = f32
+type %t11 = f64
+type %t12 = ptr %t5
+
+extern wfr_std_print
+extern wfr_std_memcpy
+
+global @__wfr_m0_$str_0 = string "pointer swap ok"
+global @__wfr_m0_$str_1 = string "pointer lvalues ok"
+global @__wfr_m0_$str_2 = string "pointer arithmetic ok"
+
+fn @__wfr_m0_swap() {
+  .return-type %t0
+  .param-count 3
+  bb0:
+    %3 = alloca 8 : %t12
+    %4 = load %1 : %t4
+    store %3, %4 : %t5
+    %6 = load %2 : %t4
+    store %1, %6 : %t5
+    %8 = load %3 : %t5
+    store %2, %8 : %t5
+    ret_void
+}
+
+fn @__wfr_m0_read() {
+  .return-type %t4
+  .param-count 2
+  bb0:
+    %2 = load %1 : %t4
+    ret %2
+}
+
+fn @__wfr_m0_replace() {
+  .return-type %t0
+  .param-count 3
+  bb0:
+    store %1, %2 : %t5
+    ret_void
+}
+
+fn @__wfr_m0_replaceIndirect() {
+  .return-type %t0
+  .param-count 3
+  bb0:
+    %3 = load %1 : %t12
+    store %3, %2 : %t5
+    ret_void
+}
+
+fn @__wfr_m0_advance() {
+  .return-type %t12
+  .param-count 3
+  bb0:
+    %3 = iconst 8 : %t5
+    %4 = mul %2, %3 : %t5
+    %5 = ptr_add %1, %4 : %t12
+    ret %5
+}
+
+fn @__wfr_m0_retreat() {
+  .return-type %t12
+  .param-count 3
+  bb0:
+    %3 = iconst 8 : %t5
+    %4 = mul %2, %3 : %t5
+    %5 = iconst 0 : %t5
+    %6 = sub %5, %4 : %t5
+    %7 = ptr_add %1, %6 : %t12
+    ret %7
+}
+
+fn @main() {
+  .return-type %t4
+  .param-count 0
+  bb0:
+    %0 = alloca 8 : %t12
+    %1 = iconst 3 : %t4
+    store %0, %1 : %t5
+    %3 = alloca 8 : %t12
+    %4 = iconst 7 : %t4
+    store %3, %4 : %t5
+    %6 = iconst 0 : %t5
+    %7 = call @fn0(%6, %0, %3) : %t0
+    %8 = iconst 0 : %t5
+    %9 = call @fn1(%8, %0) : %t4
+    %10 = iconst 7 : %t4
+    %11 = icmp ne %9, %10 : %t1
+    cond_br %11, bb1, bb2
+  bb1:
+    %13 = iconst 1 : %t1
+    br bb3
+  bb2:
+    %15 = iconst 0 : %t5
+    %16 = call @fn1(%15, %3) : %t4
+    %17 = iconst 3 : %t4
+    %18 = icmp ne %16, %17 : %t1
+    br bb3
+  bb3:
+    %20 = phi [ %13, bb1 ], [ %18, bb2 ] : %t1
+    cond_br %20, bb4, bb5
+  bb4:
+    %22 = iconst 1 : %t4
+    ret %22
+  bb5:
+    br bb6
+  bb6:
+    %25 = alloca 16 : %t12
+    %26 = global_addr @__wfr_m0_$str_0 : %t12
+    %27 = iconst 0 : %t5
+    %28 = ptr_add %25, %27 : %t12
+    store %28, %26 : %t12
+    %30 = iconst 8 : %t5
+    %31 = ptr_add %25, %30 : %t12
+    %32 = iconst 15 : %t5
+    store %31, %32 : %t5
+    %34 = extern_call wfr_std_print(%25) : %t0
+    %35 = alloca 8 : %t12
+    %36 = alloca 8 : %t12
+    %37 = iconst 5 : %t4
+    %38 = iconst 0 : %t5
+    %39 = ptr_add %36, %38 : %t12
+    store %39, %37 : %t5
+    %41 = iconst 0 : %t5
+    %42 = ptr_add %36, %41 : %t12
+    %43 = load %42 : %t5
+    %44 = iconst 0 : %t5
+    %45 = ptr_add %35, %44 : %t12
+    store %45, %43 : %t5
+    %47 = iconst 0 : %t5
+    %48 = ptr_add %35, %47 : %t12
+    %49 = iconst 8 : %t4
+    %50 = iconst 0 : %t5
+    %51 = call @fn2(%50, %48, %49) : %t0
+    %52 = alloca 8 : %t12
+    %53 = iconst 11 : %t4
+    store %52, %53 : %t5
+    %55 = alloca 8 : %t12
+    store %55, %52 : %t5
+    %57 = iconst 12 : %t4
+    %58 = iconst 0 : %t5
+    %59 = call @fn3(%58, %55, %57) : %t0
+    %60 = iconst 0 : %t5
+    %61 = ptr_add %35, %60 : %t12
+    %62 = iconst 0 : %t5
+    %63 = call @fn1(%62, %61) : %t4
+    %64 = iconst 8 : %t4
+    %65 = icmp ne %63, %64 : %t1
+    cond_br %65, bb7, bb8
+  bb7:
+    %67 = iconst 1 : %t1
+    br bb9
+  bb8:
+    %69 = iconst 0 : %t5
+    %70 = call @fn1(%69, %52) : %t4
+    %71 = iconst 12 : %t4
+    %72 = icmp ne %70, %71 : %t1
+    br bb9
+  bb9:
+    %74 = phi [ %67, bb7 ], [ %72, bb8 ] : %t1
+    cond_br %74, bb10, bb11
+  bb10:
+    %76 = iconst 1 : %t4
+    ret %76
+  bb11:
+    br bb12
+  bb12:
+    %79 = alloca 16 : %t12
+    %80 = global_addr @__wfr_m0_$str_1 : %t12
+    %81 = iconst 0 : %t5
+    %82 = ptr_add %79, %81 : %t12
+    store %82, %80 : %t12
+    %84 = iconst 8 : %t5
+    %85 = ptr_add %79, %84 : %t12
+    %86 = iconst 18 : %t5
+    store %85, %86 : %t5
+    %88 = extern_call wfr_std_print(%79) : %t0
+    %89 = alloca 32 : %t12
+    %90 = alloca 32 : %t12
+    %91 = iconst 10 : %t4
+    %92 = iconst 0 : %t5
+    %93 = ptr_add %90, %92 : %t12
+    store %93, %91 : %t5
+    %95 = iconst 20 : %t4
+    %96 = iconst 8 : %t5
+    %97 = ptr_add %90, %96 : %t12
+    store %97, %95 : %t5
+    %99 = iconst 30 : %t4
+    %100 = iconst 16 : %t5
+    %101 = ptr_add %90, %100 : %t12
+    store %101, %99 : %t5
+    %103 = iconst 40 : %t4
+    %104 = iconst 24 : %t5
+    %105 = ptr_add %90, %104 : %t12
+    store %105, %103 : %t5
+    %107 = iconst 32 : %t5
+    %108 = extern_call wfr_std_memcpy(%89, %90, %107) : %t5
+    %109 = alloca 8 : %t12
+    %110 = iconst 0 : %t4
+    %111 = iconst 4 : %t5
+    %112 = icmp ult %110, %111 : %t1
+    cond_br %112, bb13, bb14
+  bb13:
+    %115 = iconst 8 : %t5
+    %116 = mul %110, %115 : %t5
+    %117 = ptr_add %89, %116 : %t12
+    store %109, %117 : %t5
+    %119 = alloca 8 : %t12
+    %120 = load %109 : %t5
+    %121 = iconst 2 : %t4
+    %122 = iconst 0 : %t5
+    %123 = call @fn4(%122, %120, %121) : %t12
+    store %119, %123 : %t5
+    %125 = alloca 8 : %t12
+    %126 = load %119 : %t5
+    %127 = iconst 1 : %t4
+    %128 = iconst 0 : %t5
+    %129 = call @fn5(%128, %126, %127) : %t12
+    store %125, %129 : %t5
+    %131 = load %109 : %t5
+    %132 = load %109 : %t5
+    %133 = icmp ne %131, %132 : %t1
+    cond_br %133, bb15, bb16
+  bb14:
+    trap
+  bb15:
+    %135 = iconst 1 : %t4
+    ret %135
+  bb16:
+    br bb17
+  bb17:
+    %138 = load %109 : %t5
+    %139 = load %125 : %t5
+    %140 = icmp eq %138, %139 : %t1
+    cond_br %140, bb18, bb19
+  bb18:
+    %142 = iconst 1 : %t4
+    ret %142
+  bb19:
+    br bb20
+  bb20:
+    %145 = load %125 : %t5
+    %146 = load %119 : %t5
+    %147 = icmp uge %145, %146 : %t1
+    cond_br %147, bb21, bb22
+  bb21:
+    %149 = iconst 1 : %t4
+    ret %149
+  bb22:
+    br bb23
+  bb23:
+    %152 = load %119 : %t5
+    %153 = load %109 : %t5
+    %154 = icmp ule %152, %153 : %t1
+    cond_br %154, bb24, bb25
+  bb24:
+    %156 = iconst 1 : %t4
+    ret %156
+  bb25:
+    br bb26
+  bb26:
+    %159 = load %109 : %t5
+    %160 = load %125 : %t5
+    %161 = icmp ugt %159, %160 : %t1
+    cond_br %161, bb27, bb28
+  bb27:
+    %163 = iconst 1 : %t4
+    ret %163
+  bb28:
+    br bb29
+  bb29:
+    %166 = load %119 : %t5
+    %167 = load %125 : %t5
+    %168 = icmp ult %166, %167 : %t1
+    cond_br %168, bb30, bb31
+  bb30:
+    %170 = iconst 1 : %t4
+    ret %170
+  bb31:
+    br bb32
+  bb32:
+    %173 = iconst 1 : %t4
+    %174 = iconst 4 : %t5
+    %175 = icmp ult %173, %174 : %t1
+    cond_br %175, bb33, bb34
+  bb33:
+    %178 = iconst 8 : %t5
+    %179 = mul %173, %178 : %t5
+    %180 = ptr_add %89, %179 : %t12
+    %181 = load %180 : %t4
+    %182 = iconst 20 : %t4
+    %183 = icmp ne %181, %182 : %t1
+    cond_br %183, bb35, bb36
+  bb34:
+    trap
+  bb35:
+    %185 = iconst 1 : %t4
+    ret %185
+  bb36:
+    br bb37
+  bb37:
+    %188 = iconst 2 : %t4
+    %189 = iconst 4 : %t5
+    %190 = icmp ult %188, %189 : %t1
+    cond_br %190, bb38, bb39
+  bb38:
+    %193 = iconst 8 : %t5
+    %194 = mul %188, %193 : %t5
+    %195 = ptr_add %89, %194 : %t12
+    %196 = load %195 : %t4
+    %197 = iconst 30 : %t4
+    %198 = icmp ne %196, %197 : %t1
+    cond_br %198, bb40, bb41
+  bb39:
+    trap
+  bb40:
+    %200 = iconst 1 : %t4
+    ret %200
+  bb41:
+    br bb42
+  bb42:
+    %203 = alloca 16 : %t12
+    %204 = global_addr @__wfr_m0_$str_2 : %t12
+    %205 = iconst 0 : %t5
+    %206 = ptr_add %203, %205 : %t12
+    store %206, %204 : %t12
+    %208 = iconst 8 : %t5
+    %209 = ptr_add %203, %208 : %t12
+    %210 = iconst 21 : %t5
+    store %209, %210 : %t5
+    %212 = extern_call wfr_std_print(%203) : %t0
+    %213 = iconst 0 : %t4
+    ret %213
+}
+

@@ -1,0 +1,6 @@
+wfr-symbols 1
+extern wfr_std_print
+function __wfr_m0_checkedValue
+function __wfr_m0_invalidState
+function main
+global __wfr_m0_$str_0

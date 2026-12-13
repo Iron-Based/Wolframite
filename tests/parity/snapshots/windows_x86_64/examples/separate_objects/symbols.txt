@@ -1,0 +1,17 @@
+wfr-symbols 1
+extern wfr_std_print
+function __wfr_m1_compute
+function __wfr_m1_label
+function __wfr_m2_base_value
+function __wfr_m2_identity__i32
+function __wfr_m2_triple
+function __wfr_m3_compute
+function __wfr_m3_label
+function __wfr_m4_expected
+function __wfr_m4_summary
+function main
+global __wfr_m1_$str_0
+global __wfr_m1_str_0
+global __wfr_m2_base
+global __wfr_m3_$str_0
+global __wfr_m4_$str_0

@@ -1,0 +1,5 @@
+wfr-symbols 1
+extern wfr_std_assert
+extern wfr_std_print
+function main
+global __wfr_m0_$str_0

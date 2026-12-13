@@ -1,0 +1,229 @@
+wfr-ast-corpus 1
+module imports.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..18 text="import_math"
+        .alias source=0 span=22..26 text="math"
+    [1]
+      fn_decl
+        .name source=0 span=31..35 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=41..44 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=55..61 text="result"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        field_access
+                          .object
+                            identifier source=0 span=64..68 text="math"
+                          .field source=0 span=69..78 text="twice_sum"
+                      .args
+                        [0]
+                          int_literal 2
+                        [1]
+                          int_literal 3
+              [1]
+                if_expr
+                  .cond
+                    paren_expr
+                      binary_op
+                        .op ne
+                        .left
+                          identifier source=0 span=93..99 text="result"
+                        .right
+                          int_literal 10
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [2]
+                return_stmt
+                  .value
+                    int_literal 0
+    [2]
+      test_decl
+        .name source=0 span=141..155 text="\"entry module\""
+        .body
+          block
+            .stmts
+              [0]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=162..168 text="assert"
+                      .args
+                        [0]
+                          binary_op
+                            .op eq
+                            .left
+                              call
+                                .func
+                                  field_access
+                                    .object
+                                      identifier source=0 span=169..173 text="math"
+                                    .field source=0 span=174..183 text="twice_sum"
+                                .args
+                                  [0]
+                                    int_literal 1
+                                  [1]
+                                    int_literal 2
+                            .right
+                              int_literal 6
+module import_math.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..17 text="import_ops"
+        .alias null
+    [1]
+      fn_decl
+        .name source=0 span=22..31 text="twice_sum"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=32..33 text="a"
+              .ty
+                identifier source=0 span=35..38 text="i32"
+          [1]
+            param
+              .name source=0 span=40..41 text="b"
+              .ty
+                identifier source=0 span=43..46 text="i32"
+        .return_type
+          identifier source=0 span=51..54 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op mul
+                      .left
+                        call
+                          .func
+                            field_access
+                              .object
+                                identifier source=0 span=68..78 text="import_ops"
+                              .field source=0 span=79..82 text="add"
+                          .args
+                            [0]
+                              identifier source=0 span=83..84 text="a"
+                            [1]
+                              identifier source=0 span=86..87 text="b"
+                      .right
+                        int_literal 2
+    [2]
+      test_decl
+        .name source=0 span=101..118 text="\"imported module\""
+        .body
+          block
+            .stmts
+              [0]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=125..131 text="assert"
+                      .args
+                        [0]
+                          binary_op
+                            .op eq
+                            .left
+                              call
+                                .func
+                                  identifier source=0 span=132..141 text="twice_sum"
+                                .args
+                                  [0]
+                                    int_literal 2
+                                  [1]
+                                    int_literal 3
+                            .right
+                              int_literal 10
+module import_ops.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..6 text="add"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=7..8 text="a"
+              .ty
+                identifier source=0 span=10..13 text="i32"
+          [1]
+            param
+              .name source=0 span=15..16 text="b"
+              .ty
+                identifier source=0 span=18..21 text="i32"
+        .return_type
+          identifier source=0 span=26..29 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        identifier source=0 span=43..44 text="a"
+                      .right
+                        identifier source=0 span=47..48 text="b"
+    [1]
+      test_decl
+        .name source=0 span=57..76 text="\"transitive module\""
+        .body
+          block
+            .stmts
+              [0]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=83..89 text="assert"
+                      .args
+                        [0]
+                          binary_op
+                            .op eq
+                            .left
+                              call
+                                .func
+                                  identifier source=0 span=90..93 text="add"
+                                .args
+                                  [0]
+                                    int_literal 2
+                                  [1]
+                                    int_literal 3
+                            .right
+                              int_literal 5

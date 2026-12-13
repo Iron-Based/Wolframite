@@ -1,0 +1,5 @@
+import import_cycle_other
+
+fn main() -> i32 {
+    return import_cycle_other.value()
+}

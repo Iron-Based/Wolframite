@@ -1,0 +1,7 @@
+wfr-symbols 1
+function __wfr_m0___test_2
+function __wfr_m1___test_2
+function __wfr_m1_twice_sum
+function __wfr_m2___test_1
+function __wfr_m2_add
+function main

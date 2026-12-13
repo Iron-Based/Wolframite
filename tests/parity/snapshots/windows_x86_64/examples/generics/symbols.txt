@@ -1,0 +1,4 @@
+wfr-symbols 1
+function __wfr_m0_first__i32_i32
+function __wfr_m0_swap__i32_i32
+function main

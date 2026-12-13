@@ -1,0 +1,184 @@
+wfr-ast-corpus 1
+module generics.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      struct_decl
+        .name source=0 span=7..11 text="Pair"
+        .generic_params
+          [0]
+            identifier source=0 span=12..13 text="A"
+          [1]
+            identifier source=0 span=15..16 text="B"
+        .fields
+          [0]
+            field
+              .name source=0 span=24..29 text="first"
+              .ty plain
+                payload
+                  identifier source=0 span=31..32 text="A"
+          [1]
+            field
+              .name source=0 span=38..44 text="second"
+              .ty plain
+                payload
+                  identifier source=0 span=46..47 text="B"
+    [1]
+      fn_decl
+        .name source=0 span=55..60 text="first"
+        .generic_params
+          [0]
+            identifier source=0 span=61..62 text="A"
+          [1]
+            identifier source=0 span=64..65 text="B"
+        .params
+          [0]
+            param
+              .name source=0 span=67..68 text="p"
+              .ty
+                generic_app
+                  .base
+                    identifier source=0 span=70..74 text="Pair"
+                  .args
+                    [0]
+                      identifier source=0 span=75..76 text="A"
+                    [1]
+                      identifier source=0 span=78..79 text="B"
+        .return_type
+          identifier source=0 span=85..86 text="A"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    field_access
+                      .object
+                        identifier source=0 span=100..101 text="p"
+                      .field source=0 span=102..107 text="first"
+    [2]
+      fn_decl
+        .name source=0 span=114..118 text="swap"
+        .generic_params
+          [0]
+            identifier source=0 span=119..120 text="A"
+          [1]
+            identifier source=0 span=122..123 text="B"
+        .params
+          [0]
+            param
+              .name source=0 span=125..126 text="p"
+              .ty
+                generic_app
+                  .base
+                    identifier source=0 span=128..132 text="Pair"
+                  .args
+                    [0]
+                      identifier source=0 span=133..134 text="A"
+                    [1]
+                      identifier source=0 span=136..137 text="B"
+        .return_type
+          generic_app
+            .base
+              identifier source=0 span=143..147 text="Pair"
+            .args
+              [0]
+                identifier source=0 span=148..149 text="B"
+              [1]
+                identifier source=0 span=151..152 text="A"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    struct_init
+                      .ty
+                        identifier source=0 span=167..171 text="Pair"
+                      .fields
+                        [0]
+                          struct_init_field
+                            .name source=0 span=174..179 text="first"
+                            .value
+                              field_access
+                                .object
+                                  identifier source=0 span=182..183 text="p"
+                                .field source=0 span=184..190 text="second"
+                        [1]
+                          struct_init_field
+                            .name source=0 span=193..199 text="second"
+                            .value
+                              field_access
+                                .object
+                                  identifier source=0 span=202..203 text="p"
+                                .field source=0 span=204..209 text="first"
+    [3]
+      fn_decl
+        .name source=0 span=218..222 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=228..231 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=242..243 text="p"
+                  .ty null
+                  .init_expr
+                    struct_init
+                      .ty
+                        identifier source=0 span=246..250 text="Pair"
+                      .fields
+                        [0]
+                          struct_init_field
+                            .name source=0 span=253..258 text="first"
+                            .value
+                              int_literal 10
+                        [1]
+                          struct_init_field
+                            .name source=0 span=266..272 text="second"
+                            .value
+                              int_literal 20
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=288..289 text="a"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=292..297 text="first"
+                      .args
+                        [0]
+                          identifier source=0 span=298..299 text="p"
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=309..310 text="q"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=313..317 text="swap"
+                      .args
+                        [0]
+                          identifier source=0 span=318..319 text="p"
+              [3]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        identifier source=0 span=332..333 text="a"
+                      .right
+                        field_access
+                          .object
+                            identifier source=0 span=336..337 text="q"
+                          .field source=0 span=338..344 text="second"

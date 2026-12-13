@@ -1,0 +1,256 @@
+wfr-ast-corpus 1
+module namespaces.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..17 text="namespaces"
+          [1]
+            identifier source=0 span=19..23 text="math"
+        .alias null
+    [1]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=31..41 text="namespaces"
+          [1]
+            identifier source=0 span=43..47 text="text"
+        .alias source=0 span=51..58 text="strings"
+    [2]
+      fn_decl
+        .name source=0 span=63..67 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=73..76 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=87..93 text="result"
+                  .ty null
+                  .init_expr
+                    binary_op
+                      .op add
+                      .left
+                        call
+                          .func
+                            field_access
+                              .object
+                                identifier source=0 span=96..100 text="math"
+                              .field source=0 span=101..110 text="twice_sum"
+                          .args
+                            [0]
+                              int_literal 2
+                            [1]
+                              int_literal 3
+                      .right
+                        call
+                          .func
+                            field_access
+                              .object
+                                identifier source=0 span=119..126 text="strings"
+                              .field source=0 span=127..137 text="adjustment"
+                          .args []
+              [1]
+                if_expr
+                  .cond
+                    paren_expr
+                      binary_op
+                        .op ne
+                        .left
+                          identifier source=0 span=148..154 text="result"
+                        .right
+                          int_literal 12
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [2]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=179..184 text="print"
+                      .args
+                        [0]
+                          call
+                            .func
+                              field_access
+                                .object
+                                  identifier source=0 span=185..192 text="strings"
+                                .field source=0 span=193..200 text="message"
+                            .args []
+              [3]
+                return_stmt
+                  .value
+                    int_literal 0
+    [3]
+      test_decl
+        .name source=0 span=225..258 text="\"nested module names and aliases\""
+        .body
+          block
+            .stmts
+              [0]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=265..271 text="assert"
+                      .args
+                        [0]
+                          binary_op
+                            .op eq
+                            .left
+                              binary_op
+                                .op add
+                                .left
+                                  call
+                                    .func
+                                      field_access
+                                        .object
+                                          identifier source=0 span=272..276 text="math"
+                                        .field source=0 span=277..286 text="twice_sum"
+                                    .args
+                                      [0]
+                                        int_literal 1
+                                      [1]
+                                        int_literal 2
+                                .right
+                                  call
+                                    .func
+                                      field_access
+                                        .object
+                                          identifier source=0 span=295..302 text="strings"
+                                        .field source=0 span=303..313 text="adjustment"
+                                    .args []
+                            .right
+                              int_literal 8
+module namespaces/math.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..10 text="ops"
+        .alias null
+    [1]
+      fn_decl
+        .name source=0 span=15..24 text="twice_sum"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=25..26 text="a"
+              .ty
+                identifier source=0 span=28..31 text="i32"
+          [1]
+            param
+              .name source=0 span=33..34 text="b"
+              .ty
+                identifier source=0 span=36..39 text="i32"
+        .return_type
+          identifier source=0 span=44..47 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op mul
+                      .left
+                        call
+                          .func
+                            field_access
+                              .object
+                                identifier source=0 span=61..64 text="ops"
+                              .field source=0 span=65..68 text="add"
+                          .args
+                            [0]
+                              identifier source=0 span=69..70 text="a"
+                            [1]
+                              identifier source=0 span=72..73 text="b"
+                      .right
+                        int_literal 2
+module namespaces/ops.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..6 text="add"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=7..8 text="a"
+              .ty
+                identifier source=0 span=10..13 text="i32"
+          [1]
+            param
+              .name source=0 span=15..16 text="b"
+              .ty
+                identifier source=0 span=18..21 text="i32"
+        .return_type
+          identifier source=0 span=26..29 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        identifier source=0 span=43..44 text="a"
+                      .right
+                        identifier source=0 span=47..48 text="b"
+module namespaces/text.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..13 text="adjustment"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=19..22 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    int_literal 2
+    [1]
+      fn_decl
+        .name source=0 span=44..51 text="message"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=57..63 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    string_literal source=0 span=77..92 text="\"namespaces ok\""

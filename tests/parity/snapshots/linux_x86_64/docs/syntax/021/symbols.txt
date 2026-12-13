@@ -1,0 +1,4 @@
+wfr-symbols 1
+global __wfr_m0_ascribed
+global __wfr_m0_empty
+global __wfr_m0_inferred

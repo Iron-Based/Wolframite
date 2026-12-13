@@ -1,0 +1,92 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      struct_decl
+        .name source=0 span=7..13 text="Config"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=16..20 text="port"
+              .ty plain
+                payload
+                  identifier source=0 span=22..25 text="i32"
+    [1]
+      fn_decl
+        .name source=0 span=32..43 text="load_config"
+        .generic_params []
+        .params []
+        .return_type
+          generic_app
+            .base
+              identifier source=0 span=49..55 text="Result"
+            .args
+              [0]
+                identifier source=0 span=56..62 text="Config"
+              [1]
+                identifier source=0 span=64..70 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=85..87 text="Ok"
+                      .args
+                        [0]
+                          struct_init
+                            .ty
+                              identifier source=0 span=88..94 text="Config"
+                            .fields
+                              [0]
+                                struct_init_field
+                                  .name source=0 span=97..101 text="port"
+                                  .value
+                                    int_literal 8080
+    [2]
+      fn_decl
+        .name source=0 span=118..133 text="configured_port"
+        .generic_params []
+        .params []
+        .return_type
+          generic_app
+            .base
+              identifier source=0 span=139..145 text="Result"
+            .args
+              [0]
+                identifier source=0 span=146..149 text="i32"
+              [1]
+                identifier source=0 span=151..157 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=169..172 text="cfg"
+                  .ty null
+                  .init_expr
+                    try_propagate
+                      call
+                        .func
+                          identifier source=0 span=175..186 text="load_config"
+                        .args []
+              [1]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=245..247 text="Ok"
+                      .args
+                        [0]
+                          field_access
+                            .object
+                              identifier source=0 span=248..251 text="cfg"
+                            .field source=0 span=252..256 text="port"

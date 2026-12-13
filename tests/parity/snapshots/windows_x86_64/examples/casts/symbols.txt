@@ -1,0 +1,10 @@
+wfr-symbols 1
+extern wfr_std_print
+function __wfr_m0_bytePointer
+function __wfr_m0_hash64
+function __wfr_m0_pointerRoundTrip
+function __wfr_m0_signedPointerRoundTrip
+function __wfr_m0_tag
+function __wfr_m0_unhash64
+function main
+global __wfr_m0_$str_0

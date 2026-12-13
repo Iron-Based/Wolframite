@@ -1,0 +1,9 @@
+wfr-symbols 1
+extern wfr_std_print
+function __wfr_m0___test_3
+function __wfr_m1_twice_sum
+function __wfr_m2_add
+function __wfr_m3_adjustment
+function __wfr_m3_message
+function main
+global __wfr_m3_$str_0

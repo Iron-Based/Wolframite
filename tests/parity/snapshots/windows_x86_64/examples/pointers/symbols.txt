@@ -1,0 +1,13 @@
+wfr-symbols 1
+extern wfr_std_memcpy
+extern wfr_std_print
+function __wfr_m0_advance
+function __wfr_m0_read
+function __wfr_m0_replace
+function __wfr_m0_replaceIndirect
+function __wfr_m0_retreat
+function __wfr_m0_swap
+function main
+global __wfr_m0_$str_0
+global __wfr_m0_$str_1
+global __wfr_m0_$str_2

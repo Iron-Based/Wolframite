@@ -1,0 +1,27 @@
+wfr-ast-corpus 1
+module bad_escape.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..7 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=13..16 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=27..32 text="value"
+                  .ty null
+                  .init_expr
+                    char_literal source=0 span=35..39 text="'\\x'"
+              [1]
+                return_stmt
+                  .value
+                    int_literal 0

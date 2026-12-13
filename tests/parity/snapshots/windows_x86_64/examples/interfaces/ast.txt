@@ -1,0 +1,167 @@
+wfr-ast-corpus 1
+module interfaces.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      struct_decl
+        .name source=0 span=7..13 text="Person"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=20..24 text="name"
+              .ty plain
+                payload
+                  identifier source=0 span=26..32 text="String"
+          [1]
+            field
+              .name source=0 span=38..41 text="age"
+              .ty plain
+                payload
+                  identifier source=0 span=43..46 text="i32"
+    [1]
+      struct_decl
+        .name source=0 span=58..61 text="Pet"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=68..72 text="name"
+              .ty plain
+                payload
+                  identifier source=0 span=74..80 text="String"
+          [1]
+            field
+              .name source=0 span=86..93 text="species"
+              .ty plain
+                payload
+                  identifier source=0 span=95..101 text="String"
+    [2]
+      fn_decl
+        .name source=0 span=109..117 text="get_name"
+        .generic_params
+          [0]
+            identifier source=0 span=118..119 text="T"
+        .params
+          [0]
+            param
+              .name source=0 span=121..122 text="v"
+              .ty
+                identifier source=0 span=124..125 text="T"
+        .return_type
+          identifier source=0 span=130..136 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                expr_stmt
+                  .expr
+                    comptime_expr
+                      comptime_call
+                        .name source=0 span=153..159 text="assert"
+                        .args
+                          [0]
+                            comptime_call
+                              .name source=0 span=161..169 text="hasField"
+                              .args
+                                [0]
+                                  identifier source=0 span=170..171 text="T"
+                                [1]
+                                  string_literal source=0 span=173..179 text="\"name\""
+                          [1]
+                            string_literal source=0 span=182..208 text="\"T must have a name field\""
+              [1]
+                return_stmt
+                  .value
+                    comptime_call
+                      .name source=0 span=222..227 text="field"
+                      .args
+                        [0]
+                          identifier source=0 span=228..229 text="v"
+                        [1]
+                          string_literal source=0 span=231..237 text="\"name\""
+    [3]
+      fn_decl
+        .name source=0 span=245..249 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=255..258 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=269..270 text="p"
+                  .ty null
+                  .init_expr
+                    struct_init
+                      .ty
+                        identifier source=0 span=273..279 text="Person"
+                      .fields
+                        [0]
+                          struct_init_field
+                            .name source=0 span=282..286 text="name"
+                            .value
+                              string_literal source=0 span=289..294 text="\"Ada\""
+                        [1]
+                          struct_init_field
+                            .name source=0 span=297..300 text="age"
+                            .value
+                              int_literal 36
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=316..319 text="pet"
+                  .ty null
+                  .init_expr
+                    struct_init
+                      .ty
+                        identifier source=0 span=322..325 text="Pet"
+                      .fields
+                        [0]
+                          struct_init_field
+                            .name source=0 span=328..332 text="name"
+                            .value
+                              string_literal source=0 span=335..341 text="\"Fido\""
+                        [1]
+                          struct_init_field
+                            .name source=0 span=344..351 text="species"
+                            .value
+                              string_literal source=0 span=354..359 text="\"dog\""
+              [2]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=366..371 text="print"
+                      .args
+                        [0]
+                          call
+                            .func
+                              identifier source=0 span=372..380 text="get_name"
+                            .args
+                              [0]
+                                identifier source=0 span=381..382 text="p"
+              [3]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=389..394 text="print"
+                      .args
+                        [0]
+                          call
+                            .func
+                              identifier source=0 span=395..403 text="get_name"
+                            .args
+                              [0]
+                                identifier source=0 span=404..407 text="pet"
+              [4]
+                return_stmt
+                  .value
+                    int_literal 0

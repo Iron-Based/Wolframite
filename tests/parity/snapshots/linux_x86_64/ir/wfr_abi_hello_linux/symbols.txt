@@ -1,0 +1,4 @@
+wfr-symbols 1
+extern wfr_std_write
+function main
+global message

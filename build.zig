@@ -143,6 +143,21 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(ore_exe);
 
+    const parity_exe = b.addExecutable(.{
+        .name = "wolframite-parity",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/parity.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "compiler", .module = compiler_mod },
+                .{ .name = "Tungsten", .module = tungsten_mod },
+            },
+        }),
+        .use_llvm = false,
+    });
+    b.installArtifact(parity_exe);
+
     // wfr_std — the Wolframite runtime library. Prelude calls such as `print`
     // lower to extern calls against this archive. `ore` compiles the program to
     // a relocatable object (Tungsten object emission) and links it against this
@@ -193,6 +208,13 @@ pub fn build(b: *std.Build) void {
     const ore_step = b.step("ore", "Run the ore CLI");
     ore_step.dependOn(&run_ore_cmd.step);
     run_ore_cmd.addPassthruArgs();
+
+    const run_parity_cmd = b.addRunArtifact(parity_exe);
+    run_parity_cmd.setCwd(b.path("."));
+    run_parity_cmd.step.dependOn(b.getInstallStep());
+    run_parity_cmd.addPassthruArgs();
+    const parity_step = b.step("parity", "Verify differential corpus snapshots and deterministic outputs");
+    parity_step.dependOn(&run_parity_cmd.step);
 
     // This creates a top level step. Top level steps have a name and can be
     // invoked by name when running `zig build` (e.g. `zig build run`).
@@ -271,6 +293,7 @@ pub fn build(b: *std.Build) void {
         &run_compiler_tests.step,
         &run_backend_tests.step,
         &run_ore_tests.step,
+        &run_parity_cmd.step,
     }) |suite_run| suite_run.dependOn(tests_start);
 
     // A top level step for running all tests. dependOn can be called multiple
@@ -282,6 +305,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_compiler_tests.step);
     test_step.dependOn(&run_backend_tests.step);
     test_step.dependOn(&run_ore_tests.step);
+    test_step.dependOn(&run_parity_cmd.step);
 
     // "Compiler tests passed" is printed only after the compiler suite has
     // succeeded.
@@ -316,6 +340,7 @@ pub fn build(b: *std.Build) void {
         &run_backend_tests.step,
         &run_ore_tests.step,
         &run_std_tests.step,
+        &run_parity_cmd.step,
     });
     // std.debug.print("[wolframite] all tests passed\n", .{});  // see NOTE above
     test_step.dependOn(all_tests_done);

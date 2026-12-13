@@ -1,0 +1,84 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..18 text="optionOrDefault"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=19..24 text="value"
+              .ty
+                index_access
+                  .object
+                    identifier source=0 span=26..32 text="Option"
+                  .index
+                    identifier source=0 span=33..36 text="i32"
+        .return_type
+          identifier source=0 span=42..45 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    match_expr
+                      .keyword source=0 span=59..64 text="match"
+                      .scrutinee
+                        identifier source=0 span=65..70 text="value"
+                      .arms
+                        [0]
+                          match_arm
+                            .pattern
+                              call
+                                .func
+                                  identifier source=0 span=73..77 text="Some"
+                                .args
+                                  [0]
+                                    identifier source=0 span=78..82 text="item"
+                            .guard null
+                            .body
+                              identifier source=0 span=87..91 text="item"
+                        [1]
+                          match_arm
+                            .pattern
+                              identifier source=0 span=93..97 text="None"
+                            .guard null
+                            .body
+                              int_literal 0
+    [1]
+      fn_decl
+        .name source=0 span=111..118 text="success"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=119..124 text="value"
+              .ty
+                identifier source=0 span=126..129 text="i32"
+        .return_type
+          generic_app
+            .base
+              identifier source=0 span=134..140 text="Result"
+            .args
+              [0]
+                identifier source=0 span=141..144 text="i32"
+              [1]
+                identifier source=0 span=146..152 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=167..169 text="Ok"
+                      .args
+                        [0]
+                          identifier source=0 span=170..175 text="value"

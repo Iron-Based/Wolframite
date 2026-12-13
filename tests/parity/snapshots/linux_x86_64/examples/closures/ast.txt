@@ -1,0 +1,170 @@
+wfr-ast-corpus 1
+module closures.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..13 text="make_adder"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=14..18 text="base"
+              .ty
+                identifier source=0 span=20..23 text="i32"
+        .return_type
+          fn_type
+            .params
+              [0]
+                identifier source=0 span=31..34 text="i32"
+            .return_type
+              identifier source=0 span=39..42 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    closure
+                      .params
+                        [0]
+                          param
+                            .name source=0 span=57..58 text="x"
+                            .ty none
+                      .body
+                        binary_op
+                          .op add
+                          .left
+                            identifier source=0 span=60..61 text="x"
+                          .right
+                            identifier source=0 span=64..68 text="base"
+                      .env []
+    [1]
+      fn_decl
+        .name source=0 span=75..80 text="apply"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=81..82 text="f"
+              .ty
+                fn_type
+                  .params
+                    [0]
+                      identifier source=0 span=87..90 text="i32"
+                  .return_type
+                    identifier source=0 span=95..98 text="i32"
+          [1]
+            param
+              .name source=0 span=100..101 text="x"
+              .ty
+                identifier source=0 span=103..106 text="i32"
+        .return_type
+          identifier source=0 span=111..114 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=128..129 text="f"
+                      .args
+                        [0]
+                          identifier source=0 span=130..131 text="x"
+    [2]
+      fn_decl
+        .name source=0 span=139..143 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=149..152 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=163..171 text="add_five"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=174..184 text="make_adder"
+                      .args
+                        [0]
+                          int_literal 5
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=196..203 text="add_ten"
+                  .ty null
+                  .init_expr
+                    closure
+                      .params
+                        [0]
+                          param
+                            .name source=0 span=207..208 text="x"
+                            .ty none
+                      .body
+                        block
+                          .stmts
+                            [0]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=216..217 text="y"
+                                .ty null
+                                .init_expr
+                                  binary_op
+                                    .op add
+                                    .left
+                                      identifier source=0 span=220..221 text="x"
+                                    .right
+                                      int_literal 10
+                            [1]
+                              expr_stmt
+                                .expr
+                                  identifier source=0 span=228..229 text="y"
+                      .env []
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=240..241 text="a"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=244..249 text="apply"
+                      .args
+                        [0]
+                          identifier source=0 span=250..258 text="add_five"
+                        [1]
+                          int_literal 3
+              [3]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=271..272 text="b"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=275..280 text="apply"
+                      .args
+                        [0]
+                          identifier source=0 span=281..288 text="add_ten"
+                        [1]
+                          int_literal 4
+              [4]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        identifier source=0 span=304..305 text="a"
+                      .right
+                        identifier source=0 span=308..309 text="b"

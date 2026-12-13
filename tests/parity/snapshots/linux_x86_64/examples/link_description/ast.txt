@@ -1,0 +1,97 @@
+wfr-ast-corpus 1
+module link_description.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      struct_decl
+        .name source=0 span=1392..1402 text="LinkerArgs"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=1409..1415 text="target"
+              .ty plain
+                payload
+                  identifier source=0 span=1417..1423 text="String"
+          [1]
+            field
+              .name source=0 span=1429..1435 text="output"
+              .ty plain
+                payload
+                  identifier source=0 span=1437..1443 text="String"
+          [2]
+            field
+              .name source=0 span=1449..1454 text="entry"
+              .ty plain
+                payload
+                  identifier source=0 span=1456..1462 text="String"
+          [3]
+            field
+              .name source=0 span=1468..1477 text="subsystem"
+              .ty plain
+                payload
+                  identifier source=0 span=1479..1485 text="String"
+          [4]
+            field
+              .name source=0 span=1491..1502 text="runtime_lib"
+              .ty plain
+                payload
+                  identifier source=0 span=1504..1510 text="String"
+          [5]
+            field
+              .name source=0 span=1516..1521 text="input"
+              .ty plain
+                payload
+                  identifier source=0 span=1523..1529 text="String"
+          [6]
+            field
+              .name source=0 span=1535..1540 text="debug"
+              .ty plain
+                payload
+                  identifier source=0 span=1542..1546 text="bool"
+    [1]
+      let_stmt
+        .mutable false
+        .name source=0 span=1555..1559 text="link"
+        .ty null
+        .init_expr
+          struct_init
+            .ty
+              identifier source=0 span=1562..1572 text="LinkerArgs"
+            .fields
+              [0]
+                struct_init_field
+                  .name source=0 span=1580..1586 text="target"
+                  .value
+                    string_literal source=0 span=1589..1598 text="\"windows\""
+              [1]
+                struct_init_field
+                  .name source=0 span=1605..1611 text="output"
+                  .value
+                    string_literal source=0 span=1614..1625 text="\"hello.exe\""
+              [2]
+                struct_init_field
+                  .name source=0 span=1632..1637 text="entry"
+                  .value
+                    string_literal source=0 span=1640..1647 text="\"_main\""
+              [3]
+                struct_init_field
+                  .name source=0 span=1654..1663 text="subsystem"
+                  .value
+                    string_literal source=0 span=1666..1675 text="\"console\""
+              [4]
+                struct_init_field
+                  .name source=0 span=1682..1693 text="runtime_lib"
+                  .value
+                    string_literal source=0 span=1696..1709 text="\"wfr_std.lib\""
+              [5]
+                struct_init_field
+                  .name source=0 span=1716..1721 text="input"
+                  .value
+                    string_literal source=0 span=1724..1735 text="\"hello.obj\""
+              [6]
+                struct_init_field
+                  .name source=0 span=1742..1747 text="debug"
+                  .value
+                    bool_literal false

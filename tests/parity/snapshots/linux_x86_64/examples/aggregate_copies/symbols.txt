@@ -1,0 +1,7 @@
+wfr-symbols 1
+extern wfr_std_memcpy
+extern wfr_std_memset
+extern wfr_std_print
+function __wfr_m0_checksum
+function main
+global __wfr_m0_$str_0

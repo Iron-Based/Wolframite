@@ -11,3 +11,7 @@ wfr-bin/
 *.obj
 *.exe
 zig-out-linux/
+
+# Differential object baselines are intentional source-controlled artifacts.
+!tests/parity/snapshots/**/*.o
+!tests/parity/snapshots/**/*.obj

@@ -1,0 +1,171 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = void
+type %t1 = bool
+type %t2 = i8
+type %t3 = i16
+type %t4 = i32
+type %t5 = i64
+type %t6 = u8
+type %t7 = u16
+type %t8 = u32
+type %t9 = u64
+type %t10 = f32
+type %t11 = f64
+type %t12 = ptr %t5
+
+extern wfr_std_print
+
+global @__wfr_m0_$str_0 = string "Ada"
+global @__wfr_m0_$str_1 = string "Fido"
+global @__wfr_m0_$str_2 = string "dog"
+
+fn @main() {
+  .return-type %t4
+  .param-count 0
+  bb0:
+    %0 = alloca 16 : %t12
+    %1 = alloca 16 : %t12
+    %2 = alloca 16 : %t12
+    %3 = global_addr @__wfr_m0_$str_0 : %t12
+    %4 = iconst 0 : %t5
+    %5 = ptr_add %2, %4 : %t12
+    store %5, %3 : %t12
+    %7 = iconst 8 : %t5
+    %8 = ptr_add %2, %7 : %t12
+    %9 = iconst 3 : %t5
+    store %8, %9 : %t5
+    %11 = iconst 0 : %t5
+    %12 = ptr_add %1, %11 : %t12
+    store %12, %2 : %t5
+    %14 = iconst 36 : %t4
+    %15 = iconst 8 : %t5
+    %16 = ptr_add %1, %15 : %t12
+    store %16, %14 : %t5
+    %18 = iconst 0 : %t5
+    %19 = ptr_add %1, %18 : %t12
+    %20 = load %19 : %t5
+    %21 = iconst 0 : %t5
+    %22 = ptr_add %0, %21 : %t12
+    store %22, %20 : %t5
+    %24 = iconst 8 : %t5
+    %25 = ptr_add %1, %24 : %t12
+    %26 = load %25 : %t5
+    %27 = iconst 8 : %t5
+    %28 = ptr_add %0, %27 : %t12
+    store %28, %26 : %t5
+    %30 = alloca 16 : %t12
+    %31 = alloca 16 : %t12
+    %32 = alloca 16 : %t12
+    %33 = global_addr @__wfr_m0_$str_1 : %t12
+    %34 = iconst 0 : %t5
+    %35 = ptr_add %32, %34 : %t12
+    store %35, %33 : %t12
+    %37 = iconst 8 : %t5
+    %38 = ptr_add %32, %37 : %t12
+    %39 = iconst 4 : %t5
+    store %38, %39 : %t5
+    %41 = iconst 0 : %t5
+    %42 = ptr_add %31, %41 : %t12
+    store %42, %32 : %t5
+    %44 = alloca 16 : %t12
+    %45 = global_addr @__wfr_m0_$str_2 : %t12
+    %46 = iconst 0 : %t5
+    %47 = ptr_add %44, %46 : %t12
+    store %47, %45 : %t12
+    %49 = iconst 8 : %t5
+    %50 = ptr_add %44, %49 : %t12
+    %51 = iconst 3 : %t5
+    store %50, %51 : %t5
+    %53 = iconst 8 : %t5
+    %54 = ptr_add %31, %53 : %t12
+    store %54, %44 : %t5
+    %56 = iconst 0 : %t5
+    %57 = ptr_add %31, %56 : %t12
+    %58 = load %57 : %t5
+    %59 = iconst 0 : %t5
+    %60 = ptr_add %30, %59 : %t12
+    store %60, %58 : %t5
+    %62 = iconst 8 : %t5
+    %63 = ptr_add %31, %62 : %t12
+    %64 = load %63 : %t5
+    %65 = iconst 8 : %t5
+    %66 = ptr_add %30, %65 : %t12
+    store %66, %64 : %t5
+    %68 = iconst 0 : %t5
+    %69 = load %0 : %t5
+    %70 = iconst 8 : %t5
+    %71 = ptr_add %0, %70 : %t12
+    %72 = load %71 : %t5
+    %73 = call @fn1(%68, %69, %72) : %t12
+    %74 = alloca 16 : %t12
+    %75 = iconst 0 : %t5
+    %76 = ptr_add %73, %75 : %t12
+    %77 = load %76 : %t5
+    %78 = iconst 0 : %t5
+    %79 = ptr_add %74, %78 : %t12
+    store %79, %77 : %t5
+    %81 = iconst 8 : %t5
+    %82 = ptr_add %73, %81 : %t12
+    %83 = load %82 : %t5
+    %84 = iconst 8 : %t5
+    %85 = ptr_add %74, %84 : %t12
+    store %85, %83 : %t5
+    %87 = extern_call wfr_std_print(%74) : %t0
+    %88 = iconst 0 : %t5
+    %89 = load %30 : %t5
+    %90 = iconst 8 : %t5
+    %91 = ptr_add %30, %90 : %t12
+    %92 = load %91 : %t5
+    %93 = call @fn2(%88, %89, %92) : %t12
+    %94 = alloca 16 : %t12
+    %95 = iconst 0 : %t5
+    %96 = ptr_add %93, %95 : %t12
+    %97 = load %96 : %t5
+    %98 = iconst 0 : %t5
+    %99 = ptr_add %94, %98 : %t12
+    store %99, %97 : %t5
+    %101 = iconst 8 : %t5
+    %102 = ptr_add %93, %101 : %t12
+    %103 = load %102 : %t5
+    %104 = iconst 8 : %t5
+    %105 = ptr_add %94, %104 : %t12
+    store %105, %103 : %t5
+    %107 = extern_call wfr_std_print(%94) : %t0
+    %108 = iconst 0 : %t4
+    ret %108
+}
+
+fn @__wfr_m0_get_name__m0_Person() {
+  .return-type %t12
+  .param-count 3
+  bb0:
+    %3 = alloca 16 : %t12
+    store %3, %1 : %t5
+    %5 = iconst 8 : %t5
+    %6 = ptr_add %3, %5 : %t12
+    store %6, %2 : %t5
+    %8 = iconst 1 : %t1
+    %9 = iconst 0 : %t5
+    %10 = ptr_add %3, %9 : %t12
+    %11 = load %10 : %t5
+    ret %11
+}
+
+fn @__wfr_m0_get_name__m0_Pet() {
+  .return-type %t12
+  .param-count 3
+  bb0:
+    %3 = alloca 16 : %t12
+    store %3, %1 : %t5
+    %5 = iconst 8 : %t5
+    %6 = ptr_add %3, %5 : %t12
+    store %6, %2 : %t5
+    %8 = iconst 1 : %t1
+    %9 = iconst 0 : %t5
+    %10 = ptr_add %3, %9 : %t12
+    %11 = load %10 : %t5
+    ret %11
+}
+

@@ -1,0 +1,284 @@
+wfr-ast-corpus 1
+module definite_initialization.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..9 text="choose"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=10..14 text="flag"
+              .ty
+                identifier source=0 span=16..20 text="bool"
+        .return_type
+          identifier source=0 span=25..28 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=39..44 text="value"
+                  .ty
+                    identifier source=0 span=46..49 text="i32"
+                  .init_expr null
+              [1]
+                if_expr
+                  .cond
+                    identifier source=0 span=57..61 text="flag"
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              binary_op
+                                .op assign
+                                .left
+                                  identifier source=0 span=72..77 text="value"
+                                .right
+                                  int_literal 10
+                  .else_body
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              binary_op
+                                .op assign
+                                .left
+                                  identifier source=0 span=104..109 text="value"
+                                .right
+                                  int_literal 20
+              [2]
+                return_stmt
+                  .value
+                    identifier source=0 span=132..137 text="value"
+    [1]
+      fn_decl
+        .name source=0 span=144..159 text="chooseOrDefault"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=160..164 text="flag"
+              .ty
+                identifier source=0 span=166..170 text="bool"
+        .return_type
+          identifier source=0 span=175..178 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=189..194 text="value"
+                  .ty
+                    identifier source=0 span=196..199 text="i32"
+                  .init_expr null
+              [1]
+                if_expr
+                  .cond
+                    identifier source=0 span=207..211 text="flag"
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              binary_op
+                                .op assign
+                                .left
+                                  identifier source=0 span=222..227 text="value"
+                                .right
+                                  int_literal 10
+                  .else_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 0
+              [2]
+                return_stmt
+                  .value
+                    identifier source=0 span=280..285 text="value"
+    [2]
+      fn_decl
+        .name source=0 span=292..308 text="captureAfterInit"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=314..317 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=328..332 text="base"
+                  .ty
+                    identifier source=0 span=334..337 text="i32"
+                  .init_expr null
+              [1]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        identifier source=0 span=342..346 text="base"
+                      .right
+                        int_literal 10
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=360..367 text="addBase"
+                  .ty null
+                  .init_expr
+                    closure
+                      .params
+                        [0]
+                          param
+                            .name source=0 span=371..372 text="x"
+                            .ty none
+                      .body
+                        binary_op
+                          .op add
+                          .left
+                            identifier source=0 span=374..375 text="x"
+                          .right
+                            identifier source=0 span=378..382 text="base"
+                      .env []
+              [3]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=394..401 text="addBase"
+                      .args
+                        [0]
+                          int_literal 5
+    [3]
+      fn_decl
+        .name source=0 span=411..415 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=421..424 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    binary_op
+                      .op or_op
+                      .left
+                        binary_op
+                          .op ne
+                          .left
+                            call
+                              .func
+                                identifier source=0 span=434..440 text="choose"
+                              .args
+                                [0]
+                                  bool_literal true
+                          .right
+                            int_literal 10
+                      .right
+                        binary_op
+                          .op ne
+                          .left
+                            call
+                              .func
+                                identifier source=0 span=456..462 text="choose"
+                              .args
+                                [0]
+                                  bool_literal false
+                          .right
+                            int_literal 20
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [1]
+                if_expr
+                  .cond
+                    binary_op
+                      .op or_op
+                      .left
+                        binary_op
+                          .op ne
+                          .left
+                            call
+                              .func
+                                identifier source=0 span=508..523 text="chooseOrDefault"
+                              .args
+                                [0]
+                                  bool_literal true
+                          .right
+                            int_literal 10
+                      .right
+                        binary_op
+                          .op ne
+                          .left
+                            call
+                              .func
+                                identifier source=0 span=539..554 text="chooseOrDefault"
+                              .args
+                                [0]
+                                  bool_literal false
+                          .right
+                            int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 2
+                  .else_body null
+              [2]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=599..615 text="captureAfterInit"
+                          .args []
+                      .right
+                        int_literal 15
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 3
+                  .else_body null
+              [3]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=653..658 text="print"
+                      .args
+                        [0]
+                          string_literal source=0 span=659..687 text="\"definite initialization ok\""
+              [4]
+                return_stmt
+                  .value
+                    int_literal 0

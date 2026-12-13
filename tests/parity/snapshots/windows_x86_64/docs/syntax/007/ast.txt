@@ -1,0 +1,43 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..14 text="doc_example"
+        .generic_params []
+        .params []
+        .return_type null
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=23..24 text="x"
+                  .ty
+                    identifier source=0 span=26..29 text="i32"
+                  .init_expr
+                    int_literal 42
+              [1]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=70..71 text="y"
+                  .ty
+                    identifier source=0 span=73..76 text="f64"
+                  .init_expr
+                    float_literal 3.14
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=141..142 text="z"
+                  .ty null
+                  .init_expr
+                    binary_op
+                      .op add
+                      .left
+                        identifier source=0 span=145..146 text="x"
+                      .right
+                        int_literal 10

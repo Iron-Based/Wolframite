@@ -1,0 +1,79 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=10..28 text="wfr_std_string_len"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=29..34 text="value"
+              .ty
+                identifier source=0 span=36..42 text="String"
+        .return_type
+          identifier source=0 span=47..50 text="i64"
+        .is_extern true
+        .body none
+    [1]
+      fn_decl
+        .name source=0 span=62..75 text="wfr_std_print"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=76..81 text="value"
+              .ty
+                identifier source=0 span=83..89 text="String"
+        .return_type null
+        .is_extern true
+        .body none
+    [2]
+      fn_decl
+        .name source=0 span=95..99 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=105..108 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    paren_expr
+                      binary_op
+                        .op ne
+                        .left
+                          call
+                            .func
+                              identifier source=0 span=119..137 text="wfr_std_string_len"
+                            .args
+                              [0]
+                                string_literal source=0 span=138..146 text="\"extern\""
+                        .right
+                          int_literal 6
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [1]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=171..184 text="wfr_std_print"
+                      .args
+                        [0]
+                          string_literal source=0 span=185..197 text="\"externs ok\""
+              [2]
+                return_stmt
+                  .value
+                    int_literal 0

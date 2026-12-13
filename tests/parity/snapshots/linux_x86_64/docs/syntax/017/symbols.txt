@@ -1,0 +1,4 @@
+wfr-symbols 1
+function __wfr_m0_add
+function __wfr_m0_pipelineForms
+function __wfr_m0_speak

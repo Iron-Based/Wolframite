@@ -1,0 +1,5 @@
+wfr-symbols 1
+function __wfr_m1_abs
+function __wfr_m2_increment
+function __wfr_m3_increment
+function main

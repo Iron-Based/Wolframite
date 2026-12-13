@@ -1,0 +1,449 @@
+wfr-ast-corpus 1
+module separate_objects.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..20 text="separate_left"
+        .alias source=0 span=24..28 text="left"
+    [1]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=36..50 text="separate_right"
+        .alias source=0 span=54..59 text="right"
+    [2]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=67..80 text="separate_core"
+        .alias source=0 span=84..88 text="core"
+    [3]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=96..109 text="separate_util"
+        .alias source=0 span=113..117 text="util"
+    [4]
+      fn_decl
+        .name source=0 span=122..126 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=132..135 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    paren_expr
+                      binary_op
+                        .op ne
+                        .left
+                          call
+                            .func
+                              field_access
+                                .object
+                                  identifier source=0 span=146..150 text="left"
+                                .field source=0 span=151..158 text="compute"
+                            .args
+                              [0]
+                                int_literal 4
+                        .right
+                          int_literal 5
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [1]
+                if_expr
+                  .cond
+                    paren_expr
+                      binary_op
+                        .op ne
+                        .left
+                          call
+                            .func
+                              field_access
+                                .object
+                                  identifier source=0 span=189..194 text="right"
+                                .field source=0 span=195..202 text="compute"
+                            .args
+                              [0]
+                                int_literal 4
+                        .right
+                          int_literal 8
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 2
+                  .else_body null
+              [2]
+                if_expr
+                  .cond
+                    paren_expr
+                      binary_op
+                        .op ne
+                        .left
+                          call
+                            .func
+                              field_access
+                                .object
+                                  identifier source=0 span=233..237 text="util"
+                                .field source=0 span=238..246 text="expected"
+                            .args []
+                        .right
+                          int_literal 12
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 3
+                  .else_body null
+              [3]
+                if_expr
+                  .cond
+                    paren_expr
+                      binary_op
+                        .op ne
+                        .left
+                          call
+                            .func
+                              field_access
+                                .object
+                                  identifier source=0 span=277..281 text="core"
+                                .field source=0 span=282..292 text="base_value"
+                            .args []
+                        .right
+                          int_literal 3
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 4
+                  .else_body null
+              [4]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=319..324 text="print"
+                      .args
+                        [0]
+                          call
+                            .func
+                              field_access
+                                .object
+                                  identifier source=0 span=325..329 text="left"
+                                .field source=0 span=330..335 text="label"
+                            .args []
+              [5]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=343..348 text="print"
+                      .args
+                        [0]
+                          call
+                            .func
+                              field_access
+                                .object
+                                  identifier source=0 span=349..354 text="right"
+                                .field source=0 span=355..360 text="label"
+                            .args []
+              [6]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=368..373 text="print"
+                      .args
+                        [0]
+                          call
+                            .func
+                              field_access
+                                .object
+                                  identifier source=0 span=374..378 text="util"
+                                .field source=0 span=379..386 text="summary"
+                            .args []
+              [7]
+                return_stmt
+                  .value
+                    int_literal 0
+module separate_left.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..20 text="separate_core"
+        .alias source=0 span=24..28 text="core"
+    [1]
+      let_stmt
+        .mutable false
+        .name source=0 span=34..39 text="str_0"
+        .ty
+          identifier source=0 span=41..44 text="i32"
+        .init_expr
+          int_literal 42
+    [2]
+      fn_decl
+        .name source=0 span=54..61 text="compute"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=62..67 text="value"
+              .ty
+                identifier source=0 span=69..72 text="i32"
+        .return_type
+          identifier source=0 span=77..80 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op sub
+                      .left
+                        binary_op
+                          .op add
+                          .left
+                            binary_op
+                              .op add
+                              .left
+                                call
+                                  .func
+                                    field_access
+                                      .object
+                                        identifier source=0 span=94..98 text="core"
+                                      .field source=0 span=99..107 text="identity"
+                                  .args
+                                    [0]
+                                      identifier source=0 span=108..113 text="value"
+                              .right
+                                int_literal 1
+                          .right
+                            identifier source=0 span=121..126 text="str_0"
+                      .right
+                        int_literal 42
+    [3]
+      fn_decl
+        .name source=0 span=138..143 text="label"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=149..155 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    string_literal source=0 span=169..177 text="\"left\\n\""
+module separate_core.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      let_stmt
+        .mutable false
+        .name source=0 span=4..8 text="base"
+        .ty
+          identifier source=0 span=10..13 text="i32"
+        .init_expr
+          int_literal 3
+    [1]
+      fn_decl
+        .name source=0 span=22..30 text="identity"
+        .generic_params
+          [0]
+            identifier source=0 span=31..32 text="T"
+        .params
+          [0]
+            param
+              .name source=0 span=34..39 text="value"
+              .ty
+                identifier source=0 span=41..42 text="T"
+        .return_type
+          identifier source=0 span=47..48 text="T"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    identifier source=0 span=62..67 text="value"
+    [2]
+      fn_decl
+        .name source=0 span=74..80 text="triple"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=81..86 text="value"
+              .ty
+                identifier source=0 span=88..91 text="i32"
+        .return_type
+          identifier source=0 span=96..99 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op mul
+                      .left
+                        identifier source=0 span=113..118 text="value"
+                      .right
+                        identifier source=0 span=121..125 text="base"
+    [3]
+      fn_decl
+        .name source=0 span=132..142 text="base_value"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=148..151 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    identifier source=0 span=165..169 text="base"
+module separate_right.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..20 text="separate_core"
+        .alias source=0 span=24..28 text="core"
+    [1]
+      fn_decl
+        .name source=0 span=33..40 text="compute"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=41..46 text="value"
+              .ty
+                identifier source=0 span=48..51 text="i32"
+        .return_type
+          identifier source=0 span=56..59 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op mul
+                      .left
+                        call
+                          .func
+                            index_access
+                              .object
+                                field_access
+                                  .object
+                                    identifier source=0 span=73..77 text="core"
+                                  .field source=0 span=78..86 text="identity"
+                              .index
+                                identifier source=0 span=87..90 text="i32"
+                          .args
+                            [0]
+                              identifier source=0 span=92..97 text="value"
+                      .right
+                        int_literal 2
+    [2]
+      fn_decl
+        .name source=0 span=109..114 text="label"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=120..126 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    string_literal source=0 span=140..149 text="\"right\\n\""
+module separate_util.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..20 text="separate_core"
+        .alias source=0 span=24..28 text="core"
+    [1]
+      fn_decl
+        .name source=0 span=33..41 text="expected"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=47..50 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        field_access
+                          .object
+                            identifier source=0 span=64..68 text="core"
+                          .field source=0 span=69..75 text="triple"
+                      .args
+                        [0]
+                          int_literal 4
+    [2]
+      fn_decl
+        .name source=0 span=85..92 text="summary"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=98..104 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    string_literal source=0 span=118..138 text="\"separate objects\\n\""

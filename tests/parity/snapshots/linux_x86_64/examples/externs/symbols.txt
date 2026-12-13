@@ -1,0 +1,6 @@
+wfr-symbols 1
+extern wfr_std_print
+extern wfr_std_string_len
+function main
+global __wfr_m0_$str_0
+global __wfr_m0_$str_1

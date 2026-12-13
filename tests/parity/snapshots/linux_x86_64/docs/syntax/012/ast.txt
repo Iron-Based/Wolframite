@@ -1,0 +1,161 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      enum_decl
+        .name source=0 span=5..10 text="Color"
+        .generic_params []
+        .variants
+          [0]
+            enum_variant
+              .name source=0 span=13..16 text="Red"
+              .fields []
+          [1]
+            enum_variant
+              .name source=0 span=17..22 text="Green"
+              .fields []
+    [1]
+      let_stmt
+        .mutable false
+        .name source=0 span=30..36 text="narrow"
+        .ty null
+        .init_expr
+          cast_expr
+            .operand
+              int_literal 1000
+            .target
+              identifier source=0 span=47..49 text="u8"
+    [2]
+      let_stmt
+        .mutable false
+        .name source=0 span=106..111 text="ratio"
+        .ty null
+        .init_expr
+          cast_expr
+            .operand
+              int_literal 3
+            .target
+              identifier source=0 span=119..122 text="f64"
+    [3]
+      let_stmt
+        .mutable false
+        .name source=0 span=144..149 text="whole"
+        .ty null
+        .init_expr
+          cast_expr
+            .operand
+              float_literal 3.75
+            .target
+              identifier source=0 span=160..163 text="i32"
+    [4]
+      fn_decl
+        .name source=0 span=206..218 text="castExamples"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=219..224 text="color"
+              .ty
+                identifier source=0 span=226..231 text="Color"
+          [1]
+            param
+              .name source=0 span=233..240 text="pointer"
+              .ty
+                unary_op
+                  .op ref
+                  .operand
+                    identifier source=0 span=243..246 text="i32"
+        .return_type
+          identifier source=0 span=251..254 text="u64"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=265..268 text="tag"
+                  .ty null
+                  .init_expr
+                    cast_expr
+                      .operand
+                        identifier source=0 span=271..276 text="color"
+                      .target
+                        identifier source=0 span=280..283 text="u64"
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=324..328 text="bits"
+                  .ty null
+                  .init_expr
+                    unsafe_block
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                cast_expr
+                                  .operand
+                                    float_literal 1
+                                  .target
+                                    identifier source=0 span=347..350 text="u64"
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=389..397 text="restored"
+                  .ty null
+                  .init_expr
+                    unsafe_block
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                cast_expr
+                                  .operand
+                                    identifier source=0 span=409..413 text="bits"
+                                  .target
+                                    identifier source=0 span=417..420 text="f64"
+              [3]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=439..446 text="address"
+                  .ty null
+                  .init_expr
+                    unsafe_block
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                cast_expr
+                                  .operand
+                                    identifier source=0 span=458..465 text="pointer"
+                                  .target
+                                    identifier source=0 span=469..474 text="usize"
+              [4]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=485..497 text="same_pointer"
+                  .ty null
+                  .init_expr
+                    unsafe_block
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                cast_expr
+                                  .operand
+                                    identifier source=0 span=509..516 text="address"
+                                  .target
+                                    unary_op
+                                      .op ref
+                                      .operand
+                                        identifier source=0 span=521..524 text="i32"
+              [5]
+                return_stmt
+                  .value
+                    identifier source=0 span=538..541 text="tag"

@@ -1,0 +1,9 @@
+wfr-symbols 1
+extern wfr_std_alloc
+extern wfr_std_exit
+extern wfr_std_free
+extern wfr_std_memcpy
+extern wfr_std_memset
+extern wfr_std_read
+extern wfr_std_write
+function main

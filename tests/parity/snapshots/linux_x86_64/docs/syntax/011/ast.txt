@@ -1,0 +1,119 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      struct_decl
+        .name source=0 span=7..10 text="Box"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=13..18 text="value"
+              .ty plain
+                payload
+                  identifier source=0 span=20..23 text="i32"
+    [1]
+      fn_decl
+        .name source=0 span=30..45 text="replaceIndirect"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=46..48 text="pp"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    unary_op
+                      .op mut_ref
+                      .operand
+                        identifier source=0 span=60..63 text="i32"
+          [1]
+            param
+              .name source=0 span=65..70 text="value"
+              .ty
+                identifier source=0 span=72..75 text="i32"
+        .return_type null
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        deref
+                          deref
+                            identifier source=0 span=79..81 text="pp"
+                      .right
+                        identifier source=0 span=88..93 text="value"
+    [2]
+      fn_decl
+        .name source=0 span=100..109 text="addresses"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=110..113 text="box"
+              .ty
+                identifier source=0 span=115..118 text="Box"
+          [1]
+            param
+              .name source=0 span=120..121 text="p"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=128..131 text="i32"
+          [2]
+            param
+              .name source=0 span=133..137 text="text"
+              .ty
+                identifier source=0 span=139..145 text="String"
+        .return_type null
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=157..162 text="field"
+                  .ty null
+                  .init_expr
+                    unary_op
+                      .op ref
+                      .operand
+                        field_access
+                          .object
+                            identifier source=0 span=166..169 text="box"
+                          .field source=0 span=170..175 text="value"
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=184..188 text="same"
+                  .ty null
+                  .init_expr
+                    unary_op
+                      .op ref
+                      .operand
+                        deref
+                          identifier source=0 span=192..193 text="p"
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=204..208 text="byte"
+                  .ty null
+                  .init_expr
+                    unary_op
+                      .op ref
+                      .operand
+                        index_access
+                          .object
+                            identifier source=0 span=212..216 text="text"
+                          .index
+                            int_literal 0

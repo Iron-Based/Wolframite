@@ -1,0 +1,134 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..8 text="speak"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=9..10 text="d"
+              .ty
+                identifier source=0 span=12..15 text="i32"
+        .return_type
+          identifier source=0 span=20..23 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              identifier source=0 span=26..27 text="d"
+    [1]
+      fn_decl
+        .name source=0 span=31..34 text="add"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=35..37 text="v1"
+              .ty
+                identifier source=0 span=39..42 text="i32"
+          [1]
+            param
+              .name source=0 span=44..46 text="v2"
+              .ty
+                identifier source=0 span=48..51 text="i32"
+        .return_type
+          identifier source=0 span=56..59 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              binary_op
+                .op add
+                .left
+                  identifier source=0 span=62..64 text="v1"
+                .right
+                  identifier source=0 span=67..69 text="v2"
+    [2]
+      fn_decl
+        .name source=0 span=74..87 text="pipelineForms"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=88..89 text="d"
+              .ty
+                identifier source=0 span=91..94 text="i32"
+          [1]
+            param
+              .name source=0 span=96..98 text="v1"
+              .ty
+                identifier source=0 span=100..103 text="i32"
+          [2]
+            param
+              .name source=0 span=105..107 text="v2"
+              .ty
+                identifier source=0 span=109..112 text="i32"
+        .return_type
+          identifier source=0 span=117..120 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=131..137 text="spoken"
+                  .ty null
+                  .init_expr
+                    pipeline
+                      .lhs
+                        identifier source=0 span=140..141 text="d"
+                      .rhs
+                        identifier source=0 span=145..150 text="speak"
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=184..193 text="with_hole"
+                  .ty null
+                  .init_expr
+                    pipeline
+                      .lhs
+                        identifier source=0 span=196..198 text="v1"
+                      .rhs
+                        call
+                          .func
+                            identifier source=0 span=202..205 text="add"
+                          .args
+                            [0]
+                              identifier source=0 span=206..207 text="_"
+                            [1]
+                              identifier source=0 span=209..211 text="v2"
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=240..249 text="prepended"
+                  .ty null
+                  .init_expr
+                    pipeline
+                      .lhs
+                        identifier source=0 span=252..254 text="v1"
+                      .rhs
+                        call
+                          .func
+                            identifier source=0 span=258..261 text="add"
+                          .args
+                            [0]
+                              identifier source=0 span=262..264 text="v2"
+              [3]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        binary_op
+                          .op add
+                          .left
+                            identifier source=0 span=304..310 text="spoken"
+                          .right
+                            identifier source=0 span=313..322 text="with_hole"
+                      .right
+                        identifier source=0 span=325..334 text="prepended"

@@ -1,0 +1,290 @@
+wfr_abi 1
+target windows_x86_64
+
+type %t0 = void
+type %t1 = bool
+type %t2 = i8
+type %t3 = i16
+type %t4 = i32
+type %t5 = i64
+type %t6 = u8
+type %t7 = u16
+type %t8 = u32
+type %t9 = u64
+type %t10 = f32
+type %t11 = f64
+type %t12 = ptr %t5
+type %t13 = void
+type %t14 = bool
+type %t15 = i8
+type %t16 = i16
+type %t17 = i32
+type %t18 = i64
+type %t19 = u8
+type %t20 = u16
+type %t21 = u32
+type %t22 = u64
+type %t23 = f32
+type %t24 = f64
+type %t25 = ptr %t18
+type %t26 = void
+type %t27 = bool
+type %t28 = i8
+type %t29 = i16
+type %t30 = i32
+type %t31 = i64
+type %t32 = u8
+type %t33 = u16
+type %t34 = u32
+type %t35 = u64
+type %t36 = f32
+type %t37 = f64
+type %t38 = ptr %t31
+type %t39 = void
+type %t40 = bool
+type %t41 = i8
+type %t42 = i16
+type %t43 = i32
+type %t44 = i64
+type %t45 = u8
+type %t46 = u16
+type %t47 = u32
+type %t48 = u64
+type %t49 = f32
+type %t50 = f64
+type %t51 = ptr %t44
+type %t52 = void
+type %t53 = bool
+type %t54 = i8
+type %t55 = i16
+type %t56 = i32
+type %t57 = i64
+type %t58 = u8
+type %t59 = u16
+type %t60 = u32
+type %t61 = u64
+type %t62 = f32
+type %t63 = f64
+type %t64 = ptr %t57
+
+extern wfr_std_print
+
+global @__wfr_m1_str_0 = const data [42, 0, 0, 0, 0, 0, 0, 0]
+global @__wfr_m2_base = const data [3, 0, 0, 0, 0, 0, 0, 0]
+global @__wfr_m1_$str_0 = string "left\n"
+global @__wfr_m3_$str_0 = string "right\n"
+global @__wfr_m4_$str_0 = string "separate objects\n"
+
+fn @main() {
+  .return-type %t4
+  .param-count 0
+  bb0:
+    %0 = iconst 4 : %t4
+    %1 = iconst 0 : %t5
+    %2 = call @fn1(%1, %0) : %t4
+    %3 = iconst 5 : %t4
+    %4 = icmp ne %2, %3 : %t1
+    cond_br %4, bb1, bb2
+  bb1:
+    %6 = iconst 1 : %t4
+    ret %6
+  bb2:
+    br bb3
+  bb3:
+    %9 = iconst 4 : %t4
+    %10 = iconst 0 : %t5
+    %11 = call @fn6(%10, %9) : %t4
+    %12 = iconst 8 : %t4
+    %13 = icmp ne %11, %12 : %t1
+    cond_br %13, bb4, bb5
+  bb4:
+    %15 = iconst 2 : %t4
+    ret %15
+  bb5:
+    br bb6
+  bb6:
+    %18 = iconst 0 : %t5
+    %19 = call @fn8(%18) : %t4
+    %20 = iconst 12 : %t4
+    %21 = icmp ne %19, %20 : %t1
+    cond_br %21, bb7, bb8
+  bb7:
+    %23 = iconst 3 : %t4
+    ret %23
+  bb8:
+    br bb9
+  bb9:
+    %26 = iconst 0 : %t5
+    %27 = call @fn4(%26) : %t4
+    %28 = iconst 3 : %t4
+    %29 = icmp ne %27, %28 : %t1
+    cond_br %29, bb10, bb11
+  bb10:
+    %31 = iconst 4 : %t4
+    ret %31
+  bb11:
+    br bb12
+  bb12:
+    %34 = iconst 0 : %t5
+    %35 = call @fn2(%34) : %t12
+    %36 = alloca 16 : %t12
+    %37 = iconst 0 : %t5
+    %38 = ptr_add %35, %37 : %t12
+    %39 = load %38 : %t5
+    %40 = iconst 0 : %t5
+    %41 = ptr_add %36, %40 : %t12
+    store %41, %39 : %t5
+    %43 = iconst 8 : %t5
+    %44 = ptr_add %35, %43 : %t12
+    %45 = load %44 : %t5
+    %46 = iconst 8 : %t5
+    %47 = ptr_add %36, %46 : %t12
+    store %47, %45 : %t5
+    %49 = extern_call wfr_std_print(%36) : %t0
+    %50 = iconst 0 : %t5
+    %51 = call @fn7(%50) : %t12
+    %52 = alloca 16 : %t12
+    %53 = iconst 0 : %t5
+    %54 = ptr_add %51, %53 : %t12
+    %55 = load %54 : %t5
+    %56 = iconst 0 : %t5
+    %57 = ptr_add %52, %56 : %t12
+    store %57, %55 : %t5
+    %59 = iconst 8 : %t5
+    %60 = ptr_add %51, %59 : %t12
+    %61 = load %60 : %t5
+    %62 = iconst 8 : %t5
+    %63 = ptr_add %52, %62 : %t12
+    store %63, %61 : %t5
+    %65 = extern_call wfr_std_print(%52) : %t0
+    %66 = iconst 0 : %t5
+    %67 = call @fn9(%66) : %t12
+    %68 = alloca 16 : %t12
+    %69 = iconst 0 : %t5
+    %70 = ptr_add %67, %69 : %t12
+    %71 = load %70 : %t5
+    %72 = iconst 0 : %t5
+    %73 = ptr_add %68, %72 : %t12
+    store %73, %71 : %t5
+    %75 = iconst 8 : %t5
+    %76 = ptr_add %67, %75 : %t12
+    %77 = load %76 : %t5
+    %78 = iconst 8 : %t5
+    %79 = ptr_add %68, %78 : %t12
+    store %79, %77 : %t5
+    %81 = extern_call wfr_std_print(%68) : %t0
+    %82 = iconst 0 : %t4
+    ret %82
+}
+
+fn @__wfr_m1_compute() {
+  .return-type %t17
+  .param-count 2
+  bb0:
+    %2 = iconst 0 : %t18
+    %3 = call @fn5(%2, %1) : %t17
+    %4 = iconst 1 : %t17
+    %5 = add %3, %4 : %t17
+    %6 = global_addr @__wfr_m1_str_0 : %t25
+    %7 = load %6 : %t17
+    %8 = add %5, %7 : %t17
+    %9 = iconst 42 : %t17
+    %10 = sub %8, %9 : %t17
+    ret %10
+}
+
+fn @__wfr_m1_label() {
+  .return-type %t25
+  .param-count 1
+  bb0:
+    %1 = alloca 16 : %t25
+    %2 = global_addr @__wfr_m1_$str_0 : %t25
+    %3 = iconst 0 : %t18
+    %4 = ptr_add %1, %3 : %t25
+    store %4, %2 : %t25
+    %6 = iconst 8 : %t18
+    %7 = ptr_add %1, %6 : %t25
+    %8 = iconst 5 : %t18
+    store %7, %8 : %t18
+    ret %1
+}
+
+fn @__wfr_m2_triple() {
+  .return-type %t30
+  .param-count 2
+  bb0:
+    %2 = global_addr @__wfr_m2_base : %t38
+    %3 = load %2 : %t30
+    %4 = mul %1, %3 : %t30
+    ret %4
+}
+
+fn @__wfr_m2_base_value() {
+  .return-type %t30
+  .param-count 1
+  bb0:
+    %1 = global_addr @__wfr_m2_base : %t38
+    %2 = load %1 : %t30
+    ret %2
+}
+
+fn @__wfr_m2_identity__i32() {
+  .return-type %t30
+  .param-count 2
+  bb0:
+    ret %1
+}
+
+fn @__wfr_m3_compute() {
+  .return-type %t43
+  .param-count 2
+  bb0:
+    %2 = iconst 0 : %t44
+    %3 = call @fn5(%2, %1) : %t43
+    %4 = iconst 2 : %t43
+    %5 = mul %3, %4 : %t43
+    ret %5
+}
+
+fn @__wfr_m3_label() {
+  .return-type %t51
+  .param-count 1
+  bb0:
+    %1 = alloca 16 : %t51
+    %2 = global_addr @__wfr_m3_$str_0 : %t51
+    %3 = iconst 0 : %t44
+    %4 = ptr_add %1, %3 : %t51
+    store %4, %2 : %t51
+    %6 = iconst 8 : %t44
+    %7 = ptr_add %1, %6 : %t51
+    %8 = iconst 6 : %t44
+    store %7, %8 : %t44
+    ret %1
+}
+
+fn @__wfr_m4_expected() {
+  .return-type %t56
+  .param-count 1
+  bb0:
+    %1 = iconst 4 : %t56
+    %2 = iconst 0 : %t57
+    %3 = call @fn3(%2, %1) : %t56
+    ret %3
+}
+
+fn @__wfr_m4_summary() {
+  .return-type %t64
+  .param-count 1
+  bb0:
+    %1 = alloca 16 : %t64
+    %2 = global_addr @__wfr_m4_$str_0 : %t64
+    %3 = iconst 0 : %t57
+    %4 = ptr_add %1, %3 : %t64
+    store %4, %2 : %t64
+    %6 = iconst 8 : %t57
+    %7 = ptr_add %1, %6 : %t64
+    %8 = iconst 17 : %t57
+    store %7, %8 : %t57
+    ret %1
+}
+

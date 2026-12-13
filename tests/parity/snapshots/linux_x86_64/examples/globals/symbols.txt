@@ -1,0 +1,10 @@
+wfr-symbols 1
+extern wfr_std_print
+function __wfr_m0_bump
+function __wfr_m0_lookup
+function main
+global __wfr_m0_$str_0
+global __wfr_m0_counter
+global __wfr_m0_message
+global __wfr_m0_table
+global __wfr_m0_threshold

@@ -1,0 +1,144 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..10 text="advance"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=11..12 text="p"
+              .ty
+                unary_op
+                  .op ref
+                  .operand
+                    identifier source=0 span=15..18 text="i32"
+          [1]
+            param
+              .name source=0 span=20..28 text="distance"
+              .ty
+                identifier source=0 span=30..33 text="i32"
+        .return_type
+          unary_op
+            .op ref
+            .operand
+              identifier source=0 span=39..42 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        identifier source=0 span=52..53 text="p"
+                      .right
+                        identifier source=0 span=56..64 text="distance"
+    [1]
+      fn_decl
+        .name source=0 span=71..85 text="pointerExample"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=91..94 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=105..111 text="values"
+                  .ty null
+                  .init_expr
+                    array_literal
+                      [0]
+                        int_literal 10
+                      [1]
+                        int_literal 20
+                      [2]
+                        int_literal 30
+                      [3]
+                        int_literal 40
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=139..144 text="start"
+                  .ty null
+                  .init_expr
+                    unary_op
+                      .op ref
+                      .operand
+                        index_access
+                          .object
+                            identifier source=0 span=148..154 text="values"
+                          .index
+                            int_literal 0
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=166..171 text="third"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=174..181 text="advance"
+                      .args
+                        [0]
+                          identifier source=0 span=182..187 text="start"
+                        [1]
+                          int_literal 2
+              [3]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=200..206 text="second"
+                  .ty null
+                  .init_expr
+                    binary_op
+                      .op sub
+                      .left
+                        identifier source=0 span=209..214 text="third"
+                      .right
+                        int_literal 1
+              [4]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=227..234 text="ordered"
+                  .ty null
+                  .init_expr
+                    binary_op
+                      .op and_op
+                      .left
+                        binary_op
+                          .op lt
+                          .left
+                            identifier source=0 span=237..242 text="start"
+                          .right
+                            identifier source=0 span=245..251 text="second"
+                      .right
+                        binary_op
+                          .op lt
+                          .left
+                            identifier source=0 span=255..261 text="second"
+                          .right
+                            identifier source=0 span=264..269 text="third"
+              [5]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=278..284 text="middle"
+                  .ty null
+                  .init_expr
+                    index_access
+                      .object
+                        identifier source=0 span=287..293 text="values"
+                      .index
+                        int_literal 1
+              [6]
+                return_stmt
+                  .value
+                    identifier source=0 span=356..362 text="middle"

@@ -1,0 +1,8 @@
+wfr-symbols 1
+extern wfr_std_string_concat
+function __wfr_m0_greetExample
+function __wfr_m0_greet__m0_Person
+function __wfr_m0_greet_with
+function __wfr_m0_speak
+global __wfr_m0_$str_0
+global __wfr_m0_$str_1

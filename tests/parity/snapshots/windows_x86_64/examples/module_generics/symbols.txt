@@ -1,0 +1,17 @@
+wfr-symbols 1
+extern wfr_std_panic
+function __wfr_m1_choice_value
+function __wfr_m1_choose
+function __wfr_m1_identity__i32
+function __wfr_m1_identity__m2_Token
+function __wfr_m1_identity__m3_Token
+function __wfr_m1_make_pair__i32_i32
+function __wfr_m2_make_pair
+function __wfr_m2_make_token
+function __wfr_m2_twice
+function __wfr_m3_make_token
+function __wfr_m3_pair_sum
+function __wfr_m3_read_choice
+function __wfr_m3_twice
+function main
+global __wfr_m1_$str_0

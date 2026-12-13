@@ -1,0 +1,6 @@
+wfr-symbols 1
+function __wfr_m0_apply
+function __wfr_m0_closure_0
+function __wfr_m0_closure_1
+function __wfr_m0_make_adder
+function main

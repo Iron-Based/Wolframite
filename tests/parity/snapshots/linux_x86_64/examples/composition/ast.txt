@@ -1,0 +1,143 @@
+wfr-ast-corpus 1
+module composition.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..6 text="inc"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=7..8 text="x"
+              .ty
+                identifier source=0 span=10..13 text="i32"
+        .return_type
+          identifier source=0 span=18..21 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              binary_op
+                .op add
+                .left
+                  identifier source=0 span=24..25 text="x"
+                .right
+                  int_literal 1
+    [1]
+      fn_decl
+        .name source=0 span=34..40 text="double"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=41..42 text="x"
+              .ty
+                identifier source=0 span=44..47 text="i32"
+        .return_type
+          identifier source=0 span=52..55 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              binary_op
+                .op mul
+                .left
+                  identifier source=0 span=58..59 text="x"
+                .right
+                  int_literal 2
+    [2]
+      fn_decl
+        .name source=0 span=68..74 text="square"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=75..76 text="x"
+              .ty
+                identifier source=0 span=78..81 text="i32"
+        .return_type
+          identifier source=0 span=86..89 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              binary_op
+                .op mul
+                .left
+                  identifier source=0 span=92..93 text="x"
+                .right
+                  identifier source=0 span=96..97 text="x"
+    [3]
+      fn_decl
+        .name source=0 span=102..106 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=112..115 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=126..127 text="f"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=130..137 text="compose"
+                      .args
+                        [0]
+                          identifier source=0 span=138..141 text="inc"
+                        [1]
+                          identifier source=0 span=143..149 text="double"
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=159..160 text="g"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=163..170 text="compose"
+                      .args
+                        [0]
+                          identifier source=0 span=171..177 text="double"
+                        [1]
+                          identifier source=0 span=179..185 text="square"
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=195..196 text="a"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=199..200 text="f"
+                      .args
+                        [0]
+                          int_literal 5
+              [3]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=212..213 text="b"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=216..217 text="g"
+                      .args
+                        [0]
+                          int_literal 3
+              [4]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        identifier source=0 span=232..233 text="a"
+                      .right
+                        identifier source=0 span=236..237 text="b"

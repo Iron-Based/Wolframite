@@ -2,6 +2,7 @@ pub const diagnostics = @import("diagnostics.zig");
 pub const lexer = @import("lexer/lexer.zig");
 pub const token = @import("lexer/token.zig");
 pub const ast = @import("parser/ast.zig");
+pub const canonical_ast = @import("parser/canonical.zig");
 pub const parser = @import("parser/parser.zig");
 pub const prelude = @import("prelude.zig");
 pub const types = @import("semantic/types.zig");
@@ -25,6 +26,7 @@ test {
     _ = @import("lexer/lexer.zig");
     _ = @import("lexer/token.zig");
     _ = @import("parser/ast.zig");
+    _ = @import("parser/canonical.zig");
     _ = @import("parser/parser.zig");
     _ = @import("prelude.zig");
     _ = @import("semantic/types.zig");

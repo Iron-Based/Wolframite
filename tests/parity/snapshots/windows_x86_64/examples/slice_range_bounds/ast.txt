@@ -1,0 +1,75 @@
+wfr-ast-corpus 1
+module slice_range_bounds.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..7 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=13..16 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=27..33 text="values"
+                  .ty null
+                  .init_expr
+                    array_literal
+                      [0]
+                        int_literal 10
+                      [1]
+                        int_literal 20
+                      [2]
+                        int_literal 30
+              [1]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=57..62 text="start"
+                  .ty null
+                  .init_expr
+                    int_literal 1
+              [2]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=75..78 text="end"
+                  .ty null
+                  .init_expr
+                    int_literal 2
+              [3]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op add_assign
+                      .left
+                        identifier source=0 span=87..90 text="end"
+                      .right
+                        int_literal 2
+              [4]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=104..111 text="invalid"
+                  .ty null
+                  .init_expr
+                    index_access
+                      .object
+                        identifier source=0 span=114..120 text="values"
+                      .index
+                        range_expr
+                          .start
+                            identifier source=0 span=121..126 text="start"
+                          .end
+                            identifier source=0 span=128..131 text="end"
+              [5]
+                return_stmt
+                  .value
+                    index_access
+                      .object
+                        identifier source=0 span=144..151 text="invalid"
+                      .index
+                        int_literal 0

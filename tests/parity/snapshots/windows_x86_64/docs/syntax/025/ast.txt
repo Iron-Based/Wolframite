@@ -1,0 +1,167 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      struct_decl
+        .name source=0 span=7..13 text="Person"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=16..20 text="name"
+              .ty plain
+                payload
+                  identifier source=0 span=22..28 text="String"
+    [1]
+      fn_decl
+        .name source=0 span=35..40 text="speak"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=41..42 text="p"
+              .ty
+                identifier source=0 span=44..50 text="Person"
+        .return_type
+          identifier source=0 span=55..61 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        string_literal source=0 span=71..81 text="\"Hi, I'm \""
+                      .right
+                        field_access
+                          .object
+                            identifier source=0 span=84..85 text="p"
+                          .field source=0 span=86..90 text="name"
+    [2]
+      fn_decl
+        .name source=0 span=96..106 text="greet_with"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=107..114 text="speaker"
+              .ty
+                fn_type
+                  .params
+                    [0]
+                      identifier source=0 span=119..125 text="Person"
+                  .return_type
+                    identifier source=0 span=130..136 text="String"
+          [1]
+            param
+              .name source=0 span=138..139 text="p"
+              .ty
+                identifier source=0 span=141..147 text="Person"
+        .return_type
+          identifier source=0 span=152..158 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        string_literal source=0 span=172..180 text="\"says: \""
+                      .right
+                        call
+                          .func
+                            identifier source=0 span=183..190 text="speaker"
+                          .args
+                            [0]
+                              identifier source=0 span=191..192 text="p"
+    [3]
+      fn_decl
+        .name source=0 span=199..204 text="greet"
+        .generic_params
+          [0]
+            identifier source=0 span=205..206 text="T"
+        .params
+          [0]
+            param
+              .name source=0 span=208..209 text="p"
+              .ty
+                identifier source=0 span=211..212 text="T"
+        .return_type
+          identifier source=0 span=217..223 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        string_literal source=0 span=233..241 text="\"says: \""
+                      .right
+                        call
+                          .func
+                            identifier source=0 span=244..249 text="speak"
+                          .args
+                            [0]
+                              identifier source=0 span=250..251 text="p"
+    [4]
+      fn_decl
+        .name source=0 span=259..271 text="greetExample"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=272..273 text="p"
+              .ty
+                identifier source=0 span=275..281 text="Person"
+        .return_type
+          identifier source=0 span=286..292 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=303..310 text="dynamic"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=313..323 text="greet_with"
+                      .args
+                        [0]
+                          identifier source=0 span=324..329 text="speak"
+                        [1]
+                          identifier source=0 span=331..332 text="p"
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=342..353 text="specialized"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=356..361 text="greet"
+                      .args
+                        [0]
+                          identifier source=0 span=362..363 text="p"
+              [2]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        identifier source=0 span=376..383 text="dynamic"
+                      .right
+                        identifier source=0 span=386..397 text="specialized"

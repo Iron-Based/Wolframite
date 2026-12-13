@@ -1,0 +1,615 @@
+wfr-ast-corpus 1
+module strings.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      let_stmt
+        .mutable false
+        .name source=0 span=4..18 text="global_letters"
+        .ty null
+        .init_expr
+          array_literal
+            [0]
+              char_literal source=0 span=22..25 text="'g'"
+            [1]
+              char_literal source=0 span=27..30 text="'o'"
+    [1]
+      fn_decl
+        .name source=0 span=36..44 text="byte_sum"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=45..49 text="text"
+              .ty
+                identifier source=0 span=51..57 text="String"
+        .return_type
+          identifier source=0 span=62..65 text="u32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=76..81 text="total"
+                  .ty
+                    identifier source=0 span=83..86 text="u32"
+                  .init_expr
+                    int_literal 0
+              [1]
+                for_each
+                  .label null
+                  .var_name source=0 span=99..103 text="byte"
+                  .iterable
+                    identifier source=0 span=107..111 text="text"
+                  .body
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              binary_op
+                                .op add_assign
+                                .left
+                                  identifier source=0 span=122..127 text="total"
+                                .right
+                                  cast_expr
+                                    .operand
+                                      identifier source=0 span=131..135 text="byte"
+                                    .target
+                                      identifier source=0 span=139..142 text="u32"
+              [2]
+                return_stmt
+                  .value
+                    identifier source=0 span=160..165 text="total"
+    [2]
+      fn_decl
+        .name source=0 span=172..176 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=182..185 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=196..200 text="text"
+                  .ty
+                    array_type
+                      .size none
+                      .elem
+                        identifier source=0 span=204..206 text="u8"
+                  .init_expr
+                    string_literal source=0 span=209..216 text="\"hello\""
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=225..231 text="second"
+                  .ty
+                    identifier source=0 span=233..237 text="char"
+                  .init_expr
+                    index_access
+                      .object
+                        identifier source=0 span=240..244 text="text"
+                      .index
+                        int_literal 1
+              [2]
+                if_expr
+                  .cond
+                    binary_op
+                      .op or_op
+                      .left
+                        binary_op
+                          .op ne
+                          .left
+                            field_access
+                              .object
+                                identifier source=0 span=255..259 text="text"
+                              .field source=0 span=260..263 text="len"
+                          .right
+                            int_literal 5
+                      .right
+                        binary_op
+                          .op ne
+                          .left
+                            identifier source=0 span=272..278 text="second"
+                          .right
+                            char_literal source=0 span=282..285 text="'e'"
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [3]
+                if_expr
+                  .cond
+                    binary_op
+                      .op or_op
+                      .left
+                        binary_op
+                          .op ne
+                          .left
+                            index_access
+                              .object
+                                identifier source=0 span=318..322 text="text"
+                              .index
+                                int_literal 0
+                          .right
+                            char_literal source=0 span=329..332 text="'h'"
+                      .right
+                        binary_op
+                          .op ne
+                          .left
+                            index_access
+                              .object
+                                identifier source=0 span=336..340 text="text"
+                              .index
+                                int_literal 4
+                          .right
+                            char_literal source=0 span=347..350 text="'o'"
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 2
+                  .else_body null
+              [4]
+                if_expr
+                  .cond
+                    binary_op
+                      .op or_op
+                      .left
+                        binary_op
+                          .op or_op
+                          .left
+                            unary_op
+                              .op not
+                              .operand
+                                paren_expr
+                                  binary_op
+                                    .op eq
+                                    .left
+                                      string_literal source=0 span=386..391 text="\"abc\""
+                                    .right
+                                      string_literal source=0 span=395..400 text="\"abc\""
+                          .right
+                            binary_op
+                              .op ne
+                              .left
+                                string_literal source=0 span=405..410 text="\"abc\""
+                              .right
+                                string_literal source=0 span=414..419 text="\"abc\""
+                      .right
+                        binary_op
+                          .op ge
+                          .left
+                            string_literal source=0 span=423..428 text="\"abc\""
+                          .right
+                            string_literal source=0 span=432..437 text="\"abd\""
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 3
+                  .else_body null
+              [5]
+                if_expr
+                  .cond
+                    binary_op
+                      .op or_op
+                      .left
+                        unary_op
+                          .op not
+                          .operand
+                            paren_expr
+                              binary_op
+                                .op lt
+                                .left
+                                  string_literal source=0 span=472..477 text="\"abc\""
+                                .right
+                                  string_literal source=0 span=480..485 text="\"abd\""
+                      .right
+                        unary_op
+                          .op not
+                          .operand
+                            paren_expr
+                              binary_op
+                                .op gt
+                                .left
+                                  string_literal source=0 span=492..497 text="\"abd\""
+                                .right
+                                  string_literal source=0 span=500..505 text="\"abc\""
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 4
+                  .else_body null
+              [6]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=541..549 text="combined"
+                  .ty null
+                  .init_expr
+                    binary_op
+                      .op add
+                      .left
+                        string_literal source=0 span=552..561 text="\"Hello, \""
+                      .right
+                        string_literal source=0 span=564..572 text="\"world!\""
+              [7]
+                if_expr
+                  .cond
+                    binary_op
+                      .op or_op
+                      .left
+                        binary_op
+                          .op ne
+                          .left
+                            field_access
+                              .object
+                                identifier source=0 span=580..588 text="combined"
+                              .field source=0 span=589..592 text="len"
+                          .right
+                            int_literal 13
+                      .right
+                        binary_op
+                          .op ne
+                          .left
+                            identifier source=0 span=602..610 text="combined"
+                          .right
+                            string_literal source=0 span=614..629 text="\"Hello, world!\""
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 5
+                  .else_body null
+              [8]
+                if_expr
+                  .cond
+                    binary_op
+                      .op or_op
+                      .left
+                        binary_op
+                          .op ne
+                          .left
+                            call
+                              .func
+                                identifier source=0 span=662..672 text="string_len"
+                              .args
+                                [0]
+                                  identifier source=0 span=673..681 text="combined"
+                          .right
+                            int_literal 13
+                      .right
+                        binary_op
+                          .op ge
+                          .left
+                            call
+                              .func
+                                identifier source=0 span=692..706 text="string_compare"
+                              .args
+                                [0]
+                                  string_literal source=0 span=707..712 text="\"abc\""
+                                [1]
+                                  string_literal source=0 span=714..719 text="\"abd\""
+                          .right
+                            int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 6
+                  .else_body null
+              [9]
+                if_expr
+                  .cond
+                    unary_op
+                      .op not
+                      .operand
+                        call
+                          .func
+                            identifier source=0 span=759..768 text="string_eq"
+                          .args
+                            [0]
+                              identifier source=0 span=769..777 text="combined"
+                            [1]
+                              string_literal source=0 span=779..794 text="\"Hello, world!\""
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 7
+                  .else_body null
+              [10]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=830..836 text="helper"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=839..852 text="string_concat"
+                      .args
+                        [0]
+                          string_literal source=0 span=853..858 text="\"con\""
+                        [1]
+                          string_literal source=0 span=860..865 text="\"cat\""
+              [11]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        identifier source=0 span=874..880 text="helper"
+                      .right
+                        string_literal source=0 span=884..892 text="\"concat\""
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 8
+                  .else_body null
+              [12]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=925..933 text="byte_sum"
+                          .args
+                            [0]
+                              string_literal source=0 span=934..939 text="\"ABC\""
+                      .right
+                        int_literal 198
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 9
+                  .else_body null
+              [13]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=982..993 text="global_view"
+                  .ty null
+                  .init_expr
+                    index_access
+                      .object
+                        identifier source=0 span=996..1010 text="global_letters"
+                      .index
+                        range_expr
+                          .start none
+                          .end none
+              [14]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        identifier source=0 span=1022..1033 text="global_view"
+                      .right
+                        string_literal source=0 span=1037..1041 text="\"go\""
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 10
+                  .else_body null
+              [15]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=1076..1089 text="local_letters"
+                  .ty null
+                  .init_expr
+                    array_literal
+                      [0]
+                        char_literal source=0 span=1093..1096 text="'a'"
+                      [1]
+                        char_literal source=0 span=1098..1101 text="'b'"
+                      [2]
+                        char_literal source=0 span=1103..1106 text="'c'"
+              [16]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=1116..1126 text="local_view"
+                  .ty null
+                  .init_expr
+                    index_access
+                      .object
+                        identifier source=0 span=1129..1142 text="local_letters"
+                      .index
+                        range_expr
+                          .start none
+                          .end none
+              [17]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        index_access
+                          .object
+                            identifier source=0 span=1151..1161 text="local_view"
+                          .index
+                            int_literal 1
+                      .right
+                        char_literal source=0 span=1167..1170 text="'B'"
+              [18]
+                if_expr
+                  .cond
+                    binary_op
+                      .op or_op
+                      .left
+                        binary_op
+                          .op ne
+                          .left
+                            index_access
+                              .object
+                                identifier source=0 span=1178..1191 text="local_letters"
+                              .index
+                                int_literal 1
+                          .right
+                            char_literal source=0 span=1198..1201 text="'B'"
+                      .right
+                        binary_op
+                          .op ne
+                          .left
+                            identifier source=0 span=1205..1215 text="local_view"
+                          .right
+                            string_literal source=0 span=1219..1224 text="\"aBc\""
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 11
+                  .else_body null
+              [19]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=1260..1266 text="signed"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=1269..1273 text="itoa"
+                      .args
+                        [0]
+                          binary_op
+                            .op sub
+                            .left
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 9223372036854775807
+                            .right
+                              int_literal 1
+              [20]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=1308..1316 text="unsigned"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=1319..1323 text="utoa"
+                      .args
+                        [0]
+                          cast_expr
+                            .operand
+                              paren_expr
+                                unary_op
+                                  .op neg
+                                  .operand
+                                    cast_expr
+                                      .operand
+                                        int_literal 1
+                                      .target
+                                        identifier source=0 span=1331..1334 text="i64"
+                            .target
+                              identifier source=0 span=1339..1342 text="u64"
+              [21]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        identifier source=0 span=1351..1357 text="signed"
+                      .right
+                        string_literal source=0 span=1361..1383 text="\"-9223372036854775808\""
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 12
+                  .else_body null
+              [22]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        identifier source=0 span=1417..1425 text="unsigned"
+                      .right
+                        string_literal source=0 span=1429..1451 text="\"18446744073709551615\""
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 13
+                  .else_body null
+              [23]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1483..1488 text="print"
+                      .args
+                        [0]
+                          identifier source=0 span=1489..1497 text="combined"
+              [24]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1503..1508 text="print"
+                      .args
+                        [0]
+                          identifier source=0 span=1509..1515 text="signed"
+              [25]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1521..1526 text="print"
+                      .args
+                        [0]
+                          identifier source=0 span=1527..1535 text="unsigned"
+              [26]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1541..1546 text="print"
+                      .args
+                        [0]
+                          string_literal source=0 span=1547..1559 text="\"strings ok\""
+              [27]
+                return_stmt
+                  .value
+                    int_literal 0

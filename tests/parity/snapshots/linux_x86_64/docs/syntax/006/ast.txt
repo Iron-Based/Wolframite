@@ -1,0 +1,176 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..11 text="math"
+        .alias null
+    [1]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=19..21 text="os"
+          [1]
+            identifier source=0 span=23..27 text="path"
+        .alias null
+    [2]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=35..39 text="util"
+          [1]
+            identifier source=0 span=41..48 text="helpers"
+        .alias source=0 span=52..53 text="u"
+    [3]
+      fn_decl
+        .name source=0 span=58..62 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=68..71 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        binary_op
+                          .op add
+                          .left
+                            call
+                              .func
+                                field_access
+                                  .object
+                                    identifier source=0 span=85..89 text="math"
+                                  .field source=0 span=90..93 text="abs"
+                              .args
+                                [0]
+                                  unary_op
+                                    .op neg
+                                    .operand
+                                      int_literal 5
+                          .right
+                            call
+                              .func
+                                field_access
+                                  .object
+                                    identifier source=0 span=100..104 text="path"
+                                  .field source=0 span=105..114 text="increment"
+                              .args
+                                [0]
+                                  int_literal 1
+                      .right
+                        call
+                          .func
+                            field_access
+                              .object
+                                identifier source=0 span=120..121 text="u"
+                              .field source=0 span=122..131 text="increment"
+                          .args
+                            [0]
+                              int_literal 1
+module math.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..6 text="abs"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=7..12 text="value"
+              .ty
+                identifier source=0 span=14..17 text="i32"
+        .return_type
+          identifier source=0 span=22..25 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              if_expr
+                .cond
+                  binary_op
+                    .op lt
+                    .left
+                      identifier source=0 span=31..36 text="value"
+                    .right
+                      int_literal 0
+                .then_body
+                  block
+                    .stmts
+                      [0]
+                        expr_stmt
+                          .expr
+                            unary_op
+                              .op neg
+                              .operand
+                                identifier source=0 span=44..49 text="value"
+                .else_body
+                  block
+                    .stmts
+                      [0]
+                        expr_stmt
+                          .expr
+                            identifier source=0 span=59..64 text="value"
+module os/path.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..12 text="increment"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=13..18 text="value"
+              .ty
+                identifier source=0 span=20..23 text="i32"
+        .return_type
+          identifier source=0 span=28..31 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              binary_op
+                .op add
+                .left
+                  identifier source=0 span=34..39 text="value"
+                .right
+                  int_literal 1
+module util/helpers.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..12 text="increment"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=13..18 text="value"
+              .ty
+                identifier source=0 span=20..23 text="i32"
+        .return_type
+          identifier source=0 span=28..31 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              binary_op
+                .op add
+                .left
+                  identifier source=0 span=34..39 text="value"
+                .right
+                  int_literal 1

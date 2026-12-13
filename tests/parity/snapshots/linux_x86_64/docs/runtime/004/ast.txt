@@ -1,0 +1,59 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=10..23 text="wfr_std_write"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=24..26 text="fd"
+              .ty
+                identifier source=0 span=28..31 text="i64"
+          [1]
+            param
+              .name source=0 span=33..36 text="src"
+              .ty
+                unary_op
+                  .op ref
+                  .operand
+                    identifier source=0 span=39..41 text="u8"
+          [2]
+            param
+              .name source=0 span=43..46 text="len"
+              .ty
+                identifier source=0 span=48..53 text="usize"
+        .return_type
+          identifier source=0 span=58..61 text="i64"
+        .is_extern true
+        .body none
+    [1]
+      fn_decl
+        .name source=0 span=72..84 text="wfr_std_read"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=85..87 text="fd"
+              .ty
+                identifier source=0 span=89..92 text="i64"
+          [1]
+            param
+              .name source=0 span=94..97 text="dst"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=104..106 text="u8"
+          [2]
+            param
+              .name source=0 span=108..111 text="len"
+              .ty
+                identifier source=0 span=113..118 text="usize"
+        .return_type
+          identifier source=0 span=123..126 text="i64"
+        .is_extern true
+        .body none

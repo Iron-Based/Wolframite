@@ -1,0 +1,4 @@
+fn main() -> i32 {
+    let text = "not an integer"
+    return text as f64
+}

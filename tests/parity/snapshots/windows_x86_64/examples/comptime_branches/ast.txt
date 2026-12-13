@@ -1,0 +1,120 @@
+wfr-ast-corpus 1
+module comptime_branches.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      let_stmt
+        .mutable false
+        .name source=0 span=4..12 text="use_fast"
+        .ty null
+        .init_expr
+          bool_literal true
+    [1]
+      fn_decl
+        .name source=0 span=24..47 text="selected_implementation"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=53..56 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                expr_stmt
+                  .expr
+                    comptime_expr
+                      if_expr
+                        .cond
+                          identifier source=0 span=75..83 text="use_fast"
+                        .then_body
+                          block
+                            .stmts
+                              [0]
+                                return_stmt
+                                  .value
+                                    int_literal 42
+                        .else_body
+                          block
+                            .stmts
+                              [0]
+                                let_stmt
+                                  .mutable false
+                                  .name source=0 span=129..140 text="unsupported"
+                                  .ty
+                                    identifier source=0 span=142..145 text="i32"
+                                  .init_expr
+                                    string_literal source=0 span=148..181 text="\"this implementation is disabled\""
+                              [1]
+                                return_stmt
+                                  .value
+                                    identifier source=0 span=197..208 text="unsupported"
+    [2]
+      fn_decl
+        .name source=0 span=221..225 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=231..234 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=245..253 text="selected"
+                  .ty null
+                  .init_expr
+                    comptime_expr
+                      if_expr
+                        .cond
+                          identifier source=0 span=268..276 text="use_fast"
+                        .then_body
+                          block
+                            .stmts
+                              [0]
+                                expr_stmt
+                                  .expr
+                                    call
+                                      .func
+                                        identifier source=0 span=287..310 text="selected_implementation"
+                                      .args []
+                        .else_body
+                          block
+                            .stmts
+                              [0]
+                                expr_stmt
+                                  .expr
+                                    string_literal source=0 span=334..372 text="\"this implementation is also disabled\""
+              [1]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        identifier source=0 span=387..395 text="selected"
+                      .right
+                        int_literal 42
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [2]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=419..424 text="print"
+                      .args
+                        [0]
+                          string_literal source=0 span=425..447 text="\"comptime branches ok\""
+              [3]
+                return_stmt
+                  .value
+                    int_literal 0

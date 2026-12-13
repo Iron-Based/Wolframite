@@ -1,0 +1,173 @@
+wfr-ast-corpus 1
+module match.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..11 text="describe"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=12..13 text="r"
+              .ty
+                generic_app
+                  .base
+                    identifier source=0 span=15..21 text="Result"
+                  .args
+                    [0]
+                      identifier source=0 span=22..25 text="i32"
+                    [1]
+                      identifier source=0 span=27..33 text="String"
+        .return_type
+          identifier source=0 span=39..42 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    match_expr
+                      .keyword source=0 span=56..61 text="match"
+                      .scrutinee
+                        identifier source=0 span=62..63 text="r"
+                      .arms
+                        [0]
+                          match_arm
+                            .pattern
+                              call
+                                .func
+                                  identifier source=0 span=74..76 text="Ok"
+                                .args
+                                  [0]
+                                    identifier source=0 span=77..78 text="v"
+                            .guard null
+                            .body
+                              identifier source=0 span=83..84 text="v"
+                        [1]
+                          match_arm
+                            .pattern
+                              call
+                                .func
+                                  identifier source=0 span=94..97 text="Err"
+                                .args
+                                  [0]
+                                    identifier source=0 span=98..99 text="e"
+                            .guard null
+                            .body
+                              int_literal 0
+    [1]
+      fn_decl
+        .name source=0 span=119..127 text="classify"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=128..129 text="x"
+              .ty
+                identifier source=0 span=131..134 text="i32"
+        .return_type
+          identifier source=0 span=139..145 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    match_expr
+                      .keyword source=0 span=159..164 text="match"
+                      .scrutinee
+                        identifier source=0 span=165..166 text="x"
+                      .arms
+                        [0]
+                          match_arm
+                            .pattern
+                              int_literal 0
+                            .guard null
+                            .body
+                              string_literal source=0 span=182..188 text="\"zero\""
+                        [1]
+                          match_arm
+                            .pattern
+                              int_literal 1
+                            .guard null
+                            .body
+                              string_literal source=0 span=203..208 text="\"one\""
+                        [2]
+                          match_arm
+                            .pattern
+                              identifier source=0 span=218..219 text="_"
+                            .guard null
+                            .body
+                              string_literal source=0 span=223..230 text="\"other\""
+    [2]
+      fn_decl
+        .name source=0 span=244..248 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=254..257 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=268..270 text="r1"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=273..275 text="Ok"
+                      .args
+                        [0]
+                          int_literal 42
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=288..290 text="r2"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=293..296 text="Err"
+                      .args
+                        [0]
+                          string_literal source=0 span=297..303 text="\"fail\""
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=313..314 text="a"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=317..325 text="describe"
+                      .args
+                        [0]
+                          identifier source=0 span=326..328 text="r1"
+              [3]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=338..339 text="b"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=342..350 text="describe"
+                      .args
+                        [0]
+                          identifier source=0 span=351..353 text="r2"
+              [4]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        identifier source=0 span=366..367 text="a"
+                      .right
+                        identifier source=0 span=370..371 text="b"

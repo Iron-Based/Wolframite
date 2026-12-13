@@ -1,0 +1,57 @@
+wfr-ast-corpus 1
+module import_cycle.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..25 text="import_cycle_other"
+        .alias null
+    [1]
+      fn_decl
+        .name source=0 span=30..34 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=40..43 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        field_access
+                          .object
+                            identifier source=0 span=57..75 text="import_cycle_other"
+                          .field source=0 span=76..81 text="value"
+                      .args []
+module import_cycle_other.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..19 text="import_cycle"
+        .alias null
+    [1]
+      fn_decl
+        .name source=0 span=24..29 text="value"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=35..38 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    int_literal 1

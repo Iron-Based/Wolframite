@@ -1,0 +1,2510 @@
+wfr-ast-corpus 1
+module wfr_abi_host.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      struct_decl
+        .name source=0 span=506..519 text="HostByteSlice"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=526..530 text="data"
+              .ty reference
+                payload
+                  identifier source=0 span=533..535 text="u8"
+          [1]
+            field
+              .name source=0 span=541..544 text="len"
+              .ty plain
+                payload
+                  identifier source=0 span=546..551 text="usize"
+    [1]
+      struct_decl
+        .name source=0 span=563..577 text="HostDiagnostic"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=584..588 text="line"
+              .ty plain
+                payload
+                  identifier source=0 span=590..593 text="u32"
+          [1]
+            field
+              .name source=0 span=599..602 text="col"
+              .ty plain
+                payload
+                  identifier source=0 span=604..607 text="u32"
+          [2]
+            field
+              .name source=0 span=613..617 text="code"
+              .ty plain
+                payload
+                  identifier source=0 span=619..622 text="u32"
+          [3]
+            field
+              .name source=0 span=628..639 text="message_len"
+              .ty plain
+                payload
+                  identifier source=0 span=641..644 text="u32"
+          [4]
+            field
+              .name source=0 span=650..657 text="message"
+              .ty plain
+                payload
+                  array_type
+                    .size
+                      int_literal 256
+                    .elem
+                      identifier source=0 span=664..666 text="u8"
+    [2]
+      fn_decl
+        .name source=0 span=681..701 text="wfr_abi_host_version"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=707..710 text="u32"
+        .is_extern true
+        .body none
+    [3]
+      fn_decl
+        .name source=0 span=721..739 text="wfr_abi_host_parse"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=740..746 text="source"
+              .ty
+                unary_op
+                  .op ref
+                  .operand
+                    identifier source=0 span=749..751 text="u8"
+          [1]
+            param
+              .name source=0 span=753..763 text="source_len"
+              .ty
+                identifier source=0 span=765..770 text="usize"
+          [2]
+            param
+              .name source=0 span=772..782 text="out_handle"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=789..792 text="u32"
+          [3]
+            param
+              .name source=0 span=794..805 text="diagnostics"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=812..826 text="HostDiagnostic"
+          [4]
+            param
+              .name source=0 span=828..847 text="diagnostic_capacity"
+              .ty
+                identifier source=0 span=849..854 text="usize"
+          [5]
+            param
+              .name source=0 span=856..872 text="diagnostic_count"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=879..884 text="usize"
+        .return_type
+          identifier source=0 span=889..892 text="i32"
+        .is_extern true
+        .body none
+    [4]
+      fn_decl
+        .name source=0 span=903..922 text="wfr_abi_host_verify"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=923..929 text="handle"
+              .ty
+                identifier source=0 span=931..934 text="u32"
+          [1]
+            param
+              .name source=0 span=936..947 text="diagnostics"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=954..968 text="HostDiagnostic"
+          [2]
+            param
+              .name source=0 span=970..989 text="diagnostic_capacity"
+              .ty
+                identifier source=0 span=991..996 text="usize"
+          [3]
+            param
+              .name source=0 span=998..1014 text="diagnostic_count"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=1021..1026 text="usize"
+        .return_type
+          identifier source=0 span=1031..1034 text="i32"
+        .is_extern true
+        .body none
+    [5]
+      fn_decl
+        .name source=0 span=1045..1069 text="wfr_abi_host_emit_object"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=1070..1076 text="handle"
+              .ty
+                identifier source=0 span=1078..1081 text="u32"
+          [1]
+            param
+              .name source=0 span=1083..1089 text="output"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=1096..1098 text="u8"
+          [2]
+            param
+              .name source=0 span=1100..1115 text="output_capacity"
+              .ty
+                identifier source=0 span=1117..1122 text="usize"
+          [3]
+            param
+              .name source=0 span=1124..1132 text="out_size"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=1139..1144 text="usize"
+          [4]
+            param
+              .name source=0 span=1146..1157 text="diagnostics"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=1164..1178 text="HostDiagnostic"
+          [5]
+            param
+              .name source=0 span=1180..1199 text="diagnostic_capacity"
+              .ty
+                identifier source=0 span=1201..1206 text="usize"
+          [6]
+            param
+              .name source=0 span=1208..1224 text="diagnostic_count"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=1231..1236 text="usize"
+        .return_type
+          identifier source=0 span=1241..1244 text="i32"
+        .is_extern true
+        .body none
+    [6]
+      fn_decl
+        .name source=0 span=1255..1275 text="wfr_abi_host_destroy"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=1276..1282 text="handle"
+              .ty
+                identifier source=0 span=1284..1287 text="u32"
+        .return_type
+          identifier source=0 span=1292..1295 text="i32"
+        .is_extern true
+        .body none
+    [7]
+      fn_decl
+        .name source=0 span=1306..1323 text="wfr_abi_host_link"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=1324..1331 text="objects"
+              .ty
+                unary_op
+                  .op ref
+                  .operand
+                    identifier source=0 span=1334..1347 text="HostByteSlice"
+          [1]
+            param
+              .name source=0 span=1349..1361 text="object_count"
+              .ty
+                identifier source=0 span=1363..1368 text="usize"
+          [2]
+            param
+              .name source=0 span=1370..1378 text="archives"
+              .ty
+                unary_op
+                  .op ref
+                  .operand
+                    identifier source=0 span=1381..1394 text="HostByteSlice"
+          [3]
+            param
+              .name source=0 span=1396..1409 text="archive_count"
+              .ty
+                identifier source=0 span=1411..1416 text="usize"
+          [4]
+            param
+              .name source=0 span=1418..1429 text="output_path"
+              .ty
+                unary_op
+                  .op ref
+                  .operand
+                    identifier source=0 span=1432..1434 text="u8"
+          [5]
+            param
+              .name source=0 span=1436..1451 text="output_path_len"
+              .ty
+                identifier source=0 span=1453..1458 text="usize"
+          [6]
+            param
+              .name source=0 span=1460..1466 text="target"
+              .ty
+                identifier source=0 span=1468..1471 text="u32"
+          [7]
+            param
+              .name source=0 span=1473..1484 text="diagnostics"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=1491..1505 text="HostDiagnostic"
+          [8]
+            param
+              .name source=0 span=1507..1526 text="diagnostic_capacity"
+              .ty
+                identifier source=0 span=1528..1533 text="usize"
+          [9]
+            param
+              .name source=0 span=1535..1551 text="diagnostic_count"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=1558..1563 text="usize"
+        .return_type
+          identifier source=0 span=1568..1571 text="i32"
+        .is_extern true
+        .body none
+    [8]
+      fn_decl
+        .name source=0 span=1583..1596 text="wfr_std_alloc"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=1597..1601 text="size"
+              .ty
+                identifier source=0 span=1603..1608 text="usize"
+        .return_type
+          identifier source=0 span=1613..1618 text="usize"
+        .is_extern true
+        .body none
+    [9]
+      fn_decl
+        .name source=0 span=1629..1646 text="wfr_std_file_read"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=1647..1651 text="path"
+              .ty
+                identifier source=0 span=1653..1659 text="String"
+          [1]
+            param
+              .name source=0 span=1661..1664 text="dst"
+              .ty
+                identifier source=0 span=1666..1672 text="String"
+        .return_type
+          identifier source=0 span=1677..1680 text="i64"
+        .is_extern true
+        .body none
+    [10]
+      fn_decl
+        .name source=0 span=1691..1709 text="wfr_std_file_write"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=1710..1714 text="path"
+              .ty
+                identifier source=0 span=1716..1722 text="String"
+          [1]
+            param
+              .name source=0 span=1724..1728 text="data"
+              .ty
+                identifier source=0 span=1730..1736 text="String"
+        .return_type
+          identifier source=0 span=1741..1744 text="i64"
+        .is_extern true
+        .body none
+    [11]
+      fn_decl
+        .name source=0 span=1755..1774 text="wfr_std_file_exists"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=1775..1779 text="path"
+              .ty
+                identifier source=0 span=1781..1787 text="String"
+        .return_type
+          identifier source=0 span=1792..1795 text="i32"
+        .is_extern true
+        .body none
+    [12]
+      fn_decl
+        .name source=0 span=1806..1819 text="wfr_std_write"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=1820..1822 text="fd"
+              .ty
+                identifier source=0 span=1824..1827 text="i64"
+          [1]
+            param
+              .name source=0 span=1829..1835 text="source"
+              .ty
+                unary_op
+                  .op ref
+                  .operand
+                    identifier source=0 span=1838..1840 text="u8"
+          [2]
+            param
+              .name source=0 span=1842..1845 text="len"
+              .ty
+                identifier source=0 span=1847..1852 text="usize"
+        .return_type
+          identifier source=0 span=1857..1860 text="i64"
+        .is_extern true
+        .body none
+    [13]
+      fn_decl
+        .name source=0 span=1865..1874 text="store_u64"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=1875..1882 text="address"
+              .ty
+                identifier source=0 span=1884..1889 text="usize"
+          [1]
+            param
+              .name source=0 span=1891..1896 text="value"
+              .ty
+                identifier source=0 span=1898..1901 text="u64"
+        .return_type null
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                expr_stmt
+                  .expr
+                    unsafe_block
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                binary_op
+                                  .op assign
+                                  .left
+                                    deref
+                                      paren_expr
+                                        paren_expr
+                                          cast_expr
+                                            .operand
+                                              identifier source=0 span=1920..1927 text="address"
+                                            .target
+                                              unary_op
+                                                .op mut_ref
+                                                .operand
+                                                  identifier source=0 span=1936..1939 text="u64"
+                                  .right
+                                    identifier source=0 span=1946..1951 text="value"
+    [14]
+      fn_decl
+        .name source=0 span=1960..1968 text="load_u64"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=1969..1976 text="address"
+              .ty
+                identifier source=0 span=1978..1983 text="usize"
+        .return_type
+          identifier source=0 span=1988..1991 text="u64"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    unsafe_block
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                deref
+                                  paren_expr
+                                    paren_expr
+                                      cast_expr
+                                        .operand
+                                          identifier source=0 span=2016..2023 text="address"
+                                        .target
+                                          unary_op
+                                            .op ref
+                                            .operand
+                                              identifier source=0 span=2028..2031 text="u64"
+    [15]
+      fn_decl
+        .name source=0 span=2044..2054 text="raw_string"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=2055..2059 text="data"
+              .ty
+                identifier source=0 span=2061..2066 text="usize"
+          [1]
+            param
+              .name source=0 span=2068..2071 text="len"
+              .ty
+                identifier source=0 span=2073..2078 text="usize"
+          [2]
+            param
+              .name source=0 span=2080..2090 text="descriptor"
+              .ty
+                identifier source=0 span=2092..2097 text="usize"
+        .return_type
+          identifier source=0 span=2102..2108 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=2115..2124 text="store_u64"
+                      .args
+                        [0]
+                          identifier source=0 span=2125..2135 text="descriptor"
+                        [1]
+                          cast_expr
+                            .operand
+                              identifier source=0 span=2137..2141 text="data"
+                            .target
+                              identifier source=0 span=2145..2148 text="u64"
+              [1]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=2154..2163 text="store_u64"
+                      .args
+                        [0]
+                          binary_op
+                            .op add
+                            .left
+                              identifier source=0 span=2164..2174 text="descriptor"
+                            .right
+                              cast_expr
+                                .operand
+                                  int_literal 8
+                                .target
+                                  identifier source=0 span=2182..2187 text="usize"
+                        [1]
+                          cast_expr
+                            .operand
+                              identifier source=0 span=2189..2192 text="len"
+                            .target
+                              identifier source=0 span=2196..2199 text="u64"
+              [2]
+                return_stmt
+                  .value
+                    unsafe_block
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                paren_expr
+                                  deref
+                                    paren_expr
+                                      cast_expr
+                                        .operand
+                                          identifier source=0 span=2223..2233 text="descriptor"
+                                        .target
+                                          unary_op
+                                            .op ref
+                                            .operand
+                                              identifier source=0 span=2238..2244 text="String"
+    [16]
+      fn_decl
+        .name source=0 span=2257..2274 text="report_diagnostic"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=2275..2293 text="diagnostic_address"
+              .ty
+                identifier source=0 span=2295..2300 text="usize"
+        .return_type null
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2312..2323 text="message_len"
+                  .ty null
+                  .init_expr
+                    unsafe_block
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                deref
+                                  paren_expr
+                                    cast_expr
+                                      .operand
+                                        paren_expr
+                                          binary_op
+                                            .op add
+                                            .left
+                                              identifier source=0 span=2337..2355 text="diagnostic_address"
+                                            .right
+                                              cast_expr
+                                                .operand
+                                                  int_literal 12
+                                                .target
+                                                  identifier source=0 span=2364..2369 text="usize"
+                                      .target
+                                        unary_op
+                                          .op ref
+                                          .operand
+                                            identifier source=0 span=2375..2378 text="u32"
+              [1]
+                if_expr
+                  .cond
+                    binary_op
+                      .op eq
+                      .left
+                        identifier source=0 span=2391..2402 text="message_len"
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value null
+                  .else_body null
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2427..2434 text="message"
+                  .ty null
+                  .init_expr
+                    unsafe_block
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                cast_expr
+                                  .operand
+                                    paren_expr
+                                      binary_op
+                                        .op add
+                                        .left
+                                          identifier source=0 span=2447..2465 text="diagnostic_address"
+                                        .right
+                                          cast_expr
+                                            .operand
+                                              int_literal 16
+                                            .target
+                                              identifier source=0 span=2474..2479 text="usize"
+                                  .target
+                                    unary_op
+                                      .op ref
+                                      .operand
+                                        identifier source=0 span=2485..2487 text="u8"
+              [3]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2498..2499 text="_"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=2502..2515 text="wfr_std_write"
+                      .args
+                        [0]
+                          int_literal 2
+                        [1]
+                          identifier source=0 span=2519..2526 text="message"
+                        [2]
+                          cast_expr
+                            .operand
+                              identifier source=0 span=2528..2539 text="message_len"
+                            .target
+                              identifier source=0 span=2543..2548 text="usize"
+              [4]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2558..2565 text="newline"
+                  .ty null
+                  .init_expr
+                    string_literal source=0 span=2568..2572 text="\"\\n\""
+              [5]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2581..2582 text="_"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=2585..2598 text="wfr_std_write"
+                      .args
+                        [0]
+                          int_literal 2
+                        [1]
+                          unary_op
+                            .op ref
+                            .operand
+                              index_access
+                                .object
+                                  identifier source=0 span=2603..2610 text="newline"
+                                .index
+                                  int_literal 0
+                        [2]
+                          int_literal 1
+    [17]
+      fn_decl
+        .name source=0 span=2774..2789 text="check_malformed"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=2790..2808 text="diagnostic_address"
+              .ty
+                identifier source=0 span=2810..2815 text="usize"
+        .return_type
+          identifier source=0 span=2820..2823 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2834..2843 text="malformed"
+                  .ty null
+                  .init_expr
+                    string_literal source=0 span=2846..2877 text="\"wfr_abi 1\\ntarget invalid\\n\\n\""
+              [1]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=2886..2892 text="handle"
+                  .ty
+                    identifier source=0 span=2894..2897 text="u32"
+                  .init_expr
+                    int_literal 0
+              [2]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=2910..2915 text="count"
+                  .ty
+                    identifier source=0 span=2917..2922 text="usize"
+                  .init_expr
+                    int_literal 0
+              [3]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2935..2941 text="status"
+                  .ty null
+                  .init_expr
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              call
+                                .func
+                                  identifier source=0 span=2946..2964 text="wfr_abi_host_parse"
+                                .args
+                                  [0]
+                                    unary_op
+                                      .op ref
+                                      .operand
+                                        index_access
+                                          .object
+                                            identifier source=0 span=2966..2975 text="malformed"
+                                          .index
+                                            int_literal 0
+                                  [1]
+                                    cast_expr
+                                      .operand
+                                        field_access
+                                          .object
+                                            identifier source=0 span=2980..2989 text="malformed"
+                                          .field source=0 span=2990..2993 text="len"
+                                      .target
+                                        identifier source=0 span=2997..3002 text="usize"
+                                  [2]
+                                    unary_op
+                                      .op mut_ref
+                                      .operand
+                                        identifier source=0 span=3009..3015 text="handle"
+                                  [3]
+                                    unsafe_block
+                                      block
+                                        .stmts
+                                          [0]
+                                            expr_stmt
+                                              .expr
+                                                cast_expr
+                                                  .operand
+                                                    identifier source=0 span=3026..3044 text="diagnostic_address"
+                                                  .target
+                                                    unary_op
+                                                      .op mut_ref
+                                                      .operand
+                                                        identifier source=0 span=3053..3067 text="HostDiagnostic"
+                                  [4]
+                                    cast_expr
+                                      .operand
+                                        int_literal 4
+                                      .target
+                                        identifier source=0 span=3076..3081 text="usize"
+                                  [5]
+                                    unary_op
+                                      .op mut_ref
+                                      .operand
+                                        identifier source=0 span=3088..3093 text="count"
+              [4]
+                if_expr
+                  .cond
+                    binary_op
+                      .op or_op
+                      .left
+                        binary_op
+                          .op or_op
+                          .left
+                            binary_op
+                              .op ne
+                              .left
+                                identifier source=0 span=3104..3110 text="status"
+                              .right
+                                int_literal 4
+                          .right
+                            binary_op
+                              .op ne
+                              .left
+                                identifier source=0 span=3119..3125 text="handle"
+                              .right
+                                int_literal 0
+                      .right
+                        binary_op
+                          .op ne
+                          .left
+                            identifier source=0 span=3134..3139 text="count"
+                          .right
+                            int_literal 1
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [5]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=3166..3170 text="line"
+                  .ty null
+                  .init_expr
+                    unsafe_block
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                field_access
+                                  .object
+                                    deref
+                                      paren_expr
+                                        cast_expr
+                                          .operand
+                                            identifier source=0 span=3183..3201 text="diagnostic_address"
+                                          .target
+                                            unary_op
+                                              .op ref
+                                              .operand
+                                                identifier source=0 span=3206..3220 text="HostDiagnostic"
+                                  .field source=0 span=3224..3228 text="line"
+              [6]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=3239..3242 text="col"
+                  .ty null
+                  .init_expr
+                    unsafe_block
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                field_access
+                                  .object
+                                    deref
+                                      paren_expr
+                                        cast_expr
+                                          .operand
+                                            identifier source=0 span=3255..3273 text="diagnostic_address"
+                                          .target
+                                            unary_op
+                                              .op ref
+                                              .operand
+                                                identifier source=0 span=3278..3292 text="HostDiagnostic"
+                                  .field source=0 span=3296..3299 text="col"
+              [7]
+                if_expr
+                  .cond
+                    binary_op
+                      .op or_op
+                      .left
+                        binary_op
+                          .op ne
+                          .left
+                            identifier source=0 span=3309..3313 text="line"
+                          .right
+                            int_literal 2
+                      .right
+                        binary_op
+                          .op eq
+                          .left
+                            identifier source=0 span=3322..3325 text="col"
+                          .right
+                            int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 2
+                  .else_body null
+              [8]
+                return_stmt
+                  .value
+                    int_literal 0
+    [18]
+      fn_decl
+        .name source=0 span=3363..3374 text="check_empty"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=3375..3393 text="diagnostic_address"
+              .ty
+                identifier source=0 span=3395..3400 text="usize"
+        .return_type
+          identifier source=0 span=3405..3408 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=3419..3425 text="source"
+                  .ty null
+                  .init_expr
+                    string_literal source=0 span=3428..3466 text="\"wfr_abi 1\\ntarget windows_x86_64\\n\\n\""
+              [1]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=3475..3481 text="handle"
+                  .ty
+                    identifier source=0 span=3483..3486 text="u32"
+                  .init_expr
+                    int_literal 0
+              [2]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=3499..3504 text="count"
+                  .ty
+                    identifier source=0 span=3506..3511 text="usize"
+                  .init_expr
+                    int_literal 0
+              [3]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=3524..3530 text="status"
+                  .ty null
+                  .init_expr
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              call
+                                .func
+                                  identifier source=0 span=3535..3553 text="wfr_abi_host_parse"
+                                .args
+                                  [0]
+                                    unary_op
+                                      .op ref
+                                      .operand
+                                        index_access
+                                          .object
+                                            identifier source=0 span=3555..3561 text="source"
+                                          .index
+                                            int_literal 0
+                                  [1]
+                                    cast_expr
+                                      .operand
+                                        field_access
+                                          .object
+                                            identifier source=0 span=3566..3572 text="source"
+                                          .field source=0 span=3573..3576 text="len"
+                                      .target
+                                        identifier source=0 span=3580..3585 text="usize"
+                                  [2]
+                                    unary_op
+                                      .op mut_ref
+                                      .operand
+                                        identifier source=0 span=3592..3598 text="handle"
+                                  [3]
+                                    unsafe_block
+                                      block
+                                        .stmts
+                                          [0]
+                                            expr_stmt
+                                              .expr
+                                                cast_expr
+                                                  .operand
+                                                    identifier source=0 span=3609..3627 text="diagnostic_address"
+                                                  .target
+                                                    unary_op
+                                                      .op mut_ref
+                                                      .operand
+                                                        identifier source=0 span=3636..3650 text="HostDiagnostic"
+                                  [4]
+                                    cast_expr
+                                      .operand
+                                        int_literal 4
+                                      .target
+                                        identifier source=0 span=3659..3664 text="usize"
+                                  [5]
+                                    unary_op
+                                      .op mut_ref
+                                      .operand
+                                        identifier source=0 span=3671..3676 text="count"
+              [4]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        identifier source=0 span=3687..3693 text="status"
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [5]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=3723..3743 text="wfr_abi_host_destroy"
+                      .args
+                        [0]
+                          identifier source=0 span=3744..3750 text="handle"
+    [19]
+      fn_decl
+        .name source=0 span=3758..3770 text="parse_module"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=3771..3785 text="source_address"
+              .ty
+                identifier source=0 span=3787..3792 text="usize"
+          [1]
+            param
+              .name source=0 span=3794..3805 text="source_size"
+              .ty
+                identifier source=0 span=3807..3812 text="usize"
+          [2]
+            param
+              .name source=0 span=3814..3832 text="diagnostic_address"
+              .ty
+                identifier source=0 span=3834..3839 text="usize"
+          [3]
+            param
+              .name source=0 span=3841..3852 text="handle_slot"
+              .ty
+                identifier source=0 span=3854..3859 text="usize"
+        .return_type
+          identifier source=0 span=3864..3867 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=3878..3884 text="handle"
+                  .ty
+                    identifier source=0 span=3886..3889 text="u32"
+                  .init_expr
+                    int_literal 0
+              [1]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=3902..3907 text="count"
+                  .ty
+                    identifier source=0 span=3909..3914 text="usize"
+                  .init_expr
+                    int_literal 0
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=3927..3933 text="status"
+                  .ty null
+                  .init_expr
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              call
+                                .func
+                                  identifier source=0 span=3938..3956 text="wfr_abi_host_parse"
+                                .args
+                                  [0]
+                                    unsafe_block
+                                      block
+                                        .stmts
+                                          [0]
+                                            expr_stmt
+                                              .expr
+                                                cast_expr
+                                                  .operand
+                                                    identifier source=0 span=3966..3980 text="source_address"
+                                                  .target
+                                                    unary_op
+                                                      .op ref
+                                                      .operand
+                                                        identifier source=0 span=3985..3987 text="u8"
+                                  [1]
+                                    identifier source=0 span=3991..4002 text="source_size"
+                                  [2]
+                                    unary_op
+                                      .op mut_ref
+                                      .operand
+                                        identifier source=0 span=4009..4015 text="handle"
+                                  [3]
+                                    unsafe_block
+                                      block
+                                        .stmts
+                                          [0]
+                                            expr_stmt
+                                              .expr
+                                                cast_expr
+                                                  .operand
+                                                    identifier source=0 span=4026..4044 text="diagnostic_address"
+                                                  .target
+                                                    unary_op
+                                                      .op mut_ref
+                                                      .operand
+                                                        identifier source=0 span=4053..4067 text="HostDiagnostic"
+                                  [4]
+                                    cast_expr
+                                      .operand
+                                        int_literal 4
+                                      .target
+                                        identifier source=0 span=4076..4081 text="usize"
+                                  [5]
+                                    unary_op
+                                      .op mut_ref
+                                      .operand
+                                        identifier source=0 span=4088..4093 text="count"
+              [3]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=4101..4110 text="store_u64"
+                      .args
+                        [0]
+                          identifier source=0 span=4111..4122 text="handle_slot"
+                        [1]
+                          cast_expr
+                            .operand
+                              identifier source=0 span=4124..4130 text="handle"
+                            .target
+                              identifier source=0 span=4134..4137 text="u64"
+              [4]
+                return_stmt
+                  .value
+                    identifier source=0 span=4150..4156 text="status"
+    [20]
+      fn_decl
+        .name source=0 span=4163..4176 text="verify_module"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=4177..4183 text="handle"
+              .ty
+                identifier source=0 span=4185..4188 text="u32"
+          [1]
+            param
+              .name source=0 span=4190..4208 text="diagnostic_address"
+              .ty
+                identifier source=0 span=4210..4215 text="usize"
+        .return_type
+          identifier source=0 span=4220..4223 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=4234..4239 text="count"
+                  .ty
+                    identifier source=0 span=4241..4246 text="usize"
+                  .init_expr
+                    int_literal 0
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=4259..4265 text="status"
+                  .ty null
+                  .init_expr
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              call
+                                .func
+                                  identifier source=0 span=4270..4289 text="wfr_abi_host_verify"
+                                .args
+                                  [0]
+                                    identifier source=0 span=4290..4296 text="handle"
+                                  [1]
+                                    unsafe_block
+                                      block
+                                        .stmts
+                                          [0]
+                                            expr_stmt
+                                              .expr
+                                                cast_expr
+                                                  .operand
+                                                    identifier source=0 span=4307..4325 text="diagnostic_address"
+                                                  .target
+                                                    unary_op
+                                                      .op mut_ref
+                                                      .operand
+                                                        identifier source=0 span=4334..4348 text="HostDiagnostic"
+                                  [2]
+                                    cast_expr
+                                      .operand
+                                        int_literal 4
+                                      .target
+                                        identifier source=0 span=4357..4362 text="usize"
+                                  [3]
+                                    unary_op
+                                      .op mut_ref
+                                      .operand
+                                        identifier source=0 span=4369..4374 text="count"
+              [2]
+                return_stmt
+                  .value
+                    identifier source=0 span=4389..4395 text="status"
+    [21]
+      fn_decl
+        .name source=0 span=4402..4413 text="emit_module"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=4414..4420 text="handle"
+              .ty
+                identifier source=0 span=4422..4425 text="u32"
+          [1]
+            param
+              .name source=0 span=4427..4441 text="output_address"
+              .ty
+                identifier source=0 span=4443..4448 text="usize"
+          [2]
+            param
+              .name source=0 span=4450..4465 text="output_capacity"
+              .ty
+                identifier source=0 span=4467..4472 text="usize"
+          [3]
+            param
+              .name source=0 span=4474..4492 text="diagnostic_address"
+              .ty
+                identifier source=0 span=4494..4499 text="usize"
+          [4]
+            param
+              .name source=0 span=4501..4510 text="size_slot"
+              .ty
+                identifier source=0 span=4512..4517 text="usize"
+        .return_type
+          identifier source=0 span=4522..4525 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=4536..4540 text="size"
+                  .ty
+                    identifier source=0 span=4542..4547 text="usize"
+                  .init_expr
+                    int_literal 0
+              [1]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=4560..4565 text="count"
+                  .ty
+                    identifier source=0 span=4567..4572 text="usize"
+                  .init_expr
+                    int_literal 0
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=4585..4591 text="status"
+                  .ty null
+                  .init_expr
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              call
+                                .func
+                                  identifier source=0 span=4596..4620 text="wfr_abi_host_emit_object"
+                                .args
+                                  [0]
+                                    identifier source=0 span=4621..4627 text="handle"
+                                  [1]
+                                    unsafe_block
+                                      block
+                                        .stmts
+                                          [0]
+                                            expr_stmt
+                                              .expr
+                                                cast_expr
+                                                  .operand
+                                                    identifier source=0 span=4638..4652 text="output_address"
+                                                  .target
+                                                    unary_op
+                                                      .op mut_ref
+                                                      .operand
+                                                        identifier source=0 span=4661..4663 text="u8"
+                                  [2]
+                                    identifier source=0 span=4667..4682 text="output_capacity"
+                                  [3]
+                                    unary_op
+                                      .op mut_ref
+                                      .operand
+                                        identifier source=0 span=4689..4693 text="size"
+                                  [4]
+                                    unsafe_block
+                                      block
+                                        .stmts
+                                          [0]
+                                            expr_stmt
+                                              .expr
+                                                cast_expr
+                                                  .operand
+                                                    identifier source=0 span=4704..4722 text="diagnostic_address"
+                                                  .target
+                                                    unary_op
+                                                      .op mut_ref
+                                                      .operand
+                                                        identifier source=0 span=4731..4745 text="HostDiagnostic"
+                                  [5]
+                                    cast_expr
+                                      .operand
+                                        int_literal 4
+                                      .target
+                                        identifier source=0 span=4754..4759 text="usize"
+                                  [6]
+                                    unary_op
+                                      .op mut_ref
+                                      .operand
+                                        identifier source=0 span=4766..4771 text="count"
+              [3]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=4779..4788 text="store_u64"
+                      .args
+                        [0]
+                          identifier source=0 span=4789..4798 text="size_slot"
+                        [1]
+                          cast_expr
+                            .operand
+                              identifier source=0 span=4800..4804 text="size"
+                            .target
+                              identifier source=0 span=4808..4811 text="u64"
+              [4]
+                return_stmt
+                  .value
+                    identifier source=0 span=4824..4830 text="status"
+    [22]
+      fn_decl
+        .name source=0 span=4837..4848 text="link_module"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=4849..4860 text="object_path"
+              .ty
+                identifier source=0 span=4862..4868 text="String"
+          [1]
+            param
+              .name source=0 span=4870..4882 text="runtime_path"
+              .ty
+                identifier source=0 span=4884..4890 text="String"
+          [2]
+            param
+              .name source=0 span=4892..4907 text="executable_path"
+              .ty
+                identifier source=0 span=4909..4915 text="String"
+          [3]
+            param
+              .name source=0 span=4917..4923 text="target"
+              .ty
+                identifier source=0 span=4925..4928 text="u32"
+          [4]
+            param
+              .name source=0 span=4930..4948 text="diagnostic_address"
+              .ty
+                identifier source=0 span=4950..4955 text="usize"
+        .return_type
+          identifier source=0 span=4960..4963 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=4974..4981 text="objects"
+                  .ty null
+                  .init_expr
+                    array_literal
+                      [0]
+                        struct_init
+                          .ty
+                            identifier source=0 span=4985..4998 text="HostByteSlice"
+                          .fields
+                            [0]
+                              struct_init_field
+                                .name source=0 span=5001..5005 text="data"
+                                .value
+                                  unary_op
+                                    .op ref
+                                    .operand
+                                      index_access
+                                        .object
+                                          identifier source=0 span=5009..5020 text="object_path"
+                                        .index
+                                          int_literal 0
+                            [1]
+                              struct_init_field
+                                .name source=0 span=5026..5029 text="len"
+                                .value
+                                  cast_expr
+                                    .operand
+                                      field_access
+                                        .object
+                                          identifier source=0 span=5032..5043 text="object_path"
+                                        .field source=0 span=5044..5047 text="len"
+                                    .target
+                                      identifier source=0 span=5051..5056 text="usize"
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=5068..5076 text="archives"
+                  .ty null
+                  .init_expr
+                    array_literal
+                      [0]
+                        struct_init
+                          .ty
+                            identifier source=0 span=5080..5093 text="HostByteSlice"
+                          .fields
+                            [0]
+                              struct_init_field
+                                .name source=0 span=5096..5100 text="data"
+                                .value
+                                  unary_op
+                                    .op ref
+                                    .operand
+                                      index_access
+                                        .object
+                                          identifier source=0 span=5104..5116 text="runtime_path"
+                                        .index
+                                          int_literal 0
+                            [1]
+                              struct_init_field
+                                .name source=0 span=5122..5125 text="len"
+                                .value
+                                  cast_expr
+                                    .operand
+                                      field_access
+                                        .object
+                                          identifier source=0 span=5128..5140 text="runtime_path"
+                                        .field source=0 span=5141..5144 text="len"
+                                    .target
+                                      identifier source=0 span=5148..5153 text="usize"
+              [2]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=5165..5170 text="count"
+                  .ty
+                    identifier source=0 span=5172..5177 text="usize"
+                  .init_expr
+                    int_literal 0
+              [3]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=5190..5196 text="status"
+                  .ty null
+                  .init_expr
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              call
+                                .func
+                                  identifier source=0 span=5201..5218 text="wfr_abi_host_link"
+                                .args
+                                  [0]
+                                    unary_op
+                                      .op ref
+                                      .operand
+                                        index_access
+                                          .object
+                                            identifier source=0 span=5220..5227 text="objects"
+                                          .index
+                                            int_literal 0
+                                  [1]
+                                    cast_expr
+                                      .operand
+                                        int_literal 1
+                                      .target
+                                        identifier source=0 span=5237..5242 text="usize"
+                                  [2]
+                                    unary_op
+                                      .op ref
+                                      .operand
+                                        index_access
+                                          .object
+                                            identifier source=0 span=5245..5253 text="archives"
+                                          .index
+                                            int_literal 0
+                                  [3]
+                                    cast_expr
+                                      .operand
+                                        int_literal 1
+                                      .target
+                                        identifier source=0 span=5263..5268 text="usize"
+                                  [4]
+                                    unary_op
+                                      .op ref
+                                      .operand
+                                        index_access
+                                          .object
+                                            identifier source=0 span=5271..5286 text="executable_path"
+                                          .index
+                                            int_literal 0
+                                  [5]
+                                    cast_expr
+                                      .operand
+                                        field_access
+                                          .object
+                                            identifier source=0 span=5291..5306 text="executable_path"
+                                          .field source=0 span=5307..5310 text="len"
+                                      .target
+                                        identifier source=0 span=5314..5319 text="usize"
+                                  [6]
+                                    identifier source=0 span=5321..5327 text="target"
+                                  [7]
+                                    unsafe_block
+                                      block
+                                        .stmts
+                                          [0]
+                                            expr_stmt
+                                              .expr
+                                                cast_expr
+                                                  .operand
+                                                    identifier source=0 span=5338..5356 text="diagnostic_address"
+                                                  .target
+                                                    unary_op
+                                                      .op mut_ref
+                                                      .operand
+                                                        identifier source=0 span=5365..5379 text="HostDiagnostic"
+                                  [8]
+                                    cast_expr
+                                      .operand
+                                        int_literal 4
+                                      .target
+                                        identifier source=0 span=5388..5393 text="usize"
+                                  [9]
+                                    unary_op
+                                      .op mut_ref
+                                      .operand
+                                        identifier source=0 span=5400..5405 text="count"
+              [4]
+                return_stmt
+                  .value
+                    identifier source=0 span=5420..5426 text="status"
+    [23]
+      fn_decl
+        .name source=0 span=5433..5437 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=5443..5446 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=5456..5476 text="wfr_abi_host_version"
+                          .args []
+                      .right
+                        int_literal 1
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [1]
+                expr_stmt
+                  .expr
+                    region_expr
+                      .name source=0 span=5509..5513 text="work"
+                      .allocator null
+                      .body
+                        block
+                          .stmts
+                            [0]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=5528..5546 text="diagnostic_address"
+                                .ty null
+                                .init_expr
+                                  call
+                                    .func
+                                      identifier source=0 span=5549..5562 text="wfr_std_alloc"
+                                    .args
+                                      [0]
+                                        binary_op
+                                          .op mul
+                                          .left
+                                            int_literal 272
+                                          .right
+                                            int_literal 4
+                            [1]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=5584..5595 text="handle_slot"
+                                .ty null
+                                .init_expr
+                                  call
+                                    .func
+                                      identifier source=0 span=5598..5611 text="wfr_std_alloc"
+                                    .args
+                                      [0]
+                                        int_literal 8
+                            [2]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=5627..5636 text="size_slot"
+                                .ty null
+                                .init_expr
+                                  call
+                                    .func
+                                      identifier source=0 span=5639..5652 text="wfr_std_alloc"
+                                    .args
+                                      [0]
+                                        int_literal 8
+                            [3]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op or_op
+                                    .left
+                                      binary_op
+                                        .op or_op
+                                        .left
+                                          binary_op
+                                            .op eq
+                                            .left
+                                              identifier source=0 span=5667..5685 text="diagnostic_address"
+                                            .right
+                                              int_literal 0
+                                        .right
+                                          binary_op
+                                            .op eq
+                                            .left
+                                              identifier source=0 span=5694..5705 text="handle_slot"
+                                            .right
+                                              int_literal 0
+                                    .right
+                                      binary_op
+                                        .op eq
+                                        .left
+                                          identifier source=0 span=5714..5723 text="size_slot"
+                                        .right
+                                          int_literal 0
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        return_stmt
+                                          .value
+                                            int_literal 2
+                                .else_body null
+                            [4]
+                              expr_stmt
+                                .expr
+                                  call
+                                    .func
+                                      identifier source=0 span=5750..5755 text="print"
+                                    .args
+                                      [0]
+                                        string_literal source=0 span=5756..5779 text="\"host stage: malformed\""
+                            [5]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op ne
+                                    .left
+                                      call
+                                        .func
+                                          identifier source=0 span=5792..5807 text="check_malformed"
+                                        .args
+                                          [0]
+                                            identifier source=0 span=5808..5826 text="diagnostic_address"
+                                    .right
+                                      int_literal 0
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        return_stmt
+                                          .value
+                                            int_literal 3
+                                .else_body null
+                            [6]
+                              expr_stmt
+                                .expr
+                                  call
+                                    .func
+                                      identifier source=0 span=5854..5859 text="print"
+                                    .args
+                                      [0]
+                                        string_literal source=0 span=5860..5879 text="\"host stage: empty\""
+                            [7]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op ne
+                                    .left
+                                      call
+                                        .func
+                                          identifier source=0 span=5892..5903 text="check_empty"
+                                        .args
+                                          [0]
+                                            identifier source=0 span=5904..5922 text="diagnostic_address"
+                                    .right
+                                      int_literal 0
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        return_stmt
+                                          .value
+                                            int_literal 16
+                                .else_body null
+                            [8]
+                              expr_stmt
+                                .expr
+                                  call
+                                    .func
+                                      identifier source=0 span=5951..5956 text="print"
+                                    .args
+                                      [0]
+                                        string_literal source=0 span=5957..5977 text="\"host stage: select\""
+                            [9]
+                              let_stmt
+                                .mutable true
+                                .name source=0 span=6066..6073 text="ir_path"
+                                .ty null
+                                .init_expr
+                                  string_literal source=0 span=6076..6111 text="\"examples/wfr_abi_hello_linux.wfir\""
+                            [10]
+                              let_stmt
+                                .mutable true
+                                .name source=0 span=6124..6136 text="runtime_path"
+                                .ty null
+                                .init_expr
+                                  string_literal source=0 span=6139..6165 text="\"zig-out/lib/libwfr_std.a\""
+                            [11]
+                              let_stmt
+                                .mutable true
+                                .name source=0 span=6178..6189 text="object_path"
+                                .ty null
+                                .init_expr
+                                  string_literal source=0 span=6192..6222 text="\"zig-out/wfr_abi_host_hello.o\""
+                            [12]
+                              let_stmt
+                                .mutable true
+                                .name source=0 span=6235..6250 text="executable_path"
+                                .ty null
+                                .init_expr
+                                  string_literal source=0 span=6253..6281 text="\"zig-out/wfr_abi_host_hello\""
+                            [13]
+                              let_stmt
+                                .mutable true
+                                .name source=0 span=6294..6300 text="target"
+                                .ty
+                                  identifier source=0 span=6302..6305 text="u32"
+                                .init_expr
+                                  int_literal 0
+                            [14]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op eq
+                                    .left
+                                      call
+                                        .func
+                                          identifier source=0 span=6321..6340 text="wfr_std_file_exists"
+                                        .args
+                                          [0]
+                                            string_literal source=0 span=6341..6366 text="\"zig-out/lib/wfr_std.lib\""
+                                    .right
+                                      int_literal 1
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        expr_stmt
+                                          .expr
+                                            binary_op
+                                              .op assign
+                                              .left
+                                                identifier source=0 span=6387..6394 text="ir_path"
+                                              .right
+                                                string_literal source=0 span=6397..6434 text="\"examples/wfr_abi_hello_windows.wfir\""
+                                      [1]
+                                        expr_stmt
+                                          .expr
+                                            binary_op
+                                              .op assign
+                                              .left
+                                                identifier source=0 span=6447..6459 text="runtime_path"
+                                              .right
+                                                string_literal source=0 span=6462..6487 text="\"zig-out/lib/wfr_std.lib\""
+                                      [2]
+                                        expr_stmt
+                                          .expr
+                                            binary_op
+                                              .op assign
+                                              .left
+                                                identifier source=0 span=6500..6511 text="object_path"
+                                              .right
+                                                string_literal source=0 span=6514..6546 text="\"zig-out/wfr_abi_host_hello.obj\""
+                                      [3]
+                                        expr_stmt
+                                          .expr
+                                            binary_op
+                                              .op assign
+                                              .left
+                                                identifier source=0 span=6559..6574 text="executable_path"
+                                              .right
+                                                string_literal source=0 span=6577..6609 text="\"zig-out/wfr_abi_host_hello.exe\""
+                                      [4]
+                                        expr_stmt
+                                          .expr
+                                            binary_op
+                                              .op assign
+                                              .left
+                                                identifier source=0 span=6622..6628 text="target"
+                                              .right
+                                                int_literal 1
+                                .else_body
+                                  if_expr
+                                    .cond
+                                      binary_op
+                                        .op ne
+                                        .left
+                                          call
+                                            .func
+                                              identifier source=0 span=6651..6670 text="wfr_std_file_exists"
+                                            .args
+                                              [0]
+                                                identifier source=0 span=6671..6683 text="runtime_path"
+                                        .right
+                                          int_literal 1
+                                    .then_body
+                                      block
+                                        .stmts
+                                          [0]
+                                            return_stmt
+                                              .value
+                                                int_literal 4
+                                    .else_body null
+                            [15]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=6807..6822 text="source_capacity"
+                                .ty
+                                  identifier source=0 span=6824..6829 text="usize"
+                                .init_expr
+                                  int_literal 4096
+                            [16]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=6849..6863 text="source_address"
+                                .ty null
+                                .init_expr
+                                  call
+                                    .func
+                                      identifier source=0 span=6866..6879 text="wfr_std_alloc"
+                                    .args
+                                      [0]
+                                        identifier source=0 span=6880..6895 text="source_capacity"
+                            [17]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=6909..6926 text="source_descriptor"
+                                .ty null
+                                .init_expr
+                                  call
+                                    .func
+                                      identifier source=0 span=6929..6942 text="wfr_std_alloc"
+                                    .args
+                                      [0]
+                                        int_literal 16
+                            [18]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op or_op
+                                    .left
+                                      binary_op
+                                        .op eq
+                                        .left
+                                          identifier source=0 span=6958..6972 text="source_address"
+                                        .right
+                                          int_literal 0
+                                    .right
+                                      binary_op
+                                        .op eq
+                                        .left
+                                          identifier source=0 span=6981..6998 text="source_descriptor"
+                                        .right
+                                          int_literal 0
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        return_stmt
+                                          .value
+                                            int_literal 5
+                                .else_body null
+                            [19]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=7029..7042 text="source_buffer"
+                                .ty null
+                                .init_expr
+                                  call
+                                    .func
+                                      identifier source=0 span=7045..7055 text="raw_string"
+                                    .args
+                                      [0]
+                                        identifier source=0 span=7056..7070 text="source_address"
+                                      [1]
+                                        identifier source=0 span=7072..7087 text="source_capacity"
+                                      [2]
+                                        identifier source=0 span=7089..7106 text="source_descriptor"
+                            [20]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=7120..7131 text="source_size"
+                                .ty null
+                                .init_expr
+                                  call
+                                    .func
+                                      identifier source=0 span=7134..7151 text="wfr_std_file_read"
+                                    .args
+                                      [0]
+                                        identifier source=0 span=7152..7159 text="ir_path"
+                                      [1]
+                                        identifier source=0 span=7161..7174 text="source_buffer"
+                            [21]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op le
+                                    .left
+                                      identifier source=0 span=7187..7198 text="source_size"
+                                    .right
+                                      int_literal 0
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        return_stmt
+                                          .value
+                                            int_literal 6
+                                .else_body null
+                            [22]
+                              expr_stmt
+                                .expr
+                                  call
+                                    .func
+                                      identifier source=0 span=7226..7231 text="print"
+                                    .args
+                                      [0]
+                                        string_literal source=0 span=7232..7251 text="\"host stage: parse\""
+                            [23]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=7265..7277 text="parse_status"
+                                .ty null
+                                .init_expr
+                                  call
+                                    .func
+                                      identifier source=0 span=7280..7292 text="parse_module"
+                                    .args
+                                      [0]
+                                        identifier source=0 span=7293..7307 text="source_address"
+                                      [1]
+                                        cast_expr
+                                          .operand
+                                            identifier source=0 span=7309..7320 text="source_size"
+                                          .target
+                                            identifier source=0 span=7324..7329 text="usize"
+                                      [2]
+                                        identifier source=0 span=7331..7349 text="diagnostic_address"
+                                      [3]
+                                        identifier source=0 span=7351..7362 text="handle_slot"
+                            [24]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op ne
+                                    .left
+                                      identifier source=0 span=7375..7387 text="parse_status"
+                                    .right
+                                      int_literal 0
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        expr_stmt
+                                          .expr
+                                            call
+                                              .func
+                                                identifier source=0 span=7407..7424 text="report_diagnostic"
+                                              .args
+                                                [0]
+                                                  identifier source=0 span=7425..7443 text="diagnostic_address"
+                                      [1]
+                                        return_stmt
+                                          .value
+                                            binary_op
+                                              .op add
+                                              .left
+                                                int_literal 7
+                                              .right
+                                                identifier source=0 span=7468..7480 text="parse_status"
+                                .else_body null
+                            [25]
+                              expr_stmt
+                                .expr
+                                  call
+                                    .func
+                                      identifier source=0 span=7499..7504 text="print"
+                                    .args
+                                      [0]
+                                        string_literal source=0 span=7505..7525 text="\"host stage: verify\""
+                            [26]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=7539..7545 text="handle"
+                                .ty null
+                                .init_expr
+                                  cast_expr
+                                    .operand
+                                      call
+                                        .func
+                                          identifier source=0 span=7548..7556 text="load_u64"
+                                        .args
+                                          [0]
+                                            identifier source=0 span=7557..7568 text="handle_slot"
+                                    .target
+                                      identifier source=0 span=7573..7576 text="u32"
+                            [27]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op eq
+                                    .left
+                                      identifier source=0 span=7588..7594 text="handle"
+                                    .right
+                                      int_literal 0
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        return_stmt
+                                          .value
+                                            int_literal 8
+                                .else_body null
+                            [28]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op ne
+                                    .left
+                                      call
+                                        .func
+                                          identifier source=0 span=7624..7637 text="verify_module"
+                                        .args
+                                          [0]
+                                            identifier source=0 span=7638..7644 text="handle"
+                                          [1]
+                                            identifier source=0 span=7646..7664 text="diagnostic_address"
+                                    .right
+                                      int_literal 0
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        let_stmt
+                                          .mutable false
+                                          .name source=0 span=7689..7690 text="_"
+                                          .ty null
+                                          .init_expr
+                                            call
+                                              .func
+                                                identifier source=0 span=7693..7713 text="wfr_abi_host_destroy"
+                                              .args
+                                                [0]
+                                                  identifier source=0 span=7714..7720 text="handle"
+                                      [1]
+                                        return_stmt
+                                          .value
+                                            int_literal 9
+                                .else_body null
+                            [29]
+                              expr_stmt
+                                .expr
+                                  call
+                                    .func
+                                      identifier source=0 span=7919..7924 text="print"
+                                    .args
+                                      [0]
+                                        string_literal source=0 span=7925..7943 text="\"host stage: size\""
+                            [30]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=7957..7968 text="size_status"
+                                .ty null
+                                .init_expr
+                                  call
+                                    .func
+                                      identifier source=0 span=7971..7982 text="emit_module"
+                                    .args
+                                      [0]
+                                        identifier source=0 span=7983..7989 text="handle"
+                                      [1]
+                                        identifier source=0 span=7991..8009 text="diagnostic_address"
+                                      [2]
+                                        int_literal 0
+                                      [3]
+                                        identifier source=0 span=8014..8032 text="diagnostic_address"
+                                      [4]
+                                        identifier source=0 span=8034..8043 text="size_slot"
+                            [31]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=8057..8068 text="object_size"
+                                .ty null
+                                .init_expr
+                                  cast_expr
+                                    .operand
+                                      call
+                                        .func
+                                          identifier source=0 span=8071..8079 text="load_u64"
+                                        .args
+                                          [0]
+                                            identifier source=0 span=8080..8089 text="size_slot"
+                                    .target
+                                      identifier source=0 span=8094..8099 text="usize"
+                            [32]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op or_op
+                                    .left
+                                      binary_op
+                                        .op ne
+                                        .left
+                                          identifier source=0 span=8111..8122 text="size_status"
+                                        .right
+                                          int_literal 6
+                                    .right
+                                      binary_op
+                                        .op eq
+                                        .left
+                                          identifier source=0 span=8131..8142 text="object_size"
+                                        .right
+                                          int_literal 0
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        let_stmt
+                                          .mutable false
+                                          .name source=0 span=8166..8167 text="_"
+                                          .ty null
+                                          .init_expr
+                                            call
+                                              .func
+                                                identifier source=0 span=8170..8190 text="wfr_abi_host_destroy"
+                                              .args
+                                                [0]
+                                                  identifier source=0 span=8191..8197 text="handle"
+                                      [1]
+                                        return_stmt
+                                          .value
+                                            int_literal 10
+                                .else_body null
+                            [33]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=8243..8257 text="object_address"
+                                .ty null
+                                .init_expr
+                                  call
+                                    .func
+                                      identifier source=0 span=8260..8273 text="wfr_std_alloc"
+                                    .args
+                                      [0]
+                                        identifier source=0 span=8274..8285 text="object_size"
+                            [34]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=8299..8316 text="object_descriptor"
+                                .ty null
+                                .init_expr
+                                  call
+                                    .func
+                                      identifier source=0 span=8319..8332 text="wfr_std_alloc"
+                                    .args
+                                      [0]
+                                        int_literal 16
+                            [35]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op or_op
+                                    .left
+                                      binary_op
+                                        .op eq
+                                        .left
+                                          identifier source=0 span=8348..8362 text="object_address"
+                                        .right
+                                          int_literal 0
+                                    .right
+                                      binary_op
+                                        .op eq
+                                        .left
+                                          identifier source=0 span=8371..8388 text="object_descriptor"
+                                        .right
+                                          int_literal 0
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        let_stmt
+                                          .mutable false
+                                          .name source=0 span=8412..8413 text="_"
+                                          .ty null
+                                          .init_expr
+                                            call
+                                              .func
+                                                identifier source=0 span=8416..8436 text="wfr_abi_host_destroy"
+                                              .args
+                                                [0]
+                                                  identifier source=0 span=8437..8443 text="handle"
+                                      [1]
+                                        return_stmt
+                                          .value
+                                            int_literal 11
+                                .else_body null
+                            [36]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=8489..8500 text="emit_status"
+                                .ty null
+                                .init_expr
+                                  call
+                                    .func
+                                      identifier source=0 span=8503..8514 text="emit_module"
+                                    .args
+                                      [0]
+                                        identifier source=0 span=8515..8521 text="handle"
+                                      [1]
+                                        identifier source=0 span=8523..8537 text="object_address"
+                                      [2]
+                                        identifier source=0 span=8539..8550 text="object_size"
+                                      [3]
+                                        identifier source=0 span=8552..8570 text="diagnostic_address"
+                                      [4]
+                                        identifier source=0 span=8572..8581 text="size_slot"
+                            [37]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op or_op
+                                    .left
+                                      binary_op
+                                        .op ne
+                                        .left
+                                          identifier source=0 span=8594..8605 text="emit_status"
+                                        .right
+                                          int_literal 0
+                                    .right
+                                      binary_op
+                                        .op ne
+                                        .left
+                                          cast_expr
+                                            .operand
+                                              call
+                                                .func
+                                                  identifier source=0 span=8614..8622 text="load_u64"
+                                                .args
+                                                  [0]
+                                                    identifier source=0 span=8623..8632 text="size_slot"
+                                            .target
+                                              identifier source=0 span=8637..8642 text="usize"
+                                        .right
+                                          identifier source=0 span=8646..8657 text="object_size"
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        let_stmt
+                                          .mutable false
+                                          .name source=0 span=8676..8677 text="_"
+                                          .ty null
+                                          .init_expr
+                                            call
+                                              .func
+                                                identifier source=0 span=8680..8700 text="wfr_abi_host_destroy"
+                                              .args
+                                                [0]
+                                                  identifier source=0 span=8701..8707 text="handle"
+                                      [1]
+                                        return_stmt
+                                          .value
+                                            int_literal 12
+                                .else_body null
+                            [38]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op ne
+                                    .left
+                                      call
+                                        .func
+                                          identifier source=0 span=8752..8772 text="wfr_abi_host_destroy"
+                                        .args
+                                          [0]
+                                            identifier source=0 span=8773..8779 text="handle"
+                                    .right
+                                      int_literal 0
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        return_stmt
+                                          .value
+                                            int_literal 13
+                                .else_body null
+                            [39]
+                              expr_stmt
+                                .expr
+                                  call
+                                    .func
+                                      identifier source=0 span=8809..8814 text="print"
+                                    .args
+                                      [0]
+                                        string_literal source=0 span=8815..8834 text="\"host stage: write\""
+                            [40]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=8848..8859 text="object_data"
+                                .ty null
+                                .init_expr
+                                  call
+                                    .func
+                                      identifier source=0 span=8862..8872 text="raw_string"
+                                    .args
+                                      [0]
+                                        identifier source=0 span=8873..8887 text="object_address"
+                                      [1]
+                                        identifier source=0 span=8889..8900 text="object_size"
+                                      [2]
+                                        identifier source=0 span=8902..8919 text="object_descriptor"
+                            [41]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op ne
+                                    .left
+                                      call
+                                        .func
+                                          identifier source=0 span=8932..8950 text="wfr_std_file_write"
+                                        .args
+                                          [0]
+                                            identifier source=0 span=8951..8962 text="object_path"
+                                          [1]
+                                            identifier source=0 span=8964..8975 text="object_data"
+                                    .right
+                                      cast_expr
+                                        .operand
+                                          identifier source=0 span=8980..8991 text="object_size"
+                                        .target
+                                          identifier source=0 span=8995..8998 text="i64"
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        return_stmt
+                                          .value
+                                            int_literal 14
+                                .else_body null
+                            [42]
+                              expr_stmt
+                                .expr
+                                  call
+                                    .func
+                                      identifier source=0 span=9021..9026 text="print"
+                                    .args
+                                      [0]
+                                        string_literal source=0 span=9027..9045 text="\"host stage: link\""
+                            [43]
+                              if_expr
+                                .cond
+                                  binary_op
+                                    .op ne
+                                    .left
+                                      call
+                                        .func
+                                          identifier source=0 span=9058..9069 text="link_module"
+                                        .args
+                                          [0]
+                                            identifier source=0 span=9070..9081 text="object_path"
+                                          [1]
+                                            identifier source=0 span=9083..9095 text="runtime_path"
+                                          [2]
+                                            identifier source=0 span=9097..9112 text="executable_path"
+                                          [3]
+                                            identifier source=0 span=9114..9120 text="target"
+                                          [4]
+                                            identifier source=0 span=9122..9140 text="diagnostic_address"
+                                    .right
+                                      int_literal 0
+                                .then_body
+                                  block
+                                    .stmts
+                                      [0]
+                                        return_stmt
+                                          .value
+                                            int_literal 15
+                                .else_body null
+                            [44]
+                              expr_stmt
+                                .expr
+                                  call
+                                    .func
+                                      identifier source=0 span=9169..9174 text="print"
+                                    .args
+                                      [0]
+                                        string_literal source=0 span=9175..9195 text="\"host stage: linked\""
+              [2]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=9208..9213 text="print"
+                      .args
+                        [0]
+                          string_literal source=0 span=9214..9231 text="\"wfr_abi_host ok\""
+              [3]
+                return_stmt
+                  .value
+                    int_literal 0

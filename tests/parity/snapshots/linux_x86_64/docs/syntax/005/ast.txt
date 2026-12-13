@@ -1,0 +1,22 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      enum_decl
+        .name source=0 span=5..11 text="Choice"
+        .generic_params
+          [0]
+            identifier source=0 span=12..13 text="T"
+        .variants
+          [0]
+            enum_variant
+              .name source=0 span=17..20 text="Yes"
+              .fields
+                [0]
+                  identifier source=0 span=21..22 text="T"
+          [1]
+            enum_variant
+              .name source=0 span=26..28 text="No"
+              .fields []

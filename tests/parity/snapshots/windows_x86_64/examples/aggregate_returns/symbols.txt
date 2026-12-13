@@ -1,0 +1,12 @@
+wfr-symbols 1
+extern wfr_std_memcpy
+extern wfr_std_print
+function __wfr_m0_apply
+function __wfr_m0_choose
+function __wfr_m0_closure_0
+function __wfr_m0_identity__m0_Wide
+function __wfr_m0_make
+function __wfr_m0_total
+function __wfr_m0_widen
+function main
+global __wfr_m0_$str_0

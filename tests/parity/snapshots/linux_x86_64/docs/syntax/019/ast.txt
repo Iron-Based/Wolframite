@@ -1,0 +1,86 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      let_stmt
+        .mutable false
+        .name source=0 span=4..11 text="squares"
+        .ty null
+        .init_expr
+          comptime_block
+            block
+              .stmts
+                [0]
+                  let_stmt
+                    .mutable true
+                    .name source=0 span=33..39 text="values"
+                    .ty
+                      array_type
+                        .size
+                          int_literal 4
+                        .elem
+                          identifier source=0 span=44..47 text="i32"
+                    .init_expr
+                      array_literal
+                        [0]
+                          int_literal 0
+                        [1]
+                          int_literal 0
+                        [2]
+                          int_literal 0
+                        [3]
+                          int_literal 0
+                [1]
+                  let_stmt
+                    .mutable true
+                    .name source=0 span=71..72 text="i"
+                    .ty
+                      identifier source=0 span=74..77 text="i32"
+                    .init_expr
+                      int_literal 0
+                [2]
+                  while_expr
+                    .label null
+                    .cond
+                      binary_op
+                        .op lt
+                        .left
+                          identifier source=0 span=92..93 text="i"
+                        .right
+                          int_literal 4
+                    .body
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                binary_op
+                                  .op assign
+                                  .left
+                                    index_access
+                                      .object
+                                        identifier source=0 span=108..114 text="values"
+                                      .index
+                                        identifier source=0 span=115..116 text="i"
+                                  .right
+                                    binary_op
+                                      .op mul
+                                      .left
+                                        identifier source=0 span=120..121 text="i"
+                                      .right
+                                        identifier source=0 span=124..125 text="i"
+                          [1]
+                            expr_stmt
+                              .expr
+                                binary_op
+                                  .op add_assign
+                                  .left
+                                    identifier source=0 span=134..135 text="i"
+                                  .right
+                                    int_literal 1
+                [3]
+                  expr_stmt
+                    .expr
+                      identifier source=0 span=151..157 text="values"

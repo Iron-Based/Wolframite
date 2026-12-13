@@ -193,6 +193,69 @@ Rules:
 7. Wolframite-side unit tests are source `test` decls run through the test
    command of the toolchain under test.
 
+### 4.1 Harness operation and snapshot format
+
+Run host verification with `zig build parity`; it is also a dependency of
+`zig build test`. Regenerate baselines deliberately with
+`zig build parity -- --update`. `--only <substring>` selects cases, and
+`--target <triple>` selects the source-compilation target. A cross-target run
+verifies H1–H6 but neither executes foreign binaries nor compares H7; updating
+one preserves any existing native H7 files.
+
+Snapshots live under `tests/parity/snapshots/<target>/<case-id>/`:
+
+| Artifact | Level | Contents |
+|---|---|---|
+| `tokens.txt` | H1 | Ordered tags, byte spans, line/column, escaped lexemes |
+| `ast.txt` | H2 | Structural pre-resolution AST; source spans and text, no internal node handles |
+| `semantic.txt` | H3 | Accept/reject, severity counts, phase and source location per diagnostic |
+| `symbols.txt` | H4 | Sorted, deduplicated function/global/extern symbol and mangle set |
+| `module.wfir` | H5 | Canonical `wfr_abi` bytes |
+| `module.o` / `module.obj` | H6 | Relocatable object bytes for the selected target |
+| `run.status`, `run.stdout`, `run.stderr` | H7 | Native termination and exact output streams |
+
+The producer compiles every applicable input twice. IR and object equality are
+mandatory; token, AST, diagnostics, and symbol dumps are also checked for
+repeatability. Checked-in `.wfir` inputs additionally require
+`print(parse(input)) == input`. The bootstrap's stdin is fed from `golden.in`.
+
+The default producer is the in-process Zig seed. `--compiler <path>` instead
+invokes this external contract for every case, with no other harness changes:
+
+```text
+<compiler> snapshot <source> <output-dir> --target <triple>
+           [--run|--no-run] [--stdin <path>] [--expect accept|reject]
+```
+
+The target is a canonical triple (`x86_64-unknown-linux` or
+`x86_64-microsoft-windows`). A successful snapshot invocation writes the
+applicable artifacts above; a rejected source is a successful H1–H3 snapshot,
+not a producer failure. `--compiler seed` explicitly selects the in-process
+producer. The installed `zig-out/bin/wolframite-parity` executable implements
+both sides of this protocol.
+
+### 4.2 Explicit baseline divergences
+
+The following current behaviors are recorded, not hidden by the green harness:
+
+- `docs/runtime.md` fence 2 uses the reserved word `region` as a parameter
+  name. It is an H1–H3 rejection snapshot; the other runtime fences use H1–H6.
+- `examples/link_description.wfr` intentionally has no `main`, so it ends at
+  H6. Documentation snippets likewise have no linked-run requirement.
+- Thirteen Linux example runs currently terminate with `SEGV`:
+  `aggregate_args`, `aggregate_returns`, `bootstrap/main`, `closures`,
+  `composition`, `definite_initialization`, `error_propagation`, `file_io`,
+  `pipeline`, `regions`, `runtime`, `strings`, and `wfr_abi_host`. Their actual
+  status and streams are locked as baselines; this does not claim intended
+  behavioral correctness. The bootstrap `golden.out` equality assertion is
+  therefore native-Windows-only until that seed behavior is fixed.
+- `array_bounds`, `slice_bounds`, and `slice_range_bounds` terminate with
+  `TRAP` on Linux. Those are the examples' intended bounds-failure paths, not
+  divergences.
+- The legacy `examples/*.ir` files predate the versioned reader and are not
+  executable harness inputs. Their corresponding `.wfr` programs are covered
+  at H1–H7. The two versioned `.wfir` files are fixed-input H4–H7 cases.
+
 ## 5. Corpus manifest
 
 Every harness input, tagged with the harness levels that apply (§4). The
@@ -228,7 +291,7 @@ noted. Multi-file programs list their entry and imported modules.
 | `hello.wfr` | — | H1–H7 | minimal smoke input |
 | `imports.wfr` | `import_math.wfr` → `import_ops.wfr` | H1–H7 | multi-module import chain |
 | `interfaces.wfr` | — | H1–H7 | |
-| `link_description.wfr` | — | H1–H7 | link-description feature |
+| `link_description.wfr` | — | H1–H6 | link-description feature; intentionally no `main` |
 | `match.wfr` | — | H1–H7 | |
 | `match_panic.wfr` | — | H1–H7 | non-exhaustive match traps at runtime |
 | `module_generics.wfr` | `module_generic_ops.wfr`, `module_generic_left.wfr`, `module_generic_right.wfr` | H1–H7 | cross-module generics |
@@ -256,15 +319,15 @@ noted. Multi-file programs list their entry and imported modules.
 | Input | Levels | Notes |
 |---|---|---|
 | `examples/bootstrap/main.wfr` | H1–H7 | entry; import graph: `lexer.wfr`, `parser.wfr`, `ast.wfr`, `evaluator.wfr`, `console.wfr`, `errors.wfr` |
-| `examples/bootstrap/golden.in` / `golden.out` | H7 | deterministic input and expected run output; H7 compares against `golden.out` byte-for-byte |
+| `examples/bootstrap/golden.in` / `golden.out` | H7 | deterministic input and expected run output; `golden.out` equality is enforced on native Windows, while the current Linux `SEGV` baseline is recorded under §4.2 |
 
 ### 5.3 Backend and IR fixtures (no frontend levels)
 
 | Input | Levels | Notes |
 |---|---|---|
-| `examples/casts.ir`, `control_flow.ir`, `regions.ir`, `slices.ir` | H6, H7 | wfr_abi IR text as fixed input: object bytes + linked run output |
-| `examples/wfr_abi_hello_linux.wfir` | H6, H7 (target `linux_x86_64`) | frontend-independent ore `.wfir` pipeline |
-| `examples/wfr_abi_hello_windows.wfir` | H6, H7 (target `windows_x86_64`) | cross-target object + behavior |
+| `examples/casts.ir`, `control_flow.ir`, `regions.ir`, `slices.ir` | legacy reference only | pre-versioned syntax, not accepted by the current reader; corresponding `.wfr` programs supply H1–H7 coverage |
+| `examples/wfr_abi_hello_linux.wfir` | H4–H7 (target `linux_x86_64`) | frontend-independent `.wfir` round trip, object determinism, and native run when on Linux |
+| `examples/wfr_abi_hello_windows.wfir` | H4–H7 (target `windows_x86_64`) | frontend-independent `.wfir` round trip, object determinism, and native run when on Windows |
 | `examples/wfr_abi_host.wfr` | host-shim (S0.4) | Wolframite-only driver over the `wfr_abi_host_*` entry points: version, parse/verify of the checked-in `.wfir`, object emission, Ferro link, run |
 
 ### 5.4 ore-level and doc-conformance inputs
@@ -272,12 +335,17 @@ noted. Multi-file programs list their entry and imported modules.
 | Input | Levels | Notes |
 |---|---|---|
 | `examples/smeltfile` | ore-level (outside the compiler harness) | `ore smelt` manifest fixture; covered by ore tests |
-| `docs/syntax.md` marked examples (26 `wfr`/`wfr-body`/`wfr-imports` fences) | H1–H7 | extracted by `compiler/doc_conformance.zig` into synthetic corpus files; currently enforced through IR verification + object emission |
-| `docs/semantics.md` marked examples (1 `wfr` fence) | H1–H7 | same extraction path |
-| `docs/runtime.md` `wfr` fences (6) | not currently wired | present in the doc but not scanned by `compiler/doc_conformance.zig`; decide at harness bring-up whether they join the conformance corpus |
+| `docs/syntax.md` marked examples (26 `wfr`/`wfr-body`/`wfr-imports` fences) | H1–H6 | extracted into synthetic corpus files; no synthetic entry is linked |
+| `docs/semantics.md` marked examples (1 `wfr` fence) | H1–H6 | same extraction path |
+| `docs/runtime.md` `wfr` fences (6) | H1–H6, except fence 2 at H1–H3 | all six are in the parity corpus; fence 2's reserved-parameter rejection is recorded under §4.2 |
 
-The negative corpus (unterminated strings, bad escapes, invalid bytes,
-truncated input, exhaustiveness failures) currently lives in the seed's
-compiler test suite; the harness bring-up enumerates those cases into corpus
-files tagged H1–H3 (accept/reject parity) so error paths are diffed, not just
-success paths.
+### 5.5 Negative and error-path inputs
+
+`tests/parity/corpus/` contains `bad_cast.wfr`, `bad_escape.wfr`,
+`definite_init.wfr`, `import_cycle.wfr` (+ `import_cycle_other.wfr`),
+`invalid_byte.wfr`, `non_exhaustive_match.wfr`, `truncated_input.wfr`, and
+`unterminated_string.wfr`. Every case except `non_exhaustive_match.wfr` uses
+H1–H3 and must reject deterministically. `non_exhaustive_match.wfr` is deliberately an
+accepted H1–H7 case: exhaustiveness failure is a runtime trap in the current
+seed, not a compile-time rejection. `import_cycle_other.wfr` is support, not a
+separate corpus entry.

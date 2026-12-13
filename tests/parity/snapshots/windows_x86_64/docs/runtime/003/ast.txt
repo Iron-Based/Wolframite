@@ -1,0 +1,62 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=10..24 text="wfr_std_memcpy"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=25..28 text="dst"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=35..37 text="u8"
+          [1]
+            param
+              .name source=0 span=39..42 text="src"
+              .ty
+                unary_op
+                  .op ref
+                  .operand
+                    identifier source=0 span=45..47 text="u8"
+          [2]
+            param
+              .name source=0 span=49..52 text="len"
+              .ty
+                identifier source=0 span=54..59 text="usize"
+        .return_type
+          identifier source=0 span=64..67 text="i64"
+        .is_extern true
+        .body none
+    [1]
+      fn_decl
+        .name source=0 span=78..92 text="wfr_std_memset"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=93..96 text="dst"
+              .ty
+                unary_op
+                  .op mut_ref
+                  .operand
+                    identifier source=0 span=103..105 text="u8"
+          [1]
+            param
+              .name source=0 span=107..112 text="value"
+              .ty
+                identifier source=0 span=114..116 text="u8"
+          [2]
+            param
+              .name source=0 span=118..121 text="len"
+              .ty
+                identifier source=0 span=123..128 text="usize"
+        .return_type
+          identifier source=0 span=133..136 text="i64"
+        .is_extern true
+        .body none

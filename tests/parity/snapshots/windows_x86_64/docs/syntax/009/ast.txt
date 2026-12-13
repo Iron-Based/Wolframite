@@ -1,0 +1,55 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..19 text="value_or_default"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=20..23 text="opt"
+              .ty
+                index_access
+                  .object
+                    identifier source=0 span=25..31 text="Option"
+                  .index
+                    identifier source=0 span=32..35 text="i32"
+        .return_type
+          identifier source=0 span=41..44 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    match_expr
+                      .keyword source=0 span=58..63 text="match"
+                      .scrutinee
+                        identifier source=0 span=64..67 text="opt"
+                      .arms
+                        [0]
+                          match_arm
+                            .pattern
+                              call
+                                .func
+                                  identifier source=0 span=78..82 text="Some"
+                                .args
+                                  [0]
+                                    identifier source=0 span=83..84 text="v"
+                            .guard null
+                            .body
+                              identifier source=0 span=89..90 text="v"
+                        [1]
+                          match_arm
+                            .pattern
+                              identifier source=0 span=100..104 text="None"
+                            .guard null
+                            .body
+                              unary_op
+                                .op neg
+                                .operand
+                                  int_literal 1

@@ -1,0 +1,150 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..6 text="sum"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=7..13 text="values"
+              .ty
+                array_type
+                  .size none
+                  .elem
+                    identifier source=0 span=17..20 text="i32"
+        .return_type
+          identifier source=0 span=25..28 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=39..44 text="total"
+                  .ty null
+                  .init_expr
+                    int_literal 0
+              [1]
+                for_each
+                  .label null
+                  .var_name source=0 span=57..62 text="value"
+                  .iterable
+                    identifier source=0 span=66..72 text="values"
+                  .body
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              binary_op
+                                .op add_assign
+                                .left
+                                  identifier source=0 span=83..88 text="total"
+                                .right
+                                  identifier source=0 span=92..97 text="value"
+              [2]
+                return_stmt
+                  .value
+                    identifier source=0 span=115..120 text="total"
+    [1]
+      fn_decl
+        .name source=0 span=127..139 text="sliceExample"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=145..148 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=159..165 text="values"
+                  .ty null
+                  .init_expr
+                    array_literal
+                      [0]
+                        int_literal 2
+                      [1]
+                        int_literal 4
+                      [2]
+                        int_literal 6
+                      [3]
+                        int_literal 8
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=189..192 text="all"
+                  .ty
+                    array_type
+                      .size none
+                      .elem
+                        identifier source=0 span=196..199 text="i32"
+                  .init_expr
+                    index_access
+                      .object
+                        identifier source=0 span=202..208 text="values"
+                      .index
+                        range_expr
+                          .start none
+                          .end none
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=221..227 text="middle"
+                  .ty null
+                  .init_expr
+                    index_access
+                      .object
+                        identifier source=0 span=230..233 text="all"
+                      .index
+                        range_expr
+                          .start
+                            int_literal 1
+                          .end
+                            int_literal 3
+              [3]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        index_access
+                          .object
+                            identifier source=0 span=244..250 text="middle"
+                          .index
+                            int_literal 0
+                      .right
+                        int_literal 10
+              [4]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=267..273 text="length"
+                  .ty null
+                  .init_expr
+                    field_access
+                      .object
+                        identifier source=0 span=276..282 text="middle"
+                      .field source=0 span=283..286 text="len"
+              [5]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=301..306 text="total"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=309..312 text="sum"
+                      .args
+                        [0]
+                          identifier source=0 span=313..319 text="middle"
+              [6]
+                return_stmt
+                  .value
+                    identifier source=0 span=339..344 text="total"

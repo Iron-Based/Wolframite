@@ -1,0 +1,16 @@
+wfr-symbols 1
+extern wfr_std_memcpy
+extern wfr_std_print
+function __wfr_m0_applyPair
+function __wfr_m0_applyWide
+function __wfr_m0_closure_0
+function __wfr_m0_compose_0
+function __wfr_m0_identity__m0_Pair
+function __wfr_m0_identity__m0_Wide
+function __wfr_m0_makePair
+function __wfr_m0_readSingle
+function __wfr_m0_sumPair
+function __wfr_m0_sumSlice
+function __wfr_m0_sumWide
+function main
+global __wfr_m0_$str_0

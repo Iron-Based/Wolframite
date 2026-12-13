@@ -1,0 +1,13 @@
+wfr-symbols 1
+extern wfr_std_alloc
+extern wfr_std_file_delete
+extern wfr_std_file_exists
+extern wfr_std_file_read
+extern wfr_std_file_write
+extern wfr_std_free
+extern wfr_std_print
+function main
+global __wfr_m0_$str_0
+global __wfr_m0_$str_1
+global __wfr_m0_$str_2
+global __wfr_m0_$str_3

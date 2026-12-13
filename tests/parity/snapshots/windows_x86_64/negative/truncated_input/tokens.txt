@@ -1,0 +1,13 @@
+wfr-tokens 1
+module truncated_input.wfr
+fn_kw span=0..2 line=1 col=1 text="fn"
+identifier span=3..7 line=1 col=4 text="main"
+lparen span=7..8 line=1 col=8 text="("
+rparen span=8..9 line=1 col=9 text=")"
+arrow span=10..12 line=1 col=11 text="->"
+identifier span=13..16 line=1 col=14 text="i32"
+lbrace span=17..18 line=1 col=18 text="{"
+newline span=18..19 line=1 col=19 text="\n"
+return_kw span=23..29 line=2 col=5 text="return"
+newline span=29..30 line=2 col=11 text="\n"
+eof span=30..30 line=3 col=1 text=""

@@ -1,0 +1,752 @@
+wfr-ast-corpus 1
+module module_generics.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..25 text="module_generic_ops"
+        .alias source=0 span=29..32 text="ops"
+    [1]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=40..59 text="module_generic_left"
+        .alias source=0 span=63..67 text="left"
+    [2]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=75..95 text="module_generic_right"
+        .alias source=0 span=99..104 text="right"
+    [3]
+      fn_decl
+        .name source=0 span=109..113 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=119..122 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    paren_expr
+                      binary_op
+                        .op or_op
+                        .left
+                          binary_op
+                            .op ne
+                            .left
+                              call
+                                .func
+                                  field_access
+                                    .object
+                                      identifier source=0 span=133..137 text="left"
+                                    .field source=0 span=138..143 text="twice"
+                                .args
+                                  [0]
+                                    int_literal 5
+                            .right
+                              int_literal 10
+                        .right
+                          binary_op
+                            .op ne
+                            .left
+                              call
+                                .func
+                                  field_access
+                                    .object
+                                      identifier source=0 span=156..161 text="right"
+                                    .field source=0 span=162..167 text="twice"
+                                .args
+                                  [0]
+                                    int_literal 6
+                            .right
+                              int_literal 12
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=200..204 text="pair"
+                  .ty
+                    generic_app
+                      .base
+                        field_access
+                          .object
+                            identifier source=0 span=206..209 text="ops"
+                          .field source=0 span=210..214 text="Pair"
+                      .args
+                        [0]
+                          identifier source=0 span=215..218 text="i32"
+                        [1]
+                          identifier source=0 span=220..223 text="i32"
+                  .init_expr
+                    call
+                      .func
+                        field_access
+                          .object
+                            identifier source=0 span=227..231 text="left"
+                          .field source=0 span=232..241 text="make_pair"
+                      .args
+                        [0]
+                          int_literal 7
+                        [1]
+                          int_literal 9
+              [2]
+                if_expr
+                  .cond
+                    paren_expr
+                      binary_op
+                        .op ne
+                        .left
+                          call
+                            .func
+                              field_access
+                                .object
+                                  identifier source=0 span=256..261 text="right"
+                                .field source=0 span=262..270 text="pair_sum"
+                            .args
+                              [0]
+                                identifier source=0 span=271..275 text="pair"
+                        .right
+                          int_literal 16
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 2
+                  .else_body null
+              [3]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=306..312 text="choice"
+                  .ty
+                    index_access
+                      .object
+                        field_access
+                          .object
+                            identifier source=0 span=314..317 text="ops"
+                          .field source=0 span=318..324 text="Choice"
+                      .index
+                        identifier source=0 span=325..328 text="i32"
+                  .init_expr
+                    call
+                      .func
+                        field_access
+                          .object
+                            identifier source=0 span=332..335 text="ops"
+                          .field source=0 span=336..342 text="choose"
+                      .args
+                        [0]
+                          int_literal 11
+              [4]
+                if_expr
+                  .cond
+                    paren_expr
+                      binary_op
+                        .op ne
+                        .left
+                          call
+                            .func
+                              field_access
+                                .object
+                                  identifier source=0 span=355..360 text="right"
+                                .field source=0 span=361..372 text="read_choice"
+                            .args
+                              [0]
+                                identifier source=0 span=373..379 text="choice"
+                        .right
+                          int_literal 11
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 3
+                  .else_body null
+              [5]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=410..420 text="left_token"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        field_access
+                          .object
+                            identifier source=0 span=423..427 text="left"
+                          .field source=0 span=428..438 text="make_token"
+                      .args
+                        [0]
+                          int_literal 20
+              [6]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=451..462 text="right_token"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        field_access
+                          .object
+                            identifier source=0 span=465..470 text="right"
+                          .field source=0 span=471..481 text="make_token"
+                      .args
+                        [0]
+                          int_literal 30
+              [7]
+                if_expr
+                  .cond
+                    paren_expr
+                      binary_op
+                        .op ne
+                        .left
+                          binary_op
+                            .op add
+                            .left
+                              field_access
+                                .object
+                                  identifier source=0 span=494..504 text="left_token"
+                                .field source=0 span=505..510 text="value"
+                            .right
+                              field_access
+                                .object
+                                  identifier source=0 span=513..524 text="right_token"
+                                .field source=0 span=525..530 text="value"
+                        .right
+                          int_literal 50
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 4
+                  .else_body null
+              [8]
+                return_stmt
+                  .value
+                    int_literal 0
+module module_generic_ops.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      struct_decl
+        .name source=0 span=7..11 text="Pair"
+        .generic_params
+          [0]
+            identifier source=0 span=12..13 text="A"
+          [1]
+            identifier source=0 span=15..16 text="B"
+        .fields
+          [0]
+            field
+              .name source=0 span=24..29 text="first"
+              .ty plain
+                payload
+                  identifier source=0 span=31..32 text="A"
+          [1]
+            field
+              .name source=0 span=38..44 text="second"
+              .ty plain
+                payload
+                  identifier source=0 span=46..47 text="B"
+    [1]
+      enum_decl
+        .name source=0 span=57..63 text="Choice"
+        .generic_params
+          [0]
+            identifier source=0 span=64..65 text="T"
+        .variants
+          [0]
+            enum_variant
+              .name source=0 span=73..77 text="Some"
+              .fields
+                [0]
+                  identifier source=0 span=78..79 text="T"
+          [1]
+            enum_variant
+              .name source=0 span=86..90 text="None"
+              .fields []
+    [2]
+      fn_decl
+        .name source=0 span=98..106 text="identity"
+        .generic_params
+          [0]
+            identifier source=0 span=107..108 text="T"
+        .params
+          [0]
+            param
+              .name source=0 span=110..115 text="value"
+              .ty
+                identifier source=0 span=117..118 text="T"
+        .return_type
+          identifier source=0 span=123..124 text="T"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    identifier source=0 span=138..143 text="value"
+    [3]
+      fn_decl
+        .name source=0 span=150..159 text="make_pair"
+        .generic_params
+          [0]
+            identifier source=0 span=160..161 text="A"
+          [1]
+            identifier source=0 span=163..164 text="B"
+        .params
+          [0]
+            param
+              .name source=0 span=166..171 text="first"
+              .ty
+                identifier source=0 span=173..174 text="A"
+          [1]
+            param
+              .name source=0 span=176..182 text="second"
+              .ty
+                identifier source=0 span=184..185 text="B"
+        .return_type
+          generic_app
+            .base
+              identifier source=0 span=190..194 text="Pair"
+            .args
+              [0]
+                identifier source=0 span=195..196 text="A"
+              [1]
+                identifier source=0 span=198..199 text="B"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    struct_init
+                      .ty
+                        identifier source=0 span=214..218 text="Pair"
+                      .fields
+                        [0]
+                          struct_init_field
+                            .name source=0 span=221..226 text="first"
+                            .value
+                              identifier source=0 span=229..234 text="first"
+                        [1]
+                          struct_init_field
+                            .name source=0 span=237..243 text="second"
+                            .value
+                              identifier source=0 span=246..252 text="second"
+    [4]
+      fn_decl
+        .name source=0 span=261..267 text="choose"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=268..273 text="value"
+              .ty
+                identifier source=0 span=275..278 text="i32"
+        .return_type
+          index_access
+            .object
+              identifier source=0 span=283..289 text="Choice"
+            .index
+              identifier source=0 span=290..293 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=308..312 text="Some"
+                      .args
+                        [0]
+                          identifier source=0 span=313..318 text="value"
+    [5]
+      fn_decl
+        .name source=0 span=326..338 text="choice_value"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=339..345 text="choice"
+              .ty
+                index_access
+                  .object
+                    identifier source=0 span=347..353 text="Choice"
+                  .index
+                    identifier source=0 span=354..357 text="i32"
+        .return_type
+          identifier source=0 span=363..366 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    match_expr
+                      .keyword source=0 span=380..385 text="match"
+                      .scrutinee
+                        identifier source=0 span=386..392 text="choice"
+                      .arms
+                        [0]
+                          match_arm
+                            .pattern
+                              call
+                                .func
+                                  identifier source=0 span=403..407 text="Some"
+                                .args
+                                  [0]
+                                    identifier source=0 span=408..413 text="value"
+                            .guard null
+                            .body
+                              identifier source=0 span=418..423 text="value"
+                        [1]
+                          match_arm
+                            .pattern
+                              identifier source=0 span=433..437 text="None"
+                            .guard null
+                            .body
+                              int_literal 0
+module module_generic_left.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..25 text="module_generic_ops"
+        .alias source=0 span=29..32 text="ops"
+    [1]
+      struct_decl
+        .name source=0 span=41..46 text="Token"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=53..58 text="value"
+              .ty plain
+                payload
+                  identifier source=0 span=60..63 text="i32"
+    [2]
+      fn_decl
+        .name source=0 span=71..76 text="twice"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=77..82 text="value"
+              .ty
+                identifier source=0 span=84..87 text="i32"
+        .return_type
+          identifier source=0 span=92..95 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op mul
+                      .left
+                        call
+                          .func
+                            field_access
+                              .object
+                                identifier source=0 span=109..112 text="ops"
+                              .field source=0 span=113..121 text="identity"
+                          .args
+                            [0]
+                              identifier source=0 span=122..127 text="value"
+                      .right
+                        int_literal 2
+    [3]
+      fn_decl
+        .name source=0 span=139..148 text="make_pair"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=149..154 text="first"
+              .ty
+                identifier source=0 span=156..159 text="i32"
+          [1]
+            param
+              .name source=0 span=161..167 text="second"
+              .ty
+                identifier source=0 span=169..172 text="i32"
+        .return_type
+          generic_app
+            .base
+              field_access
+                .object
+                  identifier source=0 span=177..180 text="ops"
+                .field source=0 span=181..185 text="Pair"
+            .args
+              [0]
+                identifier source=0 span=186..189 text="i32"
+              [1]
+                identifier source=0 span=191..194 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        field_access
+                          .object
+                            identifier source=0 span=209..212 text="ops"
+                          .field source=0 span=213..222 text="make_pair"
+                      .args
+                        [0]
+                          identifier source=0 span=223..228 text="first"
+                        [1]
+                          identifier source=0 span=230..236 text="second"
+    [4]
+      fn_decl
+        .name source=0 span=244..254 text="make_token"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=255..260 text="value"
+              .ty
+                identifier source=0 span=262..265 text="i32"
+        .return_type
+          identifier source=0 span=270..275 text="Token"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=286..291 text="token"
+                  .ty null
+                  .init_expr
+                    struct_init
+                      .ty
+                        identifier source=0 span=294..299 text="Token"
+                      .fields
+                        [0]
+                          struct_init_field
+                            .name source=0 span=302..307 text="value"
+                            .value
+                              identifier source=0 span=310..315 text="value"
+              [1]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        field_access
+                          .object
+                            identifier source=0 span=329..332 text="ops"
+                          .field source=0 span=333..341 text="identity"
+                      .args
+                        [0]
+                          identifier source=0 span=342..347 text="token"
+module module_generic_right.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..25 text="module_generic_ops"
+        .alias source=0 span=29..32 text="ops"
+    [1]
+      struct_decl
+        .name source=0 span=41..46 text="Token"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=53..58 text="value"
+              .ty plain
+                payload
+                  identifier source=0 span=60..63 text="i32"
+    [2]
+      fn_decl
+        .name source=0 span=71..76 text="twice"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=77..82 text="value"
+              .ty
+                identifier source=0 span=84..87 text="i32"
+        .return_type
+          identifier source=0 span=92..95 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op mul
+                      .left
+                        call
+                          .func
+                            index_access
+                              .object
+                                field_access
+                                  .object
+                                    identifier source=0 span=109..112 text="ops"
+                                  .field source=0 span=113..121 text="identity"
+                              .index
+                                identifier source=0 span=122..125 text="i32"
+                          .args
+                            [0]
+                              identifier source=0 span=127..132 text="value"
+                      .right
+                        int_literal 2
+    [3]
+      fn_decl
+        .name source=0 span=144..152 text="pair_sum"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=153..157 text="pair"
+              .ty
+                generic_app
+                  .base
+                    field_access
+                      .object
+                        identifier source=0 span=159..162 text="ops"
+                      .field source=0 span=163..167 text="Pair"
+                  .args
+                    [0]
+                      identifier source=0 span=168..171 text="i32"
+                    [1]
+                      identifier source=0 span=173..176 text="i32"
+        .return_type
+          identifier source=0 span=182..185 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        field_access
+                          .object
+                            identifier source=0 span=199..203 text="pair"
+                          .field source=0 span=204..209 text="first"
+                      .right
+                        field_access
+                          .object
+                            identifier source=0 span=212..216 text="pair"
+                          .field source=0 span=217..223 text="second"
+    [4]
+      fn_decl
+        .name source=0 span=230..241 text="read_choice"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=242..248 text="choice"
+              .ty
+                index_access
+                  .object
+                    field_access
+                      .object
+                        identifier source=0 span=250..253 text="ops"
+                      .field source=0 span=254..260 text="Choice"
+                  .index
+                    identifier source=0 span=261..264 text="i32"
+        .return_type
+          identifier source=0 span=270..273 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        field_access
+                          .object
+                            identifier source=0 span=287..290 text="ops"
+                          .field source=0 span=291..303 text="choice_value"
+                      .args
+                        [0]
+                          identifier source=0 span=304..310 text="choice"
+    [5]
+      fn_decl
+        .name source=0 span=318..328 text="make_token"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=329..334 text="value"
+              .ty
+                identifier source=0 span=336..339 text="i32"
+        .return_type
+          identifier source=0 span=344..349 text="Token"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=360..365 text="token"
+                  .ty null
+                  .init_expr
+                    struct_init
+                      .ty
+                        identifier source=0 span=368..373 text="Token"
+                      .fields
+                        [0]
+                          struct_init_field
+                            .name source=0 span=376..381 text="value"
+                            .value
+                              identifier source=0 span=384..389 text="value"
+              [1]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        field_access
+                          .object
+                            identifier source=0 span=403..406 text="ops"
+                          .field source=0 span=407..415 text="identity"
+                      .args
+                        [0]
+                          identifier source=0 span=416..421 text="token"

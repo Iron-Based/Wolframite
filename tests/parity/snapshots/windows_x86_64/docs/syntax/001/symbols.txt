@@ -1,0 +1,5 @@
+wfr-symbols 1
+function __wfr_m0_add
+function __wfr_m0_double
+function __wfr_m0_greet
+global __wfr_m0_$str_0

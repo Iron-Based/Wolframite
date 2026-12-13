@@ -1,0 +1,63 @@
+wfr-ast-corpus 1
+module match_panic.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..11 text="classify"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=12..17 text="value"
+              .ty
+                identifier source=0 span=19..22 text="i32"
+        .return_type
+          identifier source=0 span=27..30 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    match_expr
+                      .keyword source=0 span=44..49 text="match"
+                      .scrutinee
+                        identifier source=0 span=50..55 text="value"
+                      .arms
+                        [0]
+                          match_arm
+                            .pattern
+                              int_literal 0
+                            .guard null
+                            .body
+                              int_literal 10
+                        [1]
+                          match_arm
+                            .pattern
+                              int_literal 1
+                            .guard null
+                            .body
+                              int_literal 20
+    [1]
+      fn_decl
+        .name source=0 span=104..108 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=114..117 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=131..139 text="classify"
+                      .args
+                        [0]
+                          int_literal 2

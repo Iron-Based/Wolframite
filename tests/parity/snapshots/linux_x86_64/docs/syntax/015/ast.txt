@@ -1,0 +1,103 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..6 text="add"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=7..8 text="a"
+              .ty
+                identifier source=0 span=10..13 text="i32"
+          [1]
+            param
+              .name source=0 span=15..16 text="b"
+              .ty
+                identifier source=0 span=18..21 text="i32"
+        .return_type
+          identifier source=0 span=26..29 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        identifier source=0 span=39..40 text="a"
+                      .right
+                        identifier source=0 span=43..44 text="b"
+    [1]
+      fn_decl
+        .name source=0 span=51..56 text="apply"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=57..58 text="f"
+              .ty
+                fn_type
+                  .params
+                    [0]
+                      identifier source=0 span=63..66 text="i32"
+                    [1]
+                      identifier source=0 span=68..71 text="i32"
+                  .return_type
+                    identifier source=0 span=76..79 text="i32"
+          [1]
+            param
+              .name source=0 span=81..82 text="x"
+              .ty
+                identifier source=0 span=84..87 text="i32"
+          [2]
+            param
+              .name source=0 span=89..90 text="y"
+              .ty
+                identifier source=0 span=92..95 text="i32"
+        .return_type
+          identifier source=0 span=100..103 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=117..118 text="f"
+                      .args
+                        [0]
+                          identifier source=0 span=119..120 text="x"
+                        [1]
+                          identifier source=0 span=122..123 text="y"
+    [2]
+      fn_decl
+        .name source=0 span=131..135 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=141..144 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=158..163 text="apply"
+                      .args
+                        [0]
+                          identifier source=0 span=164..167 text="add"
+                        [1]
+                          int_literal 2
+                        [2]
+                          int_literal 3

@@ -3,3 +3,8 @@
 
 # Rust is Wolframite.
 *.wfr linguist-language=Rust
+
+# Corpus snapshots require identical source bytes on every host.
+*.wfr text eol=lf
+*.wfir text eol=lf
+*.md text eol=lf

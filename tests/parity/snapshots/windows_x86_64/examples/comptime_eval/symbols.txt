@@ -1,0 +1,17 @@
+wfr-symbols 1
+extern wfr_std_memcpy
+extern wfr_std_panic
+extern wfr_std_print
+function __wfr_m0_classify
+function __wfr_m0_factorial
+function __wfr_m0_sum_to__i32
+function main
+global __wfr_m0_$str_0
+global __wfr_m0_$str_1
+global __wfr_m0_$str_2
+global __wfr_m0_computed
+global __wfr_m0_count
+global __wfr_m0_factorial_four
+global __wfr_m0_generic_sum
+global __wfr_m0_lookup
+global __wfr_m0_pair

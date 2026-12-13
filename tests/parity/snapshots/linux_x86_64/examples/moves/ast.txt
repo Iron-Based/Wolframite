@@ -1,0 +1,211 @@
+wfr-ast-corpus 1
+module moves.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      struct_decl
+        .name source=0 span=7..15 text="Envelope"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=22..27 text="value"
+              .ty plain
+                payload
+                  identifier source=0 span=29..32 text="i32"
+          [1]
+            field
+              .name source=0 span=38..47 text="reference"
+              .ty mut_reference
+                payload
+                  identifier source=0 span=54..57 text="i32"
+    [1]
+      fn_decl
+        .name source=0 span=65..69 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=75..78 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=89..95 text="number"
+                  .ty null
+                  .init_expr
+                    int_literal 0
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=108..116 text="original"
+                  .ty null
+                  .init_expr
+                    struct_init
+                      .ty
+                        identifier source=0 span=119..127 text="Envelope"
+                      .fields
+                        [0]
+                          struct_init_field
+                            .name source=0 span=130..135 text="value"
+                            .value
+                              int_literal 40
+                        [1]
+                          struct_init_field
+                            .name source=0 span=143..152 text="reference"
+                            .value
+                              unary_op
+                                .op mut_ref
+                                .operand
+                                  identifier source=0 span=160..166 text="number"
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=177..185 text="envelope"
+                  .ty null
+                  .init_expr
+                    move_expr
+                      identifier source=0 span=193..201 text="original"
+              [3]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=211..220 text="reference"
+                  .ty null
+                  .init_expr
+                    move_expr
+                      field_access
+                        .object
+                          identifier source=0 span=228..236 text="envelope"
+                        .field source=0 span=237..246 text="reference"
+              [4]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=251..257 text="assert"
+                      .args
+                        [0]
+                          binary_op
+                            .op eq
+                            .left
+                              field_access
+                                .object
+                                  identifier source=0 span=258..266 text="envelope"
+                                .field source=0 span=267..272 text="value"
+                            .right
+                              int_literal 40
+              [5]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        deref
+                          identifier source=0 span=284..293 text="reference"
+                      .right
+                        int_literal 41
+              [6]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        field_access
+                          .object
+                            identifier source=0 span=305..313 text="envelope"
+                          .field source=0 span=314..323 text="reference"
+                      .right
+                        move_expr
+                          identifier source=0 span=331..340 text="reference"
+              [7]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        deref
+                          field_access
+                            .object
+                              identifier source=0 span=345..353 text="envelope"
+                            .field source=0 span=354..363 text="reference"
+                      .right
+                        int_literal 42
+              [8]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=375..381 text="assert"
+                      .args
+                        [0]
+                          binary_op
+                            .op eq
+                            .left
+                              identifier source=0 span=382..388 text="number"
+                            .right
+                              int_literal 42
+              [9]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=405..416 text="number_copy"
+                  .ty null
+                  .init_expr
+                    move_expr
+                      identifier source=0 span=424..430 text="number"
+              [10]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=435..441 text="assert"
+                      .args
+                        [0]
+                          binary_op
+                            .op eq
+                            .left
+                              binary_op
+                                .op add
+                                .left
+                                  identifier source=0 span=442..453 text="number_copy"
+                                .right
+                                  identifier source=0 span=456..462 text="number"
+                            .right
+                              int_literal 84
+              [11]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=474..480 text="assert"
+                      .args
+                        [0]
+                          binary_op
+                            .op eq
+                            .left
+                              binary_op
+                                .op add
+                                .left
+                                  field_access
+                                    .object
+                                      identifier source=0 span=481..489 text="envelope"
+                                    .field source=0 span=490..495 text="value"
+                                .right
+                                  identifier source=0 span=498..504 text="number"
+                            .right
+                              int_literal 82
+              [12]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=517..522 text="print"
+                      .args
+                        [0]
+                          string_literal source=0 span=523..533 text="\"moves ok\""
+              [13]
+                return_stmt
+                  .value
+                    int_literal 0

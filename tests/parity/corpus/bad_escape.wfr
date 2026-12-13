@@ -1,0 +1,4 @@
+fn main() -> i32 {
+    let value = '\x'
+    return 0
+}

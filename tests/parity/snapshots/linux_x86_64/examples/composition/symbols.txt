@@ -1,0 +1,7 @@
+wfr-symbols 1
+function __wfr_m0_compose_0
+function __wfr_m0_compose_1
+function __wfr_m0_double
+function __wfr_m0_inc
+function __wfr_m0_square
+function main

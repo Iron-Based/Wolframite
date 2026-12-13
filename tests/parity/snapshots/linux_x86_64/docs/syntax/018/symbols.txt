@@ -1,0 +1,3 @@
+wfr-symbols 1
+function __wfr_m0_configured_port
+function __wfr_m0_load_config

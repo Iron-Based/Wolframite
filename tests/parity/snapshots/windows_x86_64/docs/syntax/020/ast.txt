@@ -1,0 +1,94 @@
+wfr-ast-corpus 1
+module main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      struct_decl
+        .name source=0 span=7..16 text="Aggregate"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=19..24 text="field"
+              .ty plain
+                payload
+                  identifier source=0 span=26..29 text="i32"
+    [1]
+      fn_decl
+        .name source=0 span=36..44 text="transfer"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=45..53 text="original"
+              .ty
+                identifier source=0 span=55..64 text="Aggregate"
+        .return_type
+          identifier source=0 span=69..72 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=83..94 text="transferred"
+                  .ty null
+                  .init_expr
+                    move_expr
+                      identifier source=0 span=102..110 text="original"
+              [1]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=119..128 text="aggregate"
+                  .ty null
+                  .init_expr
+                    struct_init
+                      .ty
+                        identifier source=0 span=131..140 text="Aggregate"
+                      .fields
+                        [0]
+                          struct_init_field
+                            .name source=0 span=143..148 text="field"
+                            .value
+                              int_literal 20
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=164..169 text="field"
+                  .ty null
+                  .init_expr
+                    move_expr
+                      field_access
+                        .object
+                          identifier source=0 span=177..186 text="aggregate"
+                        .field source=0 span=187..192 text="field"
+              [3]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        field_access
+                          .object
+                            identifier source=0 span=197..206 text="aggregate"
+                          .field source=0 span=207..212 text="field"
+                      .right
+                        move_expr
+                          identifier source=0 span=220..225 text="field"
+              [4]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        field_access
+                          .object
+                            identifier source=0 span=237..248 text="transferred"
+                          .field source=0 span=249..254 text="field"
+                      .right
+                        field_access
+                          .object
+                            identifier source=0 span=257..266 text="aggregate"
+                          .field source=0 span=267..272 text="field"

@@ -1,0 +1,156 @@
+wfr-ast-corpus 1
+module enums.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      enum_decl
+        .name source=0 span=5..10 text="Color"
+        .generic_params []
+        .variants
+          [0]
+            enum_variant
+              .name source=0 span=17..20 text="Red"
+              .fields []
+          [1]
+            enum_variant
+              .name source=0 span=26..31 text="Green"
+              .fields []
+          [2]
+            enum_variant
+              .name source=0 span=37..41 text="Blue"
+              .fields []
+    [1]
+      fn_decl
+        .name source=0 span=49..59 text="color_code"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=60..61 text="c"
+              .ty
+                identifier source=0 span=63..68 text="Color"
+        .return_type
+          identifier source=0 span=73..76 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    match_expr
+                      .keyword source=0 span=90..95 text="match"
+                      .scrutinee
+                        identifier source=0 span=96..97 text="c"
+                      .arms
+                        [0]
+                          match_arm
+                            .pattern
+                              identifier source=0 span=108..111 text="Red"
+                            .guard null
+                            .body
+                              int_literal 1
+                        [1]
+                          match_arm
+                            .pattern
+                              identifier source=0 span=126..131 text="Green"
+                            .guard null
+                            .body
+                              int_literal 2
+                        [2]
+                          match_arm
+                            .pattern
+                              identifier source=0 span=146..150 text="Blue"
+                            .guard null
+                            .body
+                              int_literal 3
+    [2]
+      fn_decl
+        .name source=0 span=169..182 text="value_or_zero"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=183..188 text="value"
+              .ty
+                index_access
+                  .object
+                    identifier source=0 span=190..196 text="Option"
+                  .index
+                    identifier source=0 span=197..200 text="i32"
+        .return_type
+          identifier source=0 span=206..209 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    match_expr
+                      .keyword source=0 span=223..228 text="match"
+                      .scrutinee
+                        identifier source=0 span=229..234 text="value"
+                      .arms
+                        [0]
+                          match_arm
+                            .pattern
+                              call
+                                .func
+                                  identifier source=0 span=245..249 text="Some"
+                                .args
+                                  [0]
+                                    identifier source=0 span=250..254 text="item"
+                            .guard null
+                            .body
+                              identifier source=0 span=259..263 text="item"
+                        [1]
+                          match_arm
+                            .pattern
+                              identifier source=0 span=273..277 text="None"
+                            .guard null
+                            .body
+                              int_literal 0
+    [3]
+      fn_decl
+        .name source=0 span=296..300 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=306..309 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=320..321 text="c"
+                  .ty null
+                  .init_expr
+                    identifier source=0 span=324..327 text="Red"
+              [1]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=339..349 text="color_code"
+                          .args
+                            [0]
+                              identifier source=0 span=350..351 text="c"
+                      .right
+                        call
+                          .func
+                            identifier source=0 span=355..368 text="value_or_zero"
+                          .args
+                            [0]
+                              call
+                                .func
+                                  identifier source=0 span=369..373 text="Some"
+                                .args
+                                  [0]
+                                    int_literal 41

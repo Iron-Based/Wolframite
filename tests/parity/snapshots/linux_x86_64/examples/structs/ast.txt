@@ -1,0 +1,187 @@
+wfr-ast-corpus 1
+module structs.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      struct_decl
+        .name source=0 span=7..11 text="Vec2"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=18..19 text="x"
+              .ty plain
+                payload
+                  identifier source=0 span=21..24 text="i32"
+          [1]
+            field
+              .name source=0 span=30..31 text="y"
+              .ty plain
+                payload
+                  identifier source=0 span=33..36 text="i32"
+    [1]
+      fn_decl
+        .name source=0 span=44..47 text="add"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=48..49 text="a"
+              .ty
+                identifier source=0 span=51..55 text="Vec2"
+          [1]
+            param
+              .name source=0 span=57..58 text="b"
+              .ty
+                identifier source=0 span=60..64 text="Vec2"
+        .return_type
+          identifier source=0 span=69..73 text="Vec2"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    struct_init
+                      .ty
+                        identifier source=0 span=87..91 text="Vec2"
+                      .fields
+                        [0]
+                          struct_init_field
+                            .name source=0 span=94..95 text="x"
+                            .value
+                              binary_op
+                                .op add
+                                .left
+                                  field_access
+                                    .object
+                                      identifier source=0 span=98..99 text="a"
+                                    .field source=0 span=100..101 text="x"
+                                .right
+                                  field_access
+                                    .object
+                                      identifier source=0 span=104..105 text="b"
+                                    .field source=0 span=106..107 text="x"
+                        [1]
+                          struct_init_field
+                            .name source=0 span=110..111 text="y"
+                            .value
+                              binary_op
+                                .op add
+                                .left
+                                  field_access
+                                    .object
+                                      identifier source=0 span=114..115 text="a"
+                                    .field source=0 span=116..117 text="y"
+                                .right
+                                  field_access
+                                    .object
+                                      identifier source=0 span=120..121 text="b"
+                                    .field source=0 span=122..123 text="y"
+    [2]
+      fn_decl
+        .name source=0 span=132..142 text="length_sum"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=143..144 text="v"
+              .ty
+                identifier source=0 span=146..150 text="Vec2"
+        .return_type
+          identifier source=0 span=155..158 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    binary_op
+                      .op add
+                      .left
+                        field_access
+                          .object
+                            identifier source=0 span=172..173 text="v"
+                          .field source=0 span=174..175 text="x"
+                      .right
+                        field_access
+                          .object
+                            identifier source=0 span=178..179 text="v"
+                          .field source=0 span=180..181 text="y"
+    [3]
+      fn_decl
+        .name source=0 span=188..192 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=198..201 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=212..214 text="v1"
+                  .ty null
+                  .init_expr
+                    struct_init
+                      .ty
+                        identifier source=0 span=217..221 text="Vec2"
+                      .fields
+                        [0]
+                          struct_init_field
+                            .name source=0 span=224..225 text="x"
+                            .value
+                              int_literal 1
+                        [1]
+                          struct_init_field
+                            .name source=0 span=232..233 text="y"
+                            .value
+                              int_literal 2
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=248..250 text="v2"
+                  .ty null
+                  .init_expr
+                    struct_init
+                      .ty
+                        identifier source=0 span=253..257 text="Vec2"
+                      .fields
+                        [0]
+                          struct_init_field
+                            .name source=0 span=260..261 text="x"
+                            .value
+                              int_literal 3
+                        [1]
+                          struct_init_field
+                            .name source=0 span=268..269 text="y"
+                            .value
+                              int_literal 4
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=284..286 text="v3"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=289..292 text="add"
+                      .args
+                        [0]
+                          identifier source=0 span=293..295 text="v1"
+                        [1]
+                          identifier source=0 span=297..299 text="v2"
+              [3]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=312..322 text="length_sum"
+                      .args
+                        [0]
+                          identifier source=0 span=323..325 text="v3"

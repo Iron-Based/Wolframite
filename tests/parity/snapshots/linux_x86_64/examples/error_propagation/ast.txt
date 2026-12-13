@@ -1,0 +1,1111 @@
+wfr-ast-corpus 1
+module error_propagation.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      struct_decl
+        .name source=0 span=7..13 text="Reader"
+        .generic_params []
+        .fields
+          [0]
+            field
+              .name source=0 span=20..24 text="read"
+              .ty plain
+                payload
+                  fn_type
+                    .params
+                      [0]
+                        identifier source=0 span=29..32 text="i32"
+                    .return_type
+                      generic_app
+                        .base
+                          identifier source=0 span=37..43 text="Result"
+                        .args
+                          [0]
+                            identifier source=0 span=44..47 text="i32"
+                          [1]
+                            identifier source=0 span=49..55 text="String"
+    [1]
+      let_stmt
+        .mutable true
+        .name source=0 span=65..73 text="observed"
+        .ty
+          identifier source=0 span=75..78 text="i32"
+        .init_expr
+          int_literal 0
+    [2]
+      fn_decl
+        .name source=0 span=87..97 text="read_value"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=98..103 text="value"
+              .ty
+                identifier source=0 span=105..108 text="i32"
+        .return_type
+          generic_app
+            .base
+              identifier source=0 span=113..119 text="Result"
+            .args
+              [0]
+                identifier source=0 span=120..123 text="i32"
+              [1]
+                identifier source=0 span=125..131 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    binary_op
+                      .op le
+                      .left
+                        identifier source=0 span=142..147 text="value"
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              call
+                                .func
+                                  identifier source=0 span=170..173 text="Err"
+                                .args
+                                  [0]
+                                    string_literal source=0 span=174..188 text="\"not positive\""
+                  .else_body null
+              [1]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=207..209 text="Ok"
+                      .args
+                        [0]
+                          identifier source=0 span=210..215 text="value"
+    [3]
+      fn_decl
+        .name source=0 span=223..235 text="consume_void"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=236..242 text="result"
+              .ty
+                generic_app
+                  .base
+                    identifier source=0 span=244..250 text="Result"
+                  .args
+                    [0]
+                      identifier source=0 span=251..254 text="i32"
+                    [1]
+                      identifier source=0 span=256..262 text="String"
+        .return_type null
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=275..280 text="value"
+                  .ty null
+                  .init_expr
+                    try_propagate
+                      identifier source=0 span=283..289 text="result"
+              [1]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op add_assign
+                      .left
+                        identifier source=0 span=295..303 text="observed"
+                      .right
+                        identifier source=0 span=307..312 text="value"
+    [4]
+      fn_decl
+        .name source=0 span=319..337 text="propagate_in_match"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=343..348 text="first"
+              .ty
+                generic_app
+                  .base
+                    identifier source=0 span=350..356 text="Result"
+                  .args
+                    [0]
+                      identifier source=0 span=357..360 text="i32"
+                    [1]
+                      identifier source=0 span=362..368 text="String"
+          [1]
+            param
+              .name source=0 span=375..381 text="second"
+              .ty
+                generic_app
+                  .base
+                    identifier source=0 span=383..389 text="Result"
+                  .args
+                    [0]
+                      identifier source=0 span=390..393 text="i32"
+                    [1]
+                      identifier source=0 span=395..401 text="String"
+        .return_type
+          generic_app
+            .base
+              identifier source=0 span=409..415 text="Result"
+            .args
+              [0]
+                identifier source=0 span=416..419 text="i32"
+              [1]
+                identifier source=0 span=421..427 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    match_expr
+                      .keyword source=0 span=442..447 text="match"
+                      .scrutinee
+                        identifier source=0 span=448..453 text="first"
+                      .arms
+                        [0]
+                          match_arm
+                            .pattern
+                              call
+                                .func
+                                  identifier source=0 span=464..466 text="Ok"
+                                .args
+                                  [0]
+                                    identifier source=0 span=467..472 text="value"
+                            .guard null
+                            .body
+                              call
+                                .func
+                                  identifier source=0 span=477..479 text="Ok"
+                                .args
+                                  [0]
+                                    binary_op
+                                      .op add
+                                      .left
+                                        identifier source=0 span=480..485 text="value"
+                                      .right
+                                        try_propagate
+                                          identifier source=0 span=488..494 text="second"
+                        [1]
+                          match_arm
+                            .pattern
+                              call
+                                .func
+                                  identifier source=0 span=506..509 text="Err"
+                                .args
+                                  [0]
+                                    identifier source=0 span=510..515 text="error"
+                            .guard null
+                            .body
+                              call
+                                .func
+                                  identifier source=0 span=520..523 text="Err"
+                                .args
+                                  [0]
+                                    identifier source=0 span=524..529 text="error"
+    [5]
+      fn_decl
+        .name source=0 span=544..564 text="propagate_in_closure"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=565..571 text="result"
+              .ty
+                generic_app
+                  .base
+                    identifier source=0 span=573..579 text="Result"
+                  .args
+                    [0]
+                      identifier source=0 span=580..583 text="i32"
+                    [1]
+                      identifier source=0 span=585..591 text="String"
+        .return_type
+          generic_app
+            .base
+              identifier source=0 span=597..603 text="Result"
+            .args
+              [0]
+                identifier source=0 span=604..607 text="i32"
+              [1]
+                identifier source=0 span=609..615 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=627..636 text="increment"
+                  .ty null
+                  .init_expr
+                    closure
+                      .params
+                        [0]
+                          param
+                            .name source=0 span=640..645 text="value"
+                            .ty
+                              generic_app
+                                .base
+                                  identifier source=0 span=647..653 text="Result"
+                                .args
+                                  [0]
+                                    identifier source=0 span=654..657 text="i32"
+                                  [1]
+                                    identifier source=0 span=659..665 text="String"
+                      .body
+                        block
+                          .stmts
+                            [0]
+                              let_stmt
+                                .mutable false
+                                .name source=0 span=682..686 text="item"
+                                .ty null
+                                .init_expr
+                                  try_propagate
+                                    identifier source=0 span=689..694 text="value"
+                            [1]
+                              return_stmt
+                                .value
+                                  call
+                                    .func
+                                      identifier source=0 span=711..713 text="Ok"
+                                    .args
+                                      [0]
+                                        binary_op
+                                          .op add
+                                          .left
+                                            identifier source=0 span=714..718 text="item"
+                                          .right
+                                            int_literal 1
+                      .env []
+              [1]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=741..750 text="increment"
+                      .args
+                        [0]
+                          identifier source=0 span=751..757 text="result"
+    [6]
+      fn_decl
+        .name source=0 span=765..776 text="make_reader"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=777..782 text="valid"
+              .ty
+                identifier source=0 span=784..788 text="bool"
+        .return_type
+          generic_app
+            .base
+              identifier source=0 span=793..799 text="Result"
+            .args
+              [0]
+                identifier source=0 span=800..806 text="Reader"
+              [1]
+                identifier source=0 span=808..814 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    unary_op
+                      .op not
+                      .operand
+                        identifier source=0 span=826..831 text="valid"
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              call
+                                .func
+                                  identifier source=0 span=849..852 text="Err"
+                                .args
+                                  [0]
+                                    string_literal source=0 span=853..864 text="\"no reader\""
+                  .else_body null
+              [1]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=883..885 text="Ok"
+                      .args
+                        [0]
+                          struct_init
+                            .ty
+                              identifier source=0 span=886..892 text="Reader"
+                            .fields
+                              [0]
+                                struct_init_field
+                                  .name source=0 span=895..899 text="read"
+                                  .value
+                                    identifier source=0 span=902..912 text="read_value"
+    [7]
+      fn_decl
+        .name source=0 span=922..940 text="propagate_in_chain"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=941..946 text="valid"
+              .ty
+                identifier source=0 span=948..952 text="bool"
+          [1]
+            param
+              .name source=0 span=954..959 text="value"
+              .ty
+                identifier source=0 span=961..964 text="i32"
+        .return_type
+          generic_app
+            .base
+              identifier source=0 span=969..975 text="Result"
+            .args
+              [0]
+                identifier source=0 span=976..979 text="i32"
+              [1]
+                identifier source=0 span=981..987 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=999..1003 text="item"
+                  .ty null
+                  .init_expr
+                    try_propagate
+                      call
+                        .func
+                          field_access
+                            .object
+                              try_propagate
+                                call
+                                  .func
+                                    identifier source=0 span=1006..1017 text="make_reader"
+                                  .args
+                                    [0]
+                                      identifier source=0 span=1018..1023 text="valid"
+                            .field source=0 span=1026..1030 text="read"
+                        .args
+                          [0]
+                            identifier source=0 span=1031..1036 text="value"
+              [1]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=1050..1052 text="Ok"
+                      .args
+                        [0]
+                          identifier source=0 span=1053..1057 text="item"
+    [8]
+      fn_decl
+        .name source=0 span=1065..1086 text="propagate_in_pipeline"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=1087..1092 text="value"
+              .ty
+                identifier source=0 span=1094..1097 text="i32"
+        .return_type
+          generic_app
+            .base
+              identifier source=0 span=1102..1108 text="Result"
+            .args
+              [0]
+                identifier source=0 span=1109..1112 text="i32"
+              [1]
+                identifier source=0 span=1114..1120 text="String"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=1132..1136 text="item"
+                  .ty null
+                  .init_expr
+                    try_propagate
+                      pipeline
+                        .lhs
+                          try_propagate
+                            pipeline
+                              .lhs
+                                identifier source=0 span=1139..1144 text="value"
+                              .rhs
+                                call
+                                  .func
+                                    identifier source=0 span=1148..1158 text="read_value"
+                                  .args []
+                        .rhs
+                          identifier source=0 span=1165..1175 text="read_value"
+              [1]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=1188..1190 text="Ok"
+                      .args
+                        [0]
+                          binary_op
+                            .op add
+                            .left
+                              identifier source=0 span=1191..1195 text="item"
+                            .right
+                              int_literal 1
+    [9]
+      fn_decl
+        .name source=0 span=1207..1220 text="value_or_zero"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=1221..1227 text="result"
+              .ty
+                generic_app
+                  .base
+                    identifier source=0 span=1229..1235 text="Result"
+                  .args
+                    [0]
+                      identifier source=0 span=1236..1239 text="i32"
+                    [1]
+                      identifier source=0 span=1241..1247 text="String"
+        .return_type
+          identifier source=0 span=1253..1256 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    match_expr
+                      .keyword source=0 span=1270..1275 text="match"
+                      .scrutinee
+                        identifier source=0 span=1276..1282 text="result"
+                      .arms
+                        [0]
+                          match_arm
+                            .pattern
+                              call
+                                .func
+                                  identifier source=0 span=1293..1295 text="Ok"
+                                .args
+                                  [0]
+                                    identifier source=0 span=1296..1301 text="value"
+                            .guard null
+                            .body
+                              identifier source=0 span=1306..1311 text="value"
+                        [1]
+                          match_arm
+                            .pattern
+                              call
+                                .func
+                                  identifier source=0 span=1321..1324 text="Err"
+                                .args
+                                  [0]
+                                    identifier source=0 span=1325..1326 text="_"
+                            .guard null
+                            .body
+                              int_literal 0
+    [10]
+      fn_decl
+        .name source=0 span=1346..1356 text="check_void"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=1362..1365 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1372..1384 text="consume_void"
+                      .args
+                        [0]
+                          call
+                            .func
+                              identifier source=0 span=1385..1387 text="Ok"
+                            .args
+                              [0]
+                                int_literal 3
+              [1]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1396..1408 text="consume_void"
+                      .args
+                        [0]
+                          call
+                            .func
+                              identifier source=0 span=1409..1412 text="Err"
+                            .args
+                              [0]
+                                string_literal source=0 span=1413..1419 text="\"stop\""
+              [2]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1426..1438 text="consume_void"
+                      .args
+                        [0]
+                          call
+                            .func
+                              identifier source=0 span=1439..1441 text="Ok"
+                            .args
+                              [0]
+                                int_literal 4
+              [3]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        identifier source=0 span=1453..1461 text="observed"
+                      .right
+                        int_literal 7
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [4]
+                return_stmt
+                  .value
+                    int_literal 0
+    [11]
+      fn_decl
+        .name source=0 span=1499..1510 text="check_match"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=1516..1519 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=1529..1542 text="value_or_zero"
+                          .args
+                            [0]
+                              call
+                                .func
+                                  identifier source=0 span=1543..1561 text="propagate_in_match"
+                                .args
+                                  [0]
+                                    call
+                                      .func
+                                        identifier source=0 span=1562..1564 text="Ok"
+                                      .args
+                                        [0]
+                                          int_literal 2
+                                  [1]
+                                    call
+                                      .func
+                                        identifier source=0 span=1569..1571 text="Ok"
+                                      .args
+                                        [0]
+                                          int_literal 3
+                      .right
+                        int_literal 5
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 2
+                  .else_body null
+              [1]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=1602..1615 text="value_or_zero"
+                          .args
+                            [0]
+                              call
+                                .func
+                                  identifier source=0 span=1616..1634 text="propagate_in_match"
+                                .args
+                                  [0]
+                                    call
+                                      .func
+                                        identifier source=0 span=1635..1637 text="Ok"
+                                      .args
+                                        [0]
+                                          int_literal 2
+                                  [1]
+                                    call
+                                      .func
+                                        identifier source=0 span=1642..1645 text="Err"
+                                      .args
+                                        [0]
+                                          string_literal source=0 span=1646..1652 text="\"stop\""
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 3
+                  .else_body null
+              [2]
+                return_stmt
+                  .value
+                    int_literal 0
+    [12]
+      fn_decl
+        .name source=0 span=1693..1706 text="check_closure"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=1712..1715 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=1725..1738 text="value_or_zero"
+                          .args
+                            [0]
+                              call
+                                .func
+                                  identifier source=0 span=1739..1759 text="propagate_in_closure"
+                                .args
+                                  [0]
+                                    call
+                                      .func
+                                        identifier source=0 span=1760..1762 text="Ok"
+                                      .args
+                                        [0]
+                                          int_literal 5
+                      .right
+                        int_literal 6
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 4
+                  .else_body null
+              [1]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=1793..1806 text="value_or_zero"
+                          .args
+                            [0]
+                              call
+                                .func
+                                  identifier source=0 span=1807..1827 text="propagate_in_closure"
+                                .args
+                                  [0]
+                                    call
+                                      .func
+                                        identifier source=0 span=1828..1831 text="Err"
+                                      .args
+                                        [0]
+                                          string_literal source=0 span=1832..1838 text="\"stop\""
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 5
+                  .else_body null
+              [2]
+                return_stmt
+                  .value
+                    int_literal 0
+    [13]
+      fn_decl
+        .name source=0 span=1879..1890 text="check_chain"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=1896..1899 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=1909..1922 text="value_or_zero"
+                          .args
+                            [0]
+                              call
+                                .func
+                                  identifier source=0 span=1923..1941 text="propagate_in_chain"
+                                .args
+                                  [0]
+                                    bool_literal true
+                                  [1]
+                                    int_literal 6
+                      .right
+                        int_literal 6
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 6
+                  .else_body null
+              [1]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=1977..1990 text="value_or_zero"
+                          .args
+                            [0]
+                              call
+                                .func
+                                  identifier source=0 span=1991..2009 text="propagate_in_chain"
+                                .args
+                                  [0]
+                                    bool_literal true
+                                  [1]
+                                    int_literal 0
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 7
+                  .else_body null
+              [2]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=2045..2058 text="value_or_zero"
+                          .args
+                            [0]
+                              call
+                                .func
+                                  identifier source=0 span=2059..2077 text="propagate_in_chain"
+                                .args
+                                  [0]
+                                    bool_literal false
+                                  [1]
+                                    int_literal 6
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 8
+                  .else_body null
+              [3]
+                return_stmt
+                  .value
+                    int_literal 0
+    [14]
+      fn_decl
+        .name source=0 span=2126..2140 text="check_pipeline"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=2146..2149 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=2159..2172 text="value_or_zero"
+                          .args
+                            [0]
+                              call
+                                .func
+                                  identifier source=0 span=2173..2194 text="propagate_in_pipeline"
+                                .args
+                                  [0]
+                                    int_literal 7
+                      .right
+                        int_literal 8
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 9
+                  .else_body null
+              [1]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=2224..2237 text="value_or_zero"
+                          .args
+                            [0]
+                              call
+                                .func
+                                  identifier source=0 span=2238..2259 text="propagate_in_pipeline"
+                                .args
+                                  [0]
+                                    int_literal 0
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 10
+                  .else_body null
+              [2]
+                return_stmt
+                  .value
+                    int_literal 0
+    [15]
+      fn_decl
+        .name source=0 span=2302..2306 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=2312..2315 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2326..2337 text="void_status"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=2340..2350 text="check_void"
+                      .args []
+              [1]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        identifier source=0 span=2360..2371 text="void_status"
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              identifier source=0 span=2386..2397 text="void_status"
+                  .else_body null
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2408..2420 text="match_status"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=2423..2434 text="check_match"
+                      .args []
+              [3]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        identifier source=0 span=2444..2456 text="match_status"
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              identifier source=0 span=2471..2483 text="match_status"
+                  .else_body null
+              [4]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2494..2508 text="closure_status"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=2511..2524 text="check_closure"
+                      .args []
+              [5]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        identifier source=0 span=2534..2548 text="closure_status"
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              identifier source=0 span=2563..2577 text="closure_status"
+                  .else_body null
+              [6]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2588..2600 text="chain_status"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=2603..2614 text="check_chain"
+                      .args []
+              [7]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        identifier source=0 span=2624..2636 text="chain_status"
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              identifier source=0 span=2651..2663 text="chain_status"
+                  .else_body null
+              [8]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2674..2689 text="pipeline_status"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=2692..2706 text="check_pipeline"
+                      .args []
+              [9]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        identifier source=0 span=2716..2731 text="pipeline_status"
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              identifier source=0 span=2746..2761 text="pipeline_status"
+                  .else_body null
+              [10]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=2769..2774 text="print"
+                      .args
+                        [0]
+                          string_literal source=0 span=2775..2797 text="\"error propagation ok\""
+              [11]
+                return_stmt
+                  .value
+                    int_literal 0

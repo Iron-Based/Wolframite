@@ -1,0 +1,10 @@
+host stage: malformed
+host stage: empty
+host stage: select
+host stage: parse
+host stage: verify
+host stage: size
+host stage: write
+host stage: link
+host stage: linked
+wfr_abi_host ok

@@ -1,0 +1,623 @@
+wfr-ast-corpus 1
+module control_flow.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..11 text="classify"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=12..13 text="x"
+              .ty
+                identifier source=0 span=15..18 text="i32"
+        .return_type
+          identifier source=0 span=23..26 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                return_stmt
+                  .value
+                    if_expr
+                      .cond
+                        binary_op
+                          .op lt
+                          .left
+                            identifier source=0 span=43..44 text="x"
+                          .right
+                            int_literal 0
+                      .then_body
+                        block
+                          .stmts
+                            [0]
+                              expr_stmt
+                                .expr
+                                  int_literal 0
+                      .else_body
+                        if_expr
+                          .cond
+                            binary_op
+                              .op eq
+                              .left
+                                identifier source=0 span=75..76 text="x"
+                              .right
+                                int_literal 0
+                          .then_body
+                            block
+                              .stmts
+                                [0]
+                                  expr_stmt
+                                    .expr
+                                      int_literal 1
+                          .else_body
+                            block
+                              .stmts
+                                [0]
+                                  expr_stmt
+                                    .expr
+                                      int_literal 2
+    [1]
+      fn_decl
+        .name source=0 span=129..138 text="sum_up_to"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=139..140 text="n"
+              .ty
+                identifier source=0 span=142..145 text="i32"
+        .return_type
+          identifier source=0 span=150..153 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=164..169 text="total"
+                  .ty
+                    identifier source=0 span=171..174 text="i32"
+                  .init_expr
+                    int_literal 0
+              [1]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=187..188 text="i"
+                  .ty
+                    identifier source=0 span=190..193 text="i32"
+                  .init_expr
+                    int_literal 0
+              [2]
+                while_expr
+                  .label null
+                  .cond
+                    binary_op
+                      .op le
+                      .left
+                        identifier source=0 span=208..209 text="i"
+                      .right
+                        identifier source=0 span=213..214 text="n"
+                  .body
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              binary_op
+                                .op assign
+                                .left
+                                  identifier source=0 span=225..230 text="total"
+                                .right
+                                  binary_op
+                                    .op add
+                                    .left
+                                      identifier source=0 span=233..238 text="total"
+                                    .right
+                                      identifier source=0 span=241..242 text="i"
+                        [1]
+                          expr_stmt
+                            .expr
+                              binary_op
+                                .op assign
+                                .left
+                                  identifier source=0 span=251..252 text="i"
+                                .right
+                                  binary_op
+                                    .op add
+                                    .left
+                                      identifier source=0 span=255..256 text="i"
+                                    .right
+                                      int_literal 1
+              [3]
+                return_stmt
+                  .value
+                    identifier source=0 span=278..283 text="total"
+    [2]
+      fn_decl
+        .name source=0 span=290..303 text="match_control"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=309..312 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=323..324 text="i"
+                  .ty
+                    identifier source=0 span=326..329 text="i32"
+                  .init_expr
+                    int_literal 0
+              [1]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=342..347 text="total"
+                  .ty
+                    identifier source=0 span=349..352 text="i32"
+                  .init_expr
+                    int_literal 0
+              [2]
+                while_expr
+                  .label null
+                  .cond
+                    binary_op
+                      .op lt
+                      .left
+                        identifier source=0 span=367..368 text="i"
+                      .right
+                        int_literal 10
+                  .body
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              binary_op
+                                .op assign
+                                .left
+                                  identifier source=0 span=384..385 text="i"
+                                .right
+                                  binary_op
+                                    .op add
+                                    .left
+                                      identifier source=0 span=388..389 text="i"
+                                    .right
+                                      int_literal 1
+                        [1]
+                          match_expr
+                            .keyword source=0 span=402..407 text="match"
+                            .scrutinee
+                              identifier source=0 span=408..409 text="i"
+                            .arms
+                              [0]
+                                match_arm
+                                  .pattern
+                                    int_literal 3
+                                  .guard null
+                                  .body
+                                    block
+                                      .stmts
+                                        [0]
+                                          continue_stmt
+                                            .keyword source=0 span=431..439 text="continue"
+                                            .label null
+                              [1]
+                                match_arm
+                                  .pattern
+                                    int_literal 8
+                                  .guard null
+                                  .body
+                                    block
+                                      .stmts
+                                        [0]
+                                          break_stmt
+                                            .keyword source=0 span=462..467 text="break"
+                                            .label null
+                              [2]
+                                match_arm
+                                  .pattern
+                                    identifier source=0 span=483..484 text="_"
+                                  .guard null
+                                  .body
+                                    block
+                                      .stmts
+                                        [0]
+                                          expr_stmt
+                                            .expr
+                                              binary_op
+                                                .op assign
+                                                .left
+                                                  identifier source=0 span=490..495 text="total"
+                                                .right
+                                                  binary_op
+                                                    .op add
+                                                    .left
+                                                      identifier source=0 span=498..503 text="total"
+                                                    .right
+                                                      identifier source=0 span=506..507 text="i"
+              [3]
+                return_stmt
+                  .value
+                    identifier source=0 span=538..543 text="total"
+    [3]
+      fn_decl
+        .name source=0 span=550..564 text="sum_even_range"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=570..573 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=584..589 text="total"
+                  .ty
+                    identifier source=0 span=591..594 text="i32"
+                  .init_expr
+                    int_literal 0
+              [1]
+                for_range
+                  .label null
+                  .var_name source=0 span=607..608 text="i"
+                  .start
+                    int_literal 0
+                  .end
+                    int_literal 10
+                  .body
+                    block
+                      .stmts
+                        [0]
+                          if_expr
+                            .cond
+                              binary_op
+                                .op eq
+                                .left
+                                  identifier source=0 span=631..632 text="i"
+                                .right
+                                  int_literal 8
+                            .then_body
+                              block
+                                .stmts
+                                  [0]
+                                    break_stmt
+                                      .keyword source=0 span=640..645 text="break"
+                                      .label null
+                            .else_body null
+                        [1]
+                          if_expr
+                            .cond
+                              binary_op
+                                .op eq
+                                .left
+                                  binary_op
+                                    .op mod
+                                    .left
+                                      identifier source=0 span=659..660 text="i"
+                                    .right
+                                      int_literal 2
+                                .right
+                                  int_literal 1
+                            .then_body
+                              block
+                                .stmts
+                                  [0]
+                                    continue_stmt
+                                      .keyword source=0 span=672..680 text="continue"
+                                      .label null
+                            .else_body null
+                        [2]
+                          expr_stmt
+                            .expr
+                              binary_op
+                                .op assign
+                                .left
+                                  identifier source=0 span=691..696 text="total"
+                                .right
+                                  binary_op
+                                    .op add
+                                    .left
+                                      identifier source=0 span=699..704 text="total"
+                                    .right
+                                      identifier source=0 span=707..708 text="i"
+              [2]
+                return_stmt
+                  .value
+                    identifier source=0 span=726..731 text="total"
+    [4]
+      fn_decl
+        .name source=0 span=738..752 text="labeled_nested"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=758..761 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=772..777 text="total"
+                  .ty
+                    identifier source=0 span=779..782 text="i32"
+                  .init_expr
+                    int_literal 0
+              [1]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=795..796 text="i"
+                  .ty
+                    identifier source=0 span=798..801 text="i32"
+                  .init_expr
+                    int_literal 0
+              [2]
+                while_expr
+                  .label source=0 span=810..815 text="outer"
+                  .cond
+                    binary_op
+                      .op lt
+                      .left
+                        identifier source=0 span=823..824 text="i"
+                      .right
+                        int_literal 4
+                  .body
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              binary_op
+                                .op assign
+                                .left
+                                  identifier source=0 span=839..840 text="i"
+                                .right
+                                  binary_op
+                                    .op add
+                                    .left
+                                      identifier source=0 span=843..844 text="i"
+                                    .right
+                                      int_literal 1
+                        [1]
+                          for_range
+                            .label source=0 span=857..862 text="inner"
+                            .var_name source=0 span=868..869 text="j"
+                            .start
+                              int_literal 0
+                            .end
+                              int_literal 5
+                            .body
+                              block
+                                .stmts
+                                  [0]
+                                    if_expr
+                                      .cond
+                                        binary_op
+                                          .op eq
+                                          .left
+                                            identifier source=0 span=895..896 text="i"
+                                          .right
+                                            int_literal 4
+                                      .then_body
+                                        block
+                                          .stmts
+                                            [0]
+                                              break_stmt
+                                                .keyword source=0 span=904..909 text="break"
+                                                .label source=0 span=910..915 text="outer"
+                                      .else_body null
+                                  [1]
+                                    if_expr
+                                      .cond
+                                        binary_op
+                                          .op eq
+                                          .left
+                                            identifier source=0 span=933..934 text="j"
+                                          .right
+                                            int_literal 2
+                                      .then_body
+                                        block
+                                          .stmts
+                                            [0]
+                                              continue_stmt
+                                                .keyword source=0 span=942..950 text="continue"
+                                                .label source=0 span=951..956 text="inner"
+                                      .else_body null
+                                  [2]
+                                    if_expr
+                                      .cond
+                                        binary_op
+                                          .op eq
+                                          .left
+                                            identifier source=0 span=974..975 text="j"
+                                          .right
+                                            int_literal 3
+                                      .then_body
+                                        block
+                                          .stmts
+                                            [0]
+                                              continue_stmt
+                                                .keyword source=0 span=983..991 text="continue"
+                                                .label source=0 span=992..997 text="outer"
+                                      .else_body null
+                                  [3]
+                                    expr_stmt
+                                      .expr
+                                        binary_op
+                                          .op assign
+                                          .left
+                                            identifier source=0 span=1012..1017 text="total"
+                                          .right
+                                            binary_op
+                                              .op add
+                                              .left
+                                                identifier source=0 span=1020..1025 text="total"
+                                              .right
+                                                int_literal 1
+              [3]
+                return_stmt
+                  .value
+                    identifier source=0 span=1057..1062 text="total"
+    [5]
+      fn_decl
+        .name source=0 span=1069..1073 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=1079..1082 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=1093..1099 text="result"
+                  .ty
+                    identifier source=0 span=1101..1104 text="i32"
+                  .init_expr
+                    int_literal 0
+              [1]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        identifier source=0 span=1113..1119 text="result"
+                      .right
+                        binary_op
+                          .op add
+                          .left
+                            identifier source=0 span=1122..1128 text="result"
+                          .right
+                            call
+                              .func
+                                identifier source=0 span=1131..1139 text="classify"
+                              .args
+                                [0]
+                                  unary_op
+                                    .op neg
+                                    .operand
+                                      int_literal 1
+              [2]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        identifier source=0 span=1148..1154 text="result"
+                      .right
+                        binary_op
+                          .op add
+                          .left
+                            identifier source=0 span=1157..1163 text="result"
+                          .right
+                            call
+                              .func
+                                identifier source=0 span=1166..1174 text="classify"
+                              .args
+                                [0]
+                                  int_literal 0
+              [3]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        identifier source=0 span=1182..1188 text="result"
+                      .right
+                        binary_op
+                          .op add
+                          .left
+                            identifier source=0 span=1191..1197 text="result"
+                          .right
+                            call
+                              .func
+                                identifier source=0 span=1200..1208 text="classify"
+                              .args
+                                [0]
+                                  int_literal 5
+              [4]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        identifier source=0 span=1216..1222 text="result"
+                      .right
+                        binary_op
+                          .op add
+                          .left
+                            identifier source=0 span=1225..1231 text="result"
+                          .right
+                            call
+                              .func
+                                identifier source=0 span=1234..1243 text="sum_up_to"
+                              .args
+                                [0]
+                                  int_literal 3
+              [5]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        identifier source=0 span=1251..1257 text="result"
+                      .right
+                        binary_op
+                          .op add
+                          .left
+                            identifier source=0 span=1260..1266 text="result"
+                          .right
+                            call
+                              .func
+                                identifier source=0 span=1269..1282 text="match_control"
+                              .args []
+              [6]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        identifier source=0 span=1289..1295 text="result"
+                      .right
+                        binary_op
+                          .op add
+                          .left
+                            identifier source=0 span=1298..1304 text="result"
+                          .right
+                            call
+                              .func
+                                identifier source=0 span=1307..1321 text="sum_even_range"
+                              .args []
+              [7]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        identifier source=0 span=1328..1334 text="result"
+                      .right
+                        binary_op
+                          .op add
+                          .left
+                            identifier source=0 span=1337..1343 text="result"
+                          .right
+                            call
+                              .func
+                                identifier source=0 span=1346..1360 text="labeled_nested"
+                              .args []
+              [8]
+                return_stmt
+                  .value
+                    identifier source=0 span=1374..1380 text="result"

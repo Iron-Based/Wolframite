@@ -1,0 +1,5 @@
+wfr-symbols 1
+function __wfr_m0_castExamples
+global __wfr_m0_narrow
+global __wfr_m0_ratio
+global __wfr_m0_whole

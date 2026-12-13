@@ -1,0 +1,8 @@
+wfr-symbols 1
+global __wfr_m0_$str_0
+global __wfr_m0_$str_1
+global __wfr_m0_$str_2
+global __wfr_m0_$str_3
+global __wfr_m0_$str_4
+global __wfr_m0_$str_5
+global __wfr_m0_link

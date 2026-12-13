@@ -1,0 +1,4 @@
+wfr-symbols 1
+extern wfr_std_memcpy
+function __wfr_m0_advance
+function __wfr_m0_pointerExample
