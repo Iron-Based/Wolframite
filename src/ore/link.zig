@@ -301,16 +301,16 @@ fn linkObjectFiles(
     var archive_paths: std.ArrayList([]const u8) = .empty;
     defer archive_paths.deinit(gpa);
 
-    const wfr_std_lib = try findWfrStdLib(io, gpa, target);
-    defer gpa.free(wfr_std_lib);
-    archive_paths.append(gpa, wfr_std_lib) catch return error.LinkFailed;
-
     var host_lib: ?[]u8 = null;
     defer if (host_lib) |path| gpa.free(path);
     if (try objectsUseWfrAbiHost(io, gpa, object_paths)) {
         host_lib = try findWfrAbiHostLib(io, gpa, target);
-        archive_paths.append(gpa, host_lib.?) catch return error.LinkFailed;
     }
+
+    const wfr_std_lib = try findWfrStdLib(io, gpa, target);
+    defer gpa.free(wfr_std_lib);
+    archive_paths.append(gpa, wfr_std_lib) catch return error.LinkFailed;
+    if (host_lib) |path| archive_paths.append(gpa, path) catch return error.LinkFailed;
 
     var opts = ferro.defaultLinkOptions(target);
     opts.dump = dump_image;
