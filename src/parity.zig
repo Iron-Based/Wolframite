@@ -112,7 +112,9 @@ const negative_entries = [_][]const u8{
     "import_cycle.wfr",
     "invalid_byte.wfr",
     "non_exhaustive_match.wfr",
+    "truncated_escape.wfr",
     "truncated_input.wfr",
+    "unterminated_comment.wfr",
     "unterminated_string.wfr",
 };
 

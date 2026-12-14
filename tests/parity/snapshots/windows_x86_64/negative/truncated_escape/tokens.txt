@@ -1,0 +1,3 @@
+wfr-tokens 1
+module truncated_escape.wfr
+lexer-error UnterminatedString offset=29 line=2 col=11

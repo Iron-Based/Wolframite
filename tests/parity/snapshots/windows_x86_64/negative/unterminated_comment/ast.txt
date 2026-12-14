@@ -1,0 +1,3 @@
+wfr-ast-corpus 1
+module unterminated_comment.wfr
+unavailable lexer-error UnterminatedBlockComment

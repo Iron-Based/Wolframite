@@ -105,5 +105,7 @@ tests/parity/corpus/import_cycle.wfr|tests/parity/snapshots/windows_x86_64/negat
 tests/parity/corpus/import_cycle_other.wfr|tests/parity/snapshots/windows_x86_64/negative/import_cycle/tokens.txt|import_cycle_other.wfr
 tests/parity/corpus/invalid_byte.wfr|tests/parity/snapshots/windows_x86_64/negative/invalid_byte/tokens.txt|invalid_byte.wfr
 tests/parity/corpus/non_exhaustive_match.wfr|tests/parity/snapshots/windows_x86_64/negative/non_exhaustive_match/tokens.txt|non_exhaustive_match.wfr
+tests/parity/corpus/truncated_escape.wfr|tests/parity/snapshots/windows_x86_64/negative/truncated_escape/tokens.txt|truncated_escape.wfr
 tests/parity/corpus/truncated_input.wfr|tests/parity/snapshots/windows_x86_64/negative/truncated_input/tokens.txt|truncated_input.wfr
+tests/parity/corpus/unterminated_comment.wfr|tests/parity/snapshots/windows_x86_64/negative/unterminated_comment/tokens.txt|unterminated_comment.wfr
 tests/parity/corpus/unterminated_string.wfr|tests/parity/snapshots/windows_x86_64/negative/unterminated_string/tokens.txt|unterminated_string.wfr

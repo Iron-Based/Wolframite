@@ -88,6 +88,10 @@ fn check_row(
     let actual_bytes = mem.raw_slice[u8](actual.data, actual.len)
     if !string_eq(actual_bytes, expected) {
         print("token parity: mismatch in " + source_path)
+        print("token parity: expected section:")
+        print(expected)
+        print("token parity: actual section:")
+        print(actual_bytes)
         return false
     }
     return true
@@ -141,8 +145,8 @@ test "token stream parity over the complete corpus" {
             }
             count += 1 as usize
         }
-        assert(count == 109)
-        print("token parity: 109 modules passed")
+        assert(count == 111)
+        print("token parity: 111 modules passed")
     }
     assert(mem.allocation_count() == baseline)
 }

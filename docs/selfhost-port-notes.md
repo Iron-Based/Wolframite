@@ -244,8 +244,20 @@ zig build ore -- test compiler/wfr/token_parity.wfr
 The first command generates the documentation-fence sources used by the check.
 `compiler/wfr/token_parity.manifest` then maps every source module in the
 example, negative, and documentation corpora to its checked-in `tokens.txt`
-section. The Wolframite dump must match all 109 sections byte-for-byte, and the
-test checks that its ambient region releases all corpus allocations.
+section. The Wolframite dump must match all 111 sections byte-for-byte, and the
+test checks that its ambient region releases all corpus allocations. Focused
+scanner tests cover EOF spans after every line-ending and trailing-construct
+family, arbitrary escaped bytes, escaped newlines, NUL and non-ASCII bytes,
+truncated token families, and exact error locations. On mismatch, the check
+prints both complete snapshot sections.
+
+The lexer performance smoke is the direct `wfr-bin/token_parity.exe` run after
+the test build. On 2026-12-14, five Windows x86_64 debug runs on an AMD Ryzen 5
+5625U processed 115,280 source bytes in 0.639–1.048 seconds wall-clock (median
+0.939 seconds). This includes process startup, file I/O, snapshot comparison,
+and all scanner unit tests, so it is a conservative bound on corpus lexing. The
+recorded reference-host budget is **2.0 seconds**; exceeding it requires
+investigation before the lexer performance gate is considered green.
 
 ### 4.2 Explicit baseline divergences
 
@@ -356,9 +368,10 @@ noted. Multi-file programs list their entry and imported modules.
 
 `tests/parity/corpus/` contains `bad_cast.wfr`, `bad_escape.wfr`,
 `definite_init.wfr`, `import_cycle.wfr` (+ `import_cycle_other.wfr`),
-`invalid_byte.wfr`, `non_exhaustive_match.wfr`, `truncated_input.wfr`, and
-`unterminated_string.wfr`. Every case except `non_exhaustive_match.wfr` uses
-H1–H3 and must reject deterministically. `non_exhaustive_match.wfr` is deliberately an
-accepted H1–H7 case: exhaustiveness failure is a runtime trap in the current
-seed, not a compile-time rejection. `import_cycle_other.wfr` is support, not a
-separate corpus entry.
+`invalid_byte.wfr`, `non_exhaustive_match.wfr`, `truncated_escape.wfr`,
+`truncated_input.wfr`, `unterminated_comment.wfr`, and `unterminated_string.wfr`.
+Every case except `non_exhaustive_match.wfr` uses H1–H3 and must reject
+deterministically. `non_exhaustive_match.wfr` is deliberately an accepted H1–H7
+case: exhaustiveness failure is a runtime trap in the current seed, not a
+compile-time rejection. `import_cycle_other.wfr` is support, not a separate
+corpus entry.

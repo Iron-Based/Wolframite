@@ -550,14 +550,15 @@ fn dump_module(
                 i += 1 as usize
             }
         },
-        Err(UnterminatedString) => {
-            { let _ = dump_error(out, "UnterminatedString", lexer.error_start, lexer.error_line, lexer.error_col)? }
-        },
-        Err(UnterminatedBlockComment) => {
-            { let _ = dump_error(out, "UnterminatedBlockComment", lexer.error_start, lexer.error_line, lexer.error_col)? }
-        },
-        Err(OutOfMemory) => {
-            { let _ = dump_error(out, "OutOfMemory", lexer.error_start, lexer.error_line, lexer.error_col)? }
+        Err(_) => {
+            if diagnostics_out.len > 0 {
+                let item = list.get(&diagnostics_out, diagnostics_out.len - 1 as usize)
+                mut code: String = ""
+                { diagnostics.code_text(&item, &mut code) }
+                { let _ = dump_error(out, code, item.span_start, item.span_line, item.span_col)? }
+            } else {
+                { let _ = dump_error(out, "OutOfMemory", lexer.error_start, lexer.error_line, lexer.error_col)? }
+            }
         },
     }
     return Ok(out.len)
@@ -567,6 +568,34 @@ fn assert_token(items: &list.List[token.Token], source: String, index: usize, na
     let item = list.get(items, index)
     assert(string_eq(token.tag_name_of(item), name))
     assert(string_eq(token.lexeme(&item, source), text))
+}
+
+fn assert_eof(source: String, start: u32, line: u32, col: u32) {
+    mut items = list.new[token.Token]()
+    mut diagnostics_out = diagnostics.new()
+    let result = { tokenize(source, &mut items, &mut diagnostics_out) }
+    assert(match result { Ok(_) => true, Err(_) => false })
+    assert(diagnostics_out.len == 0)
+    assert(items.len > 0)
+    let item = list.get(&items, items.len - 1 as usize)
+    assert(string_eq(token.tag_name_of(item), "eof"))
+    assert(item.start == start && item.len == 0)
+    assert(item.line == line && item.col == col)
+    assert(string_eq(token.lexeme(&item, source), ""))
+}
+
+fn assert_lex_failure(source: String, code: String, start: u32, line: u32, col: u32) {
+    mut items = list.new[token.Token]()
+    mut diagnostics_out = diagnostics.new()
+    let result = { tokenize(source, &mut items, &mut diagnostics_out) }
+    assert(match result { Err(_) => true, Ok(_) => false })
+    assert(diagnostics_out.len == 1)
+    let item = list.get(&diagnostics_out, 0 as usize)
+    mut actual_code: String = ""
+    { diagnostics.code_text(&item, &mut actual_code) }
+    assert(string_eq(actual_code, code))
+    assert(item.span_start == start && item.span_len == 0)
+    assert(item.span_line == line && item.span_col == col)
 }
 
 test "empty input emits only EOF" {
@@ -743,6 +772,138 @@ test "unterminated literals and comments produce diagnostics" {
     }
 }
 
+test "EOF spans cover every line ending and trailing construct" {
+    region work {
+        assert_eof("a", 1, 1, 2)
+        assert_eof("a\n", 2, 2, 1)
+        assert_eof("a\r", 2, 1, 3)
+        assert_eof("a\r\n", 3, 2, 1)
+        assert_eof("//", 2, 1, 3)
+        assert_eof("/**/", 4, 1, 5)
+        assert_eof("\"\"", 2, 1, 3)
+        assert_eof("'x'", 3, 1, 4)
+        assert_eof("&mut", 4, 1, 5)
+    }
+}
+
+test "bad escapes and escaped newlines mirror seed scanning" {
+    region work {
+        // Escape validation is a later-pass concern. The scanner consumes one
+        // escaped byte, even when that byte is not a recognized escape or is LF.
+        let bad_escape = "'\\x'"
+        mut bad_items = list.new[token.Token]()
+        mut bad_diagnostics = diagnostics.new()
+        let bad_result = { tokenize(bad_escape, &mut bad_items, &mut bad_diagnostics) }
+        assert(match bad_result { Ok(n) => n == 2, Err(_) => false })
+        assert(bad_diagnostics.len == 0)
+        assert_token(&bad_items, bad_escape, 0 as usize, "char_literal", "'\\x'")
+
+        let escaped_newline = "\"a\\\nb\""
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let result = { tokenize(escaped_newline, &mut items, &mut diagnostics_out) }
+        assert(match result { Ok(n) => n == 2, Err(_) => false })
+        assert(diagnostics_out.len == 0)
+        assert_token(&items, escaped_newline, 0 as usize, "string_literal", escaped_newline)
+        let literal = list.get(&items, 0 as usize)
+        assert(literal.start == 0 && literal.len == 6 && literal.line == 1 && literal.col == 1)
+        let eof = list.get(&items, 1 as usize)
+        assert(eof.start == 6 && eof.len == 0 && eof.line == 2 && eof.col == 3)
+    }
+}
+
+test "invalid and non-ASCII bytes are never reinterpreted as Unicode" {
+    region work {
+        mut raw = string_builder.new()
+        { let _ = string_builder.append_byte(&mut raw, 'a') }
+        { let _ = string_builder.append_byte(&mut raw, 0x00) }
+        { let _ = string_builder.append_byte(&mut raw, 0x7f) }
+        { let _ = string_builder.append_byte(&mut raw, 0x80) }
+        { let _ = string_builder.append_byte(&mut raw, 0xff) }
+        { let _ = string_builder.append_byte(&mut raw, '\n') }
+        let source = string_builder.to_string(&raw)
+
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let result = { tokenize(source, &mut items, &mut diagnostics_out) }
+        assert(match result { Ok(n) => n == 7, Err(_) => false })
+        assert(diagnostics_out.len == 0)
+        assert_token(&items, source, 0 as usize, "identifier", "a")
+        mut i: usize = 1
+        while i < 5 {
+            let item = list.get(&items, i)
+            assert(string_eq(token.tag_name_of(item), "invalid"))
+            assert(item.start == i as u32 && item.len == 1)
+            assert(item.line == 1 && item.col == (i + 1 as usize) as u32)
+            i += 1 as usize
+        }
+        assert_token(&items, source, 5 as usize, "newline", "\n")
+        let eof = list.get(&items, 6 as usize)
+        assert(eof.start == 6 && eof.len == 0 && eof.line == 2 && eof.col == 1)
+    }
+}
+
+test "quoted non-ASCII bytes retain byte spans and columns" {
+    region work {
+        mut raw = string_builder.new()
+        { let _ = string_builder.append_byte(&mut raw, '"') }
+        { let _ = string_builder.append_byte(&mut raw, 'a') }
+        { let _ = string_builder.append_byte(&mut raw, 0xc3) }
+        { let _ = string_builder.append_byte(&mut raw, 0xa9) }
+        { let _ = string_builder.append_byte(&mut raw, 'b') }
+        { let _ = string_builder.append_byte(&mut raw, '"') }
+        { let _ = string_builder.append(&mut raw, " next") }
+        let source = string_builder.to_string(&raw)
+
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let result = { tokenize(source, &mut items, &mut diagnostics_out) }
+        assert(match result { Ok(n) => n == 3, Err(_) => false })
+        let literal = list.get(&items, 0 as usize)
+        assert(string_eq(token.tag_name_of(literal), "string_literal"))
+        assert(literal.start == 0 && literal.len == 6 && literal.line == 1 && literal.col == 1)
+        assert_token(&items, source, 1 as usize, "identifier", "next")
+        let identifier = list.get(&items, 1 as usize)
+        assert(identifier.start == 7 && identifier.len == 4 && identifier.line == 1 && identifier.col == 8)
+        let eof = list.get(&items, 2 as usize)
+        assert(eof.start == 11 && eof.line == 1 && eof.col == 12)
+    }
+}
+
+test "truncated valid token families terminate at EOF" {
+    region work {
+        let source = "0x 0b 0o 1e+ &mu . //"
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let result = { tokenize(source, &mut items, &mut diagnostics_out) }
+        assert(match result { Ok(n) => n == 8, Err(_) => false })
+        assert(diagnostics_out.len == 0)
+        assert_token(&items, source, 0 as usize, "int_literal", "0x")
+        assert_token(&items, source, 1 as usize, "int_literal", "0b")
+        assert_token(&items, source, 2 as usize, "int_literal", "0o")
+        assert_token(&items, source, 3 as usize, "float_literal", "1e+")
+        assert_token(&items, source, 4 as usize, "amp", "&")
+        assert_token(&items, source, 5 as usize, "identifier", "mu")
+        assert_token(&items, source, 6 as usize, "dot", ".")
+        let eof = list.get(&items, 7 as usize)
+        assert(eof.start == 21 && eof.len == 0 && eof.line == 1 && eof.col == 22)
+    }
+}
+
+test "truncated errors terminate with precise diagnostics" {
+    region work {
+        assert_lex_failure("\"", "UnterminatedString", 0, 1, 1)
+        assert_lex_failure("'\\", "UnterminatedString", 0, 1, 1)
+        assert_lex_failure("\"abc\\", "UnterminatedString", 0, 1, 1)
+        assert_lex_failure("\"line\n", "UnterminatedString", 0, 1, 1)
+        assert_lex_failure("fn x\n  \"bad", "UnterminatedString", 7, 2, 3)
+        assert_lex_failure("/*", "UnterminatedBlockComment", 0, 1, 1)
+        assert_lex_failure("/* outer /* inner", "UnterminatedBlockComment", 0, 1, 1)
+        assert_lex_failure("\r\n/*", "UnterminatedBlockComment", 2, 2, 1)
+        assert_lex_failure("\r/*", "UnterminatedBlockComment", 1, 1, 2)
+    }
+}
+
 test "canonical dump quotes bytes and reports lexer errors" {
     region work {
         mut out = string_builder.new()
@@ -756,5 +917,10 @@ test "canonical dump quotes bytes and reports lexer errors" {
         { let _ = dump_module("bad.wfr", "\"bad", &mut error_out) }
         let error_text = string_builder.to_string(&error_out)
         assert(string_eq(error_text, "module bad.wfr\nlexer-error UnterminatedString offset=0 line=1 col=1\n"))
+
+        mut comment_out = string_builder.new()
+        { let _ = dump_module("comment.wfr", "/* bad", &mut comment_out) }
+        let comment_text = string_builder.to_string(&comment_out)
+        assert(string_eq(comment_text, "module comment.wfr\nlexer-error UnterminatedBlockComment offset=0 line=1 col=1\n"))
     }
 }
