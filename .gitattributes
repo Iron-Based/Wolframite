@@ -4,7 +4,12 @@
 # Rust is Wolframite.
 *.wfr linguist-language=Rust
 
-# Corpus snapshots require identical source bytes on every host.
+# Corpus inputs require identical source bytes on every host.
 *.wfr text eol=lf
 *.wfir text eol=lf
 *.md text eol=lf
+examples/bootstrap/golden.in text eol=lf
+examples/bootstrap/golden.out text eol=lf
+
+# Snapshot artifacts are compared byte-for-byte, including their line endings.
+tests/parity/snapshots/** -text

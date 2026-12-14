@@ -1,6 +1,7 @@
 # Zig ignore
 .zig-cache/
 zig-out/
+zig-out-linux/
 *.o
 
 # Wolframite ignore
@@ -10,7 +11,6 @@ wfr-bin/
 *.ir
 *.obj
 *.exe
-zig-out-linux/
 
 # Differential object baselines are intentional source-controlled artifacts.
 !tests/parity/snapshots/**/*.o
