@@ -52,6 +52,17 @@ fn get[T](list: &List[T], index: usize) -> T {
     return read_at[T](list.data, index)
 }
 
+// Copy into caller-owned storage without a by-value aggregate return.
+fn read_into[T](list: &List[T], index: usize, out: &mut T) {
+    if index >= list.len { unreachable }
+    let n = @sizeOf(T) as usize
+    if n != 0 {
+        let src = list.data + index * n
+        let dst = unsafe { (out as usize) }
+        if !mem.copy_bytes(dst, src, n) { unreachable }
+    }
+}
+
 fn set[T](list: &mut List[T], index: usize, value: T) {
     if index >= list.len { unreachable }
     write_at[T](list.data, index, value)
@@ -107,6 +118,27 @@ fn append[T](list: &mut List[T], value: T) -> Result[usize, AllocError] {
     }
     let index = list.len
     write_at[T](list.data, index, value)
+    list.len = index + 1 as usize
+    return Ok(index)
+}
+
+// Append one element from a live raw address. This avoids passing a large
+// value through several aggregate parameters; the caller keeps it alive for
+// the synchronous copy.
+fn append_raw[T](list: &mut List[T], value_addr: usize) -> Result[usize, AllocError] {
+    let needed = list.len + 1 as usize
+    if list.capacity < needed {
+        let grown = grow(list, needed)
+        match grown {
+            Ok(_) => {},
+            Err(e) => { return Err(e) },
+        }
+    }
+    let index = list.len
+    let n = @sizeOf(T) as usize
+    if n != 0 && !mem.copy_bytes(list.data + index * n, value_addr, n) {
+        return Err(OutOfMemory)
+    }
     list.len = index + 1 as usize
     return Ok(index)
 }

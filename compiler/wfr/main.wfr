@@ -8,6 +8,9 @@
 // The lib imports below pull the shared core into the program's import graph
 // (and thereby into `ore test` runs against this entry).
 
+import lexer
+import token
+import lib::diagnostics
 import lib::fs
 import lib::intern
 import lib::list

@@ -1,0 +1,148 @@
+// Corpus-level token parity against the checked-in H1 snapshots.
+//
+// Each manifest row is source-path|snapshot-path|module-name. Documentation
+// sources are produced by the seed parity command before this test runs. Token
+// dumps are target-independent, so one checked-in snapshot family is sufficient.
+
+import lexer
+import lib::fs
+import lib::list
+import lib::mem
+import lib::string_builder
+import lib::text
+
+fn eq_byte(a: u8, b: u8) -> bool {
+    return text.eq_u8(a, b)
+}
+
+fn snapshot_section(snapshot: String, header: String, out: &mut String) -> bool {
+    let found = text.index_of(snapshot, header, eq_byte)
+    mut start: usize = 0
+    match found {
+        Some(index) => { start = index },
+        None => { return false },
+    }
+
+    let content_start = start + header.len as usize
+    let snapshot_len = snapshot.len as usize
+    let remaining = snapshot[content_start..snapshot_len]
+    let next = text.index_of(remaining, "\nmodule ", eq_byte)
+    mut finish = snapshot_len
+    match next {
+        Some(index) => { finish = content_start + index + 1 as usize },
+        None => {},
+    }
+    out.* = snapshot[start..finish]
+    return true
+}
+
+fn check_row(
+    source_path: String,
+    snapshot_path: String,
+    module_name: String,
+    actual: &mut list.List[u8],
+    header_buffer: &mut list.List[u8],
+) -> bool {
+    { string_builder.clear(actual) }
+    { string_builder.clear(header_buffer) }
+
+    {
+        let result = string_builder.append(header_buffer, "module ")
+        if match result { Ok(_) => false, Err(_) => true } { return false }
+    }
+    {
+        let result = string_builder.append(header_buffer, module_name)
+        if match result { Ok(_) => false, Err(_) => true } { return false }
+    }
+    {
+        let result = string_builder.append_byte(header_buffer, '\n')
+        if match result { Ok(_) => false, Err(_) => true } { return false }
+    }
+
+    mut source: []u8 = mem.raw_slice[u8](0, 0)
+    let source_read = { fs.slurp_file(source_path, &mut source) }
+    if match source_read { Ok(_) => false, Err(_) => true } {
+        print("token parity: cannot read " + source_path)
+        return false
+    }
+
+    mut snapshot: []u8 = mem.raw_slice[u8](0, 0)
+    let snapshot_read = { fs.slurp_file(snapshot_path, &mut snapshot) }
+    if match snapshot_read { Ok(_) => false, Err(_) => true } {
+        print("token parity: cannot read " + snapshot_path)
+        return false
+    }
+
+    let dump_result = { lexer.dump_module(module_name, source, actual) }
+    if match dump_result { Ok(_) => false, Err(_) => true } {
+        print("token parity: cannot build dump for " + source_path)
+        return false
+    }
+
+    let header = mem.raw_slice[u8](header_buffer.data, header_buffer.len)
+    mut expected: String = ""
+    if !snapshot_section(snapshot, header, &mut expected) {
+        print("token parity: missing snapshot section for " + source_path)
+        return false
+    }
+    let actual_bytes = mem.raw_slice[u8](actual.data, actual.len)
+    if !string_eq(actual_bytes, expected) {
+        print("token parity: mismatch in " + source_path)
+        return false
+    }
+    return true
+}
+
+test "token stream parity over the complete corpus" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut manifest: []u8 = mem.raw_slice[u8](0, 0)
+        let manifest_read = { fs.slurp_file("compiler/wfr/token_parity.manifest", &mut manifest) }
+        assert(match manifest_read { Ok(_) => true, Err(_) => false })
+
+        mut actual = string_builder.new()
+        mut header_buffer = string_builder.new()
+        let manifest_len = manifest.len as usize
+        mut cursor: usize = 0
+        mut count: usize = 0
+
+        while cursor < manifest_len {
+            let line_start = cursor
+            while cursor < manifest_len && manifest[cursor] != '\n' {
+                cursor += 1 as usize
+            }
+            mut line_end = cursor
+            if line_end > line_start && manifest[line_end - 1 as usize] == '\r' {
+                line_end -= 1 as usize
+            }
+            if cursor < manifest_len { cursor += 1 as usize }
+            if line_end == line_start { continue }
+
+            mut first_separator = line_start
+            while first_separator < line_end && manifest[first_separator] != '|' {
+                first_separator += 1 as usize
+            }
+            assert(first_separator < line_end)
+            mut second_separator = first_separator + 1 as usize
+            while second_separator < line_end && manifest[second_separator] != '|' {
+                second_separator += 1 as usize
+            }
+            assert(second_separator < line_end)
+
+            let snapshot_start = first_separator + 1 as usize
+            let module_start = second_separator + 1 as usize
+            let source_path = manifest[line_start..first_separator]
+            let snapshot_path = manifest[snapshot_start..second_separator]
+            let module_name = manifest[module_start..line_end]
+            let ok = { check_row(source_path, snapshot_path, module_name, &mut actual, &mut header_buffer) }
+            if !ok {
+                assert(false)
+                return
+            }
+            count += 1 as usize
+        }
+        assert(count == 109)
+        print("token parity: 109 modules passed")
+    }
+    assert(mem.allocation_count() == baseline)
+}

@@ -1,0 +1,280 @@
+// Shared source locations and diagnostics for every frontend pass.
+//
+// Spans are byte-oriented and carry their 1-based starting line and column.
+// Stored records are flat scalar data so they never retain pointers to
+// temporary enum, slice, or nested-record values. Typed accessors expose the
+// severity, phase, span, code, message, and notes to callers.
+
+import list
+import mem
+
+struct Span {
+    start: u32,
+    len: u32,
+    line: u32,
+    col: u32,
+}
+
+enum Severity { Error, Warning, Note, Info }
+enum Phase { Lexer, Parser, Semantic, Codegen }
+
+struct Text {
+    data: usize,
+    len: usize,
+}
+
+struct Diagnostic {
+    severity: u8,
+    phase: u8,
+    code_data: usize,
+    code_len: usize,
+    span_start: u32,
+    span_len: u32,
+    span_line: u32,
+    span_col: u32,
+    message_data: usize,
+    message_len: usize,
+    notes_data: usize,
+    notes_len: usize,
+    notes_capacity: usize,
+}
+
+fn span(start: u32, len: u32, line: u32, col: u32) -> Span {
+    return Span{ .start = start, .len = len, .line = line, .col = col }
+}
+
+fn end(location: Span) -> u32 {
+    return location.start + location.len
+}
+
+fn text(value: String, out: &mut Text) {
+    out.data = 0
+    out.len = value.len as usize
+    if value.len != 0 {
+        let descriptor = unsafe { (&value) as usize }
+        out.data = unsafe { (descriptor as &u64).* } as usize
+    }
+}
+
+fn text_string(value: Text, out: &mut String) {
+    out.* = mem.raw_slice[u8](value.data, value.len)
+}
+
+fn new() -> list.List[Diagnostic] {
+    return list.new[Diagnostic]()
+}
+
+fn new_notes() -> list.List[Text] {
+    return list.new[Text]()
+}
+
+fn error_severity() -> Severity { return Error }
+fn warning_severity() -> Severity { return Warning }
+fn note_severity() -> Severity { return Note }
+fn info_severity() -> Severity { return Info }
+
+fn lexer_phase() -> Phase { return Lexer }
+fn parser_phase() -> Phase { return Parser }
+fn semantic_phase() -> Phase { return Semantic }
+fn codegen_phase() -> Phase { return Codegen }
+
+fn severity_of(item: &Diagnostic) -> Severity {
+    return match item.severity {
+        0 => Error,
+        1 => Warning,
+        2 => Note,
+        _ => Info,
+    }
+}
+
+fn phase_of(item: &Diagnostic) -> Phase {
+    return match item.phase {
+        0 => Lexer,
+        1 => Parser,
+        2 => Semantic,
+        _ => Codegen,
+    }
+}
+
+fn span_of(item: &Diagnostic, out: &mut Span) {
+    out.start = item.span_start
+    out.len = item.span_len
+    out.line = item.span_line
+    out.col = item.span_col
+}
+
+fn code_text(item: &Diagnostic, out: &mut String) {
+    out.* = mem.raw_slice[u8](item.code_data, item.code_len)
+}
+
+fn message_text(item: &Diagnostic, out: &mut String) {
+    out.* = mem.raw_slice[u8](item.message_data, item.message_len)
+}
+
+fn note_count(item: &Diagnostic) -> usize {
+    return item.notes_len
+}
+
+fn note_at(item: &Diagnostic, index: usize, out: &mut Text) {
+    if index >= item.notes_len { unreachable }
+    let n = @sizeOf(Text) as usize
+    let src = item.notes_data + index * n
+    let dst = unsafe { (out as usize) }
+    if !mem.copy_bytes(dst, src, n) { unreachable }
+}
+
+fn note_text(note: Text, out: &mut String) {
+    text_string(note, out)
+}
+
+fn append_note(notes: &mut list.List[Text], note: String) -> Result[usize, list.AllocError] {
+    mut value = Text{ .data = 0, .len = 0 }
+    { text(note, &mut value) }
+    let value_addr = unsafe { (&value) as usize }
+    return list.append_raw[Text](notes, value_addr)
+}
+
+fn append_with_notes(
+    items: &mut list.List[Diagnostic],
+    severity: Severity,
+    phase: Phase,
+    code: String,
+    location: Span,
+    message: String,
+    notes: list.List[Text],
+) -> Result[usize, list.AllocError] {
+    mut code_value = Text{ .data = 0, .len = 0 }
+    mut message_value = Text{ .data = 0, .len = 0 }
+    { text(code, &mut code_value) }
+    { text(message, &mut message_value) }
+    let item = Diagnostic{
+        .severity = severity as u8,
+        .phase = phase as u8,
+        .code_data = code_value.data,
+        .code_len = code_value.len,
+        .span_start = location.start,
+        .span_len = location.len,
+        .span_line = location.line,
+        .span_col = location.col,
+        .message_data = message_value.data,
+        .message_len = message_value.len,
+        .notes_data = notes.data,
+        .notes_len = notes.len,
+        .notes_capacity = notes.capacity,
+    }
+    let item_addr = unsafe { (&item) as usize }
+    return list.append_raw[Diagnostic](items, item_addr)
+}
+
+fn append(
+    items: &mut list.List[Diagnostic],
+    severity: Severity,
+    phase: Phase,
+    code: String,
+    location: Span,
+    message: String,
+) -> Result[usize, list.AllocError] {
+    let notes = new_notes()
+    return append_with_notes(items, severity, phase, code, location, message, notes)
+}
+
+fn append_lexer_error(
+    items: &mut list.List[Diagnostic],
+    code: String,
+    location: Span,
+    message: String,
+) -> Result[usize, list.AllocError] {
+    return append(items, Error, Lexer, code, location, message)
+}
+
+fn read(items: &list.List[Diagnostic], index: usize, out: &mut Diagnostic) {
+    list.read_into(items, index, out)
+}
+
+fn has_errors(items: &list.List[Diagnostic]) -> bool {
+    mut i: usize = 0
+    while i < items.len {
+        let item = list.get(items, i)
+        if item.severity == 0 { return true }
+        i += 1 as usize
+    }
+    return false
+}
+
+fn clear(items: &mut list.List[Diagnostic]) {
+    list.clear(items)
+}
+
+test "diagnostic records code, span, message, and notes" {
+    region work {
+        mut items = new()
+        mut notes = new_notes()
+        { let _ = append_note(&mut notes, "related note") }
+        let location = span(4, 3, 2, 5)
+        {
+            let result = append_with_notes(
+                &mut items,
+                Error,
+                Lexer,
+                "ExampleError",
+                location,
+                "example diagnostic",
+                notes,
+            )
+            assert(match result { Ok(i) => i == 0, Err(_) => false })
+        }
+        assert(items.len == 1)
+        { assert(has_errors(&items)) }
+        mut item = Diagnostic{
+            .severity = 0,
+            .phase = 0,
+            .code_data = 0,
+            .code_len = 0,
+            .span_start = 0,
+            .span_len = 0,
+            .span_line = 1,
+            .span_col = 1,
+            .message_data = 0,
+            .message_len = 0,
+            .notes_data = 0,
+            .notes_len = 0,
+            .notes_capacity = 0,
+        }
+        { read(&items, 0 as usize, &mut item) }
+        assert(match severity_of(&item) { Error => true, _ => false })
+        assert(match phase_of(&item) { Lexer => true, _ => false })
+        mut code: String = ""
+        { code_text(&item, &mut code) }
+        assert(string_eq(code, "ExampleError"))
+        mut message: String = ""
+        { message_text(&item, &mut message) }
+        assert(string_eq(message, "example diagnostic"))
+        mut stored_span = span(0, 0, 1, 1)
+        span_of(&item, &mut stored_span)
+        assert(stored_span.start == 4)
+        assert(stored_span.len == 3)
+        assert(stored_span.line == 2)
+        assert(stored_span.col == 5)
+        assert(end(stored_span) == 7)
+        assert(note_count(&item) == 1)
+        mut note = Text{ .data = 0, .len = 0 }
+        note_at(&item, 0 as usize, &mut note)
+        mut note_string: String = ""
+        note_text(note, &mut note_string)
+        assert(string_eq(note_string, "related note"))
+    }
+}
+
+test "diagnostic clear removes errors and retains storage" {
+    region work {
+        mut items = new()
+        let location = span(0, 0, 1, 1)
+        { let _ = append(&mut items, Error, Parser, "First", location, "first") }
+        { let _ = append(&mut items, Warning, Semantic, "Second", location, "second") }
+        assert(items.len == 2)
+        { assert(has_errors(&items)) }
+        { clear(&mut items) }
+        assert(items.len == 0)
+        { assert(!has_errors(&items)) }
+    }
+}

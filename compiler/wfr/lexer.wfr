@@ -1,0 +1,760 @@
+// Byte-oriented Wolframite scanner.
+//
+// The caller owns region-backed token and diagnostic lists. Source positions
+// are byte offsets; only LF increments the line number, matching the canonical
+// token dump's location rules (CR and CRLF therefore retain their byte spans).
+
+import token
+import lib::diagnostics
+import lib::list
+import lib::string_builder
+
+enum LexError { UnterminatedString, UnterminatedBlockComment, OutOfMemory }
+
+struct Lexer {
+    source: String,
+    pos: u32,
+    line: u32,
+    col: u32,
+    error_start: u32,
+    error_line: u32,
+    error_col: u32,
+}
+
+fn peek(source: String, pos: u32, offset: u32) -> u8 {
+    let index = pos + offset
+    if index >= source.len as u32 { return 0 }
+    return source[index as usize]
+}
+
+fn advance(lexer: &mut Lexer) -> u8 {
+    let byte = lexer.source[lexer.pos as usize]
+    lexer.pos += 1
+    if byte == '\n' {
+        lexer.line += 1
+        lexer.col = 1
+    } else {
+        lexer.col += 1
+    }
+    return byte
+}
+
+fn advance_many(lexer: &mut Lexer, count: u32) {
+    mut i: u32 = 0
+    while i < count {
+        { let _ = advance(lexer) }
+        i += 1
+    }
+}
+
+fn is_digit(byte: u8) -> bool {
+    return byte >= '0' && byte <= '9'
+}
+
+fn is_alpha(byte: u8) -> bool {
+    return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')
+}
+
+fn is_hex(byte: u8) -> bool {
+    return is_digit(byte) || (byte >= 'a' && byte <= 'f') || (byte >= 'A' && byte <= 'F')
+}
+
+fn is_ident_char(byte: u8) -> bool {
+    return is_alpha(byte) || is_digit(byte) || byte == '_'
+}
+
+fn emit(
+    pos: u32,
+    items: &mut list.List[token.Token],
+    tag: token.TokenTag,
+    start: u32,
+    line: u32,
+    col: u32,
+) -> Result[usize, LexError] {
+    let location = diagnostics.span(start, pos - start, line, col)
+    let result = token.append(items, tag, location)
+    match result {
+        Ok(index) => { return Ok(index) },
+        Err(_) => { return Err(OutOfMemory) },
+    }
+}
+
+fn fail(
+    lexer: &mut Lexer,
+    diagnostics_out: &mut list.List[diagnostics.Diagnostic],
+    code: String,
+    message: String,
+    start: u32,
+    line: u32,
+    col: u32,
+    error: LexError,
+) -> Result[usize, LexError] {
+    lexer.error_start = start
+    lexer.error_line = line
+    lexer.error_col = col
+    let location = diagnostics.span(start, 0, line, col)
+    let result = diagnostics.append_lexer_error(diagnostics_out, code, location, message)
+    match result {
+        Ok(_) => {},
+        Err(_) => { return Err(OutOfMemory) },
+    }
+    return Err(error)
+}
+
+fn skip_line_comment(lexer: &mut Lexer) {
+    while lexer.pos < lexer.source.len as u32 && lexer.source[lexer.pos as usize] != '\n' {
+        { let _ = advance(lexer) }
+    }
+}
+
+fn skip_block_comment(
+    lexer: &mut Lexer,
+    diagnostics_out: &mut list.List[diagnostics.Diagnostic],
+) -> Result[usize, LexError] {
+    let start = lexer.pos
+    let line = lexer.line
+    let col = lexer.col
+    { advance_many(lexer, 2) }
+    mut depth: u32 = 1
+    while lexer.pos < lexer.source.len as u32 && depth > 0 {
+        let byte = lexer.source[lexer.pos as usize]
+        if byte == '/' && peek(lexer.source, lexer.pos, 1) == '*' {
+            depth += 1
+            { advance_many(lexer, 2) }
+        } else if byte == '*' && peek(lexer.source, lexer.pos, 1) == '/' {
+            depth -= 1
+            { advance_many(lexer, 2) }
+        } else {
+            { let _ = advance(lexer) }
+        }
+    }
+    if depth > 0 {
+        return fail(lexer, diagnostics_out, "UnterminatedBlockComment", "unterminated block comment", start, line, col, UnterminatedBlockComment)
+    }
+    return Ok(0 as usize)
+}
+
+fn contains_byte(source: String, start: u32, finish: u32, needle: u8) -> bool {
+    mut i = start
+    while i < finish {
+        if source[i as usize] == needle { return true }
+        i += 1
+    }
+    return false
+}
+
+fn scan_number(lexer: &mut Lexer, items: &mut list.List[token.Token]) -> Result[usize, LexError] {
+    let start = lexer.pos
+    let line = lexer.line
+    let col = lexer.col
+
+    if lexer.source[lexer.pos as usize] == '.' && lexer.pos > 0 && lexer.source[(lexer.pos - 1) as usize] == '.' {
+        { let _ = advance(lexer) }
+        return emit(lexer.pos, items, token.dot_tag(), start, line, col)
+    }
+
+    mut based = false
+    if lexer.source[lexer.pos as usize] == '0' && peek(lexer.source, lexer.pos, 1) == 'x' {
+        based = true
+        { advance_many(lexer, 2) }
+        while lexer.pos < lexer.source.len as u32 && is_hex(lexer.source[lexer.pos as usize]) {
+            { let _ = advance(lexer) }
+        }
+    } else if lexer.source[lexer.pos as usize] == '0' && peek(lexer.source, lexer.pos, 1) == 'b' {
+        based = true
+        { advance_many(lexer, 2) }
+        while lexer.pos < lexer.source.len as u32 {
+            let byte = lexer.source[lexer.pos as usize]
+            if byte != '0' && byte != '1' { break }
+            { let _ = advance(lexer) }
+        }
+    } else if lexer.source[lexer.pos as usize] == '0' && peek(lexer.source, lexer.pos, 1) == 'o' {
+        based = true
+        { advance_many(lexer, 2) }
+        while lexer.pos < lexer.source.len as u32 {
+            let byte = lexer.source[lexer.pos as usize]
+            if byte < '0' || byte > '7' { break }
+            { let _ = advance(lexer) }
+        }
+    } else {
+        while lexer.pos < lexer.source.len as u32 && is_digit(lexer.source[lexer.pos as usize]) {
+            { let _ = advance(lexer) }
+        }
+        if lexer.pos < lexer.source.len as u32 && lexer.source[lexer.pos as usize] == '.' && peek(lexer.source, lexer.pos, 1) != '.' {
+            { let _ = advance(lexer) }
+            while lexer.pos < lexer.source.len as u32 && is_digit(lexer.source[lexer.pos as usize]) {
+                { let _ = advance(lexer) }
+            }
+        }
+        if lexer.pos < lexer.source.len as u32 {
+            let byte = lexer.source[lexer.pos as usize]
+            if byte == 'e' || byte == 'E' {
+                { let _ = advance(lexer) }
+                if lexer.pos < lexer.source.len as u32 {
+                    let sign = lexer.source[lexer.pos as usize]
+                    if sign == '+' || sign == '-' { { let _ = advance(lexer) } }
+                }
+                while lexer.pos < lexer.source.len as u32 && is_digit(lexer.source[lexer.pos as usize]) {
+                    { let _ = advance(lexer) }
+                }
+            }
+        }
+    }
+
+    mut is_float = false
+    if !based {
+        is_float = contains_byte(lexer.source, start, lexer.pos, '.') || contains_byte(lexer.source, start, lexer.pos, 'e') || contains_byte(lexer.source, start, lexer.pos, 'E')
+    }
+    let tag = if is_float { token.float_literal_tag() } else { token.int_literal_tag() }
+    return emit(lexer.pos, items, tag, start, line, col)
+}
+
+fn scan_string(
+    lexer: &mut Lexer,
+    items: &mut list.List[token.Token],
+    diagnostics_out: &mut list.List[diagnostics.Diagnostic],
+    quote: u8,
+) -> Result[usize, LexError] {
+    let start = lexer.pos
+    let line = lexer.line
+    let col = lexer.col
+    { let _ = advance(lexer) }
+
+    mut closed = false
+    while lexer.pos < lexer.source.len as u32 {
+        let byte = lexer.source[lexer.pos as usize]
+        if byte == '\\' {
+            { let _ = advance(lexer) }
+            if lexer.pos < lexer.source.len as u32 { { let _ = advance(lexer) } }
+        } else if byte == quote {
+            { let _ = advance(lexer) }
+            closed = true
+            break
+        } else if byte == '\n' || byte == '\r' {
+            return fail(lexer, diagnostics_out, "UnterminatedString", "unterminated string or character literal", start, line, col, UnterminatedString)
+        } else {
+            { let _ = advance(lexer) }
+        }
+    }
+    if !closed {
+        return fail(lexer, diagnostics_out, "UnterminatedString", "unterminated string or character literal", start, line, col, UnterminatedString)
+    }
+
+    let tag = if quote == '"' { token.string_literal_tag() } else { token.char_literal_tag() }
+    return emit(lexer.pos, items, tag, start, line, col)
+}
+
+fn scan_identifier(lexer: &mut Lexer, items: &mut list.List[token.Token]) -> Result[usize, LexError] {
+    let start = lexer.pos
+    let line = lexer.line
+    let col = lexer.col
+    while lexer.pos < lexer.source.len as u32 && is_ident_char(lexer.source[lexer.pos as usize]) {
+        { let _ = advance(lexer) }
+    }
+    let source = lexer.source
+    let start_index = start as usize
+    let finish = lexer.pos as usize
+    let ident = source[start_index..finish]
+    mut tag = token.lookup_keyword(ident)
+    if ident.len == 1 && ident[0] == '_' { tag = token.underscore_tag() }
+    return emit(lexer.pos, items, tag, start, line, col)
+}
+
+fn scan_operator(lexer: &mut Lexer, items: &mut list.List[token.Token]) -> Result[usize, LexError] {
+    let start = lexer.pos
+    let line = lexer.line
+    let col = lexer.col
+    let byte = lexer.source[lexer.pos as usize]
+    mut tag = token.invalid_tag()
+    mut width: u32 = 1
+
+    if byte == '+' {
+        if peek(lexer.source, lexer.pos, 1) == '=' { width = 2; tag = token.plus_eq_tag() } else { tag = token.plus_tag() }
+    } else if byte == '-' {
+        if peek(lexer.source, lexer.pos, 1) == '>' {
+            width = 2
+            tag = token.arrow_tag()
+        } else if peek(lexer.source, lexer.pos, 1) == '=' {
+            width = 2
+            tag = token.minus_eq_tag()
+        } else {
+            tag = token.minus_tag()
+        }
+    } else if byte == '*' {
+        if peek(lexer.source, lexer.pos, 1) == '=' { width = 2; tag = token.star_eq_tag() } else { tag = token.star_tag() }
+    } else if byte == '/' {
+        if peek(lexer.source, lexer.pos, 1) == '=' { width = 2; tag = token.slash_eq_tag() } else { tag = token.slash_tag() }
+    } else if byte == '%' {
+        tag = token.percent_tag()
+    } else if byte == '&' {
+        if peek(lexer.source, lexer.pos, 1) == '&' {
+            width = 2
+            tag = token.amp_amp_tag()
+        } else if peek(lexer.source, lexer.pos, 1) == 'm' && peek(lexer.source, lexer.pos, 2) == 'u' && peek(lexer.source, lexer.pos, 3) == 't' && !is_ident_char(peek(lexer.source, lexer.pos, 4)) {
+            width = 4
+            tag = token.amp_mut_tag()
+        } else {
+            tag = token.amp_tag()
+        }
+    } else if byte == '|' {
+        if peek(lexer.source, lexer.pos, 1) == '>' {
+            width = 2
+            tag = token.pipeline_tag()
+        } else if peek(lexer.source, lexer.pos, 1) == '|' {
+            width = 2
+            tag = token.pipe_pipe_tag()
+        } else {
+            tag = token.pipe_tag()
+        }
+    } else if byte == '^' {
+        tag = token.caret_tag()
+    } else if byte == '~' {
+        tag = token.tilde_tag()
+    } else if byte == '?' {
+        tag = token.question_tag()
+    } else if byte == '@' {
+        tag = token.at_tag()
+    } else if byte == '=' {
+        if peek(lexer.source, lexer.pos, 1) == '=' {
+            width = 2
+            tag = token.eq_eq_tag()
+        } else if peek(lexer.source, lexer.pos, 1) == '>' {
+            width = 2
+            tag = token.fat_arrow_tag()
+        } else {
+            tag = token.eq_tag()
+        }
+    } else if byte == '!' {
+        if peek(lexer.source, lexer.pos, 1) == '=' { width = 2; tag = token.bang_eq_tag() } else { tag = token.bang_tag() }
+    } else if byte == '<' {
+        if peek(lexer.source, lexer.pos, 1) == '=' {
+            width = 2
+            tag = token.lt_eq_tag()
+        } else if peek(lexer.source, lexer.pos, 1) == '<' {
+            width = 2
+            tag = token.lshift_tag()
+        } else {
+            tag = token.lt_tag()
+        }
+    } else if byte == '>' {
+        if peek(lexer.source, lexer.pos, 1) == '=' {
+            width = 2
+            tag = token.gt_eq_tag()
+        } else if peek(lexer.source, lexer.pos, 1) == '>' {
+            width = 2
+            tag = token.rshift_tag()
+        } else {
+            tag = token.gt_tag()
+        }
+    } else if byte == '(' {
+        tag = token.lparen_tag()
+    } else if byte == ')' {
+        tag = token.rparen_tag()
+    } else if byte == '{' {
+        tag = token.lbrace_tag()
+    } else if byte == '}' {
+        tag = token.rbrace_tag()
+    } else if byte == '[' {
+        tag = token.lbracket_tag()
+    } else if byte == ']' {
+        tag = token.rbracket_tag()
+    } else if byte == ':' {
+        tag = token.colon_tag()
+    } else if byte == ';' {
+        tag = token.semicolon_tag()
+    } else if byte == ',' {
+        tag = token.comma_tag()
+    } else if byte == '.' {
+        tag = token.dot_tag()
+    } else if byte == '_' {
+        tag = token.underscore_tag()
+    }
+
+    { advance_many(lexer, width) }
+    return emit(lexer.pos, items, tag, start, line, col)
+}
+
+fn run(
+    lexer_addr: usize,
+    items: &mut list.List[token.Token],
+    diagnostics_out: &mut list.List[diagnostics.Diagnostic],
+) -> Result[usize, LexError] {
+    // The caller keeps the Lexer alive for this synchronous scan. Passing its
+    // address avoids tying the result's origin to a local stack record.
+    let lexer = unsafe { lexer_addr as &mut Lexer }
+    scan: while lexer.pos < lexer.source.len as u32 {
+        let byte = lexer.source[lexer.pos as usize]
+
+        if byte == '\n' || byte == '\r' {
+            let start = lexer.pos
+            let line = lexer.line
+            let col = lexer.col
+            { let _ = advance(lexer) }
+            if byte == '\r' && lexer.pos < lexer.source.len as u32 && lexer.source[lexer.pos as usize] == '\n' {
+                { let _ = advance(lexer) }
+            }
+            { let _ = emit(lexer.pos, items, token.newline_tag(), start, line, col)? }
+            continue scan
+        }
+
+        if byte == ' ' || byte == '\t' {
+            { let _ = advance(lexer) }
+            continue scan
+        }
+
+        if byte == '/' && peek(lexer.source, lexer.pos, 1) == '/' {
+            { skip_line_comment(lexer) }
+            continue scan
+        }
+
+        if byte == '/' && peek(lexer.source, lexer.pos, 1) == '*' {
+            { let _ = skip_block_comment(lexer, diagnostics_out)? }
+            continue scan
+        }
+
+        if is_digit(byte) || (byte == '.' && is_digit(peek(lexer.source, lexer.pos, 1))) {
+            { let _ = scan_number(lexer, items)? }
+            continue scan
+        }
+
+        if byte == '"' || byte == '\'' {
+            { let _ = scan_string(lexer, items, diagnostics_out, byte)? }
+            continue scan
+        }
+
+        if is_alpha(byte) || byte == '_' {
+            { let _ = scan_identifier(lexer, items)? }
+            continue scan
+        }
+
+        { let _ = scan_operator(lexer, items)? }
+    }
+
+    let eof_index = emit(lexer.pos, items, token.eof_tag(), lexer.pos, lexer.line, lexer.col)
+    match eof_index {
+        Ok(_) => { return Ok(items.len) },
+        Err(error) => { return Err(error) },
+    }
+}
+
+fn tokenize(
+    source: String,
+    items: &mut list.List[token.Token],
+    diagnostics_out: &mut list.List[diagnostics.Diagnostic],
+) -> Result[usize, LexError] {
+    mut lexer = Lexer{
+        .source = source,
+        .pos = 0,
+        .line = 1,
+        .col = 1,
+        .error_start = 0,
+        .error_line = 1,
+        .error_col = 1,
+    }
+    let lexer_addr = unsafe { (&lexer) as usize }
+    return run(lexer_addr, items, diagnostics_out)
+}
+
+fn write_quoted(out: &mut list.List[u8], value: String) -> Result[usize, string_builder.BuildError] {
+    let hex = "0123456789abcdef"
+    { let _ = string_builder.append_byte(out, '"')? }
+    for byte in value {
+        if byte == '"' {
+            { let _ = string_builder.append(out, "\\\"")? }
+        } else if byte == '\\' {
+            { let _ = string_builder.append(out, "\\\\")? }
+        } else if byte == '\n' {
+            { let _ = string_builder.append(out, "\\n")? }
+        } else if byte == '\r' {
+            { let _ = string_builder.append(out, "\\r")? }
+        } else if byte == '\t' {
+            { let _ = string_builder.append(out, "\\t")? }
+        } else if byte >= 0x20 && byte <= 126 {
+            { let _ = string_builder.append_byte(out, byte)? }
+        } else {
+            let code = byte as u32
+            let high = code / 16
+            let low = code % 16
+            { let _ = string_builder.append(out, "\\x")? }
+            { let _ = string_builder.append_byte(out, hex[high as usize])? }
+            { let _ = string_builder.append_byte(out, hex[low as usize])? }
+        }
+    }
+    { let _ = string_builder.append_byte(out, '"')? }
+    return Ok(out.len)
+}
+
+fn dump_error(
+    out: &mut list.List[u8],
+    code: String,
+    start: u32,
+    line: u32,
+    col: u32,
+) -> Result[usize, string_builder.BuildError] {
+    { let _ = string_builder.append(out, "lexer-error ")? }
+    { let _ = string_builder.append(out, code)? }
+    { let _ = string_builder.append(out, " offset=")? }
+    { let _ = string_builder.append_u64(out, start as u64)? }
+    { let _ = string_builder.append(out, " line=")? }
+    { let _ = string_builder.append_u64(out, line as u64)? }
+    { let _ = string_builder.append(out, " col=")? }
+    { let _ = string_builder.append_u64(out, col as u64)? }
+    { let _ = string_builder.append_byte(out, '\n')? }
+    return Ok(out.len)
+}
+
+fn dump_module(
+    module_name: String,
+    source: String,
+    out: &mut list.List[u8],
+) -> Result[usize, string_builder.BuildError] {
+    mut lexer = Lexer{
+        .source = source,
+        .pos = 0,
+        .line = 1,
+        .col = 1,
+        .error_start = 0,
+        .error_line = 1,
+        .error_col = 1,
+    }
+    mut items = list.new[token.Token]()
+    mut diagnostics_out = diagnostics.new()
+
+    { let _ = string_builder.append(out, "module ")? }
+    { let _ = string_builder.append(out, module_name)? }
+    { let _ = string_builder.append_byte(out, '\n')? }
+
+    let lexer_addr = unsafe { (&lexer) as usize }
+    let result = { run(lexer_addr, &mut items, &mut diagnostics_out) }
+    match result {
+        Ok(_) => {
+            mut i: usize = 0
+            while i < items.len {
+                let item = list.get(&items, i)
+                let name = { token.tag_name_from_code(item.tag) }
+                { let _ = string_builder.append(out, name)? }
+                { let _ = string_builder.append(out, " span=")? }
+                { let _ = string_builder.append_u64(out, item.start as u64)? }
+                { let _ = string_builder.append(out, "..")? }
+                { let _ = string_builder.append_u64(out, (item.start + item.len) as u64)? }
+                { let _ = string_builder.append(out, " line=")? }
+                { let _ = string_builder.append_u64(out, item.line as u64)? }
+                { let _ = string_builder.append(out, " col=")? }
+                { let _ = string_builder.append_u64(out, item.col as u64)? }
+                { let _ = string_builder.append(out, " text=")? }
+                let token_start = item.start as usize
+                let token_finish = (item.start + item.len) as usize
+                let text = source[token_start..token_finish]
+                { let _ = write_quoted(out, text)? }
+                { let _ = string_builder.append_byte(out, '\n')? }
+                i += 1 as usize
+            }
+        },
+        Err(UnterminatedString) => {
+            { let _ = dump_error(out, "UnterminatedString", lexer.error_start, lexer.error_line, lexer.error_col)? }
+        },
+        Err(UnterminatedBlockComment) => {
+            { let _ = dump_error(out, "UnterminatedBlockComment", lexer.error_start, lexer.error_line, lexer.error_col)? }
+        },
+        Err(OutOfMemory) => {
+            { let _ = dump_error(out, "OutOfMemory", lexer.error_start, lexer.error_line, lexer.error_col)? }
+        },
+    }
+    return Ok(out.len)
+}
+
+fn assert_token(items: &list.List[token.Token], source: String, index: usize, name: String, text: String) {
+    let item = list.get(items, index)
+    assert(string_eq(token.tag_name_of(item), name))
+    assert(string_eq(token.lexeme(&item, source), text))
+}
+
+test "empty input emits only EOF" {
+    region work {
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let result = { tokenize("", &mut items, &mut diagnostics_out) }
+        assert(match result { Ok(n) => n == 1, Err(_) => false })
+        assert(items.len == 1)
+        assert_token(&items, "", 0 as usize, "eof", "")
+        let item = list.get(&items, 0 as usize)
+        assert(item.line == 1 && item.col == 1 && item.start == 0 && item.len == 0)
+    }
+}
+
+test "decimal hexadecimal binary and octal integers" {
+    region work {
+        let source = "42 0 123 0xFF 0xdead 0b1010 0o755"
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let result = { tokenize(source, &mut items, &mut diagnostics_out) }
+        assert(match result { Ok(n) => n == 8, Err(_) => false })
+        mut i: usize = 0
+        while i < 7 {
+            let item = list.get(&items, i)
+            assert(string_eq(token.tag_name_of(item), "int_literal"))
+            i += 1 as usize
+        }
+        assert_token(&items, source, 3 as usize, "int_literal", "0xFF")
+        assert_token(&items, source, 4 as usize, "int_literal", "0xdead")
+        assert_token(&items, source, 5 as usize, "int_literal", "0b1010")
+        assert_token(&items, source, 6 as usize, "int_literal", "0o755")
+    }
+}
+
+test "decimal floats exponents and leading dot" {
+    region work {
+        let source = "3.14 1e10 2.5e-3 .5 0..10"
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let result = { tokenize(source, &mut items, &mut diagnostics_out) }
+        assert(match result { Ok(_) => true, Err(_) => false })
+        assert_token(&items, source, 0 as usize, "float_literal", "3.14")
+        assert_token(&items, source, 1 as usize, "float_literal", "1e10")
+        assert_token(&items, source, 2 as usize, "float_literal", "2.5e-3")
+        assert_token(&items, source, 3 as usize, "float_literal", ".5")
+        assert_token(&items, source, 4 as usize, "int_literal", "0")
+        assert_token(&items, source, 5 as usize, "dot", ".")
+        assert_token(&items, source, 6 as usize, "dot", ".")
+        assert_token(&items, source, 7 as usize, "int_literal", "10")
+    }
+}
+
+test "strings characters and escapes" {
+    region work {
+        let source = "\"hello\" 'c' \"line1\\nline2\" '\\\\' \"tab\\there\""
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let result = { tokenize(source, &mut items, &mut diagnostics_out) }
+        assert(match result { Ok(_) => true, Err(_) => false })
+        assert_token(&items, source, 0 as usize, "string_literal", "\"hello\"")
+        assert_token(&items, source, 1 as usize, "char_literal", "'c'")
+        assert_token(&items, source, 2 as usize, "string_literal", "\"line1\\nline2\"")
+        assert_token(&items, source, 3 as usize, "char_literal", "'\\\\'")
+        assert_token(&items, source, 4 as usize, "string_literal", "\"tab\\there\"")
+    }
+}
+
+test "identifiers keywords and underscore" {
+    region work {
+        let source = "fn return struct _foo _ class impl interface comptime move region unsafe test"
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let result = { tokenize(source, &mut items, &mut diagnostics_out) }
+        assert(match result { Ok(_) => true, Err(_) => false })
+        assert_token(&items, source, 0 as usize, "fn_kw", "fn")
+        assert_token(&items, source, 1 as usize, "return_kw", "return")
+        assert_token(&items, source, 2 as usize, "struct_kw", "struct")
+        assert_token(&items, source, 3 as usize, "identifier", "_foo")
+        assert_token(&items, source, 4 as usize, "underscore", "_")
+        assert_token(&items, source, 5 as usize, "identifier", "class")
+        assert_token(&items, source, 6 as usize, "identifier", "impl")
+        assert_token(&items, source, 7 as usize, "identifier", "interface")
+        assert_token(&items, source, 8 as usize, "comptime_kw", "comptime")
+        assert_token(&items, source, 9 as usize, "move_kw", "move")
+        assert_token(&items, source, 10 as usize, "region_kw", "region")
+        assert_token(&items, source, 11 as usize, "unsafe_kw", "unsafe")
+        assert_token(&items, source, 12 as usize, "test_kw", "test")
+    }
+}
+
+test "operators use maximal munch" {
+    region work {
+        let source = "+ - * / % == != < > <= >= && || << >> += -= *= /= -> => = ! & | ^ ~ ? |> @ &mut &mutx"
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let result = { tokenize(source, &mut items, &mut diagnostics_out) }
+        assert(match result { Ok(_) => true, Err(_) => false })
+        let expected = ["plus", "minus", "star", "slash", "percent", "eq_eq", "bang_eq", "lt", "gt", "lt_eq", "gt_eq", "amp_amp", "pipe_pipe", "lshift", "rshift", "plus_eq", "minus_eq", "star_eq", "slash_eq", "arrow", "fat_arrow", "eq", "bang", "amp", "pipe", "caret", "tilde", "question", "pipeline", "at", "amp_mut", "amp", "identifier"]
+        let expected_view: []String = expected[..]
+        mut i: usize = 0
+        while i < expected_view.len as usize {
+            let item = list.get(&items, i)
+            assert(string_eq(token.tag_name_of(item), expected_view[i]))
+            i += 1 as usize
+        }
+        assert_token(&items, source, 30 as usize, "amp_mut", "&mut")
+        assert_token(&items, source, 32 as usize, "identifier", "mutx")
+    }
+}
+
+test "delimiters and separators" {
+    region work {
+        let source = "( ) { } [ ] : ; , . _"
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let result = { tokenize(source, &mut items, &mut diagnostics_out) }
+        assert(match result { Ok(_) => true, Err(_) => false })
+        let expected = ["lparen", "rparen", "lbrace", "rbrace", "lbracket", "rbracket", "colon", "semicolon", "comma", "dot", "underscore"]
+        let expected_view: []String = expected[..]
+        mut i: usize = 0
+        while i < expected_view.len as usize {
+            let item = list.get(&items, i)
+            assert(string_eq(token.tag_name_of(item), expected_view[i]))
+            i += 1 as usize
+        }
+    }
+}
+
+test "line and nested block comments preserve following newlines" {
+    region work {
+        let source = "fn // comment\n/* a /* b */ c */ add"
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let result = { tokenize(source, &mut items, &mut diagnostics_out) }
+        assert(match result { Ok(n) => n == 4, Err(_) => false })
+        assert_token(&items, source, 0 as usize, "fn_kw", "fn")
+        assert_token(&items, source, 1 as usize, "newline", "\n")
+        assert_token(&items, source, 2 as usize, "identifier", "add")
+    }
+}
+
+test "CR and CRLF spans and locations match byte offsets" {
+    region work {
+        let source = "a\r\nb\rc\n"
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let result = { tokenize(source, &mut items, &mut diagnostics_out) }
+        assert(match result { Ok(_) => true, Err(_) => false })
+        let crlf = list.get(&items, 1 as usize)
+        assert(crlf.start == 1 && crlf.len == 2 && crlf.line == 1 && crlf.col == 2)
+        let b = list.get(&items, 2 as usize)
+        assert(b.line == 2 && b.col == 1)
+        let cr = list.get(&items, 3 as usize)
+        assert(cr.start == 4 && cr.len == 1 && cr.line == 2 && cr.col == 2)
+        let c = list.get(&items, 4 as usize)
+        assert(c.line == 2 && c.col == 3)
+    }
+}
+
+test "unterminated literals and comments produce diagnostics" {
+    region work {
+        mut items = list.new[token.Token]()
+        mut diagnostics_out = diagnostics.new()
+        let string_result = { tokenize("\"unterminated", &mut items, &mut diagnostics_out) }
+        assert(match string_result { Err(UnterminatedString) => true, _ => false })
+        assert(diagnostics_out.len == 1)
+
+        mut other_items = list.new[token.Token]()
+        mut other_diagnostics = diagnostics.new()
+        let comment_result = { tokenize("/* unterminated", &mut other_items, &mut other_diagnostics) }
+        assert(match comment_result { Err(UnterminatedBlockComment) => true, _ => false })
+        assert(other_diagnostics.len == 1)
+    }
+}
+
+test "canonical dump quotes bytes and reports lexer errors" {
+    region work {
+        mut out = string_builder.new()
+        let result = { dump_module("sample.wfr", "fn\n", &mut out) }
+        assert(match result { Ok(_) => true, Err(_) => false })
+        let text = string_builder.to_string(&out)
+        let expected = "module sample.wfr\nfn_kw span=0..2 line=1 col=1 text=\"fn\"\nnewline span=2..3 line=1 col=3 text=\"\\n\"\neof span=3..3 line=2 col=1 text=\"\"\n"
+        assert(string_eq(text, expected))
+
+        mut error_out = string_builder.new()
+        { let _ = dump_module("bad.wfr", "\"bad", &mut error_out) }
+        let error_text = string_builder.to_string(&error_out)
+        assert(string_eq(error_text, "module bad.wfr\nlexer-error UnterminatedString offset=0 line=1 col=1\n"))
+    }
+}

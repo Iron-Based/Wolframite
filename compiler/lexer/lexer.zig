@@ -139,14 +139,23 @@ pub const Lexer = struct {
             return;
         }
 
+        var based = false;
         if (self.source[self.pos] == '0' and self.peek(1) == 'x') {
+            based = true;
             self.pos += 2;
             while (self.pos < self.source.len and std.ascii.isHex(self.source[self.pos])) {
                 self.pos += 1;
             }
         } else if (self.source[self.pos] == '0' and self.peek(1) == 'b') {
+            based = true;
             self.pos += 2;
             while (self.pos < self.source.len and (self.source[self.pos] == '0' or self.source[self.pos] == '1')) {
+                self.pos += 1;
+            }
+        } else if (self.source[self.pos] == '0' and self.peek(1) == 'o') {
+            based = true;
+            self.pos += 2;
+            while (self.pos < self.source.len and self.source[self.pos] >= '0' and self.source[self.pos] <= '7') {
                 self.pos += 1;
             }
         } else {
@@ -172,9 +181,9 @@ pub const Lexer = struct {
             }
         }
 
-        const is_float = std.mem.indexOfScalar(u8, self.source[start..self.pos], '.') != null or
+        const is_float = !based and (std.mem.indexOfScalar(u8, self.source[start..self.pos], '.') != null or
             std.mem.indexOfScalar(u8, self.source[start..self.pos], 'e') != null or
-            std.mem.indexOfScalar(u8, self.source[start..self.pos], 'E') != null;
+            std.mem.indexOfScalar(u8, self.source[start..self.pos], 'E') != null);
 
         try self.tokens.append(self.allocator, .{
             .tag = if (is_float) .float_literal else .int_literal,
@@ -336,21 +345,21 @@ test "lexer: empty input" {
 }
 
 test "lexer: integers" {
-    var lexer = Lexer.init(std.testing.allocator, "42 0 123 0xFF 0b1010");
+    var lexer = Lexer.init(std.testing.allocator, "42 0 123 0xFF 0xdead 0b1010 0o755");
     defer lexer.deinit();
 
     const tokens = try lexer.tokenize();
-    try std.testing.expectEqual(@as(usize, 6), tokens.len);
-    try std.testing.expectEqual(TokenTag.int_literal, tokens[0].tag);
-    try std.testing.expectEqual(TokenTag.int_literal, tokens[1].tag);
-    try std.testing.expectEqual(TokenTag.int_literal, tokens[2].tag);
-    try std.testing.expectEqual(TokenTag.int_literal, tokens[3].tag);
-    try std.testing.expectEqual(TokenTag.int_literal, tokens[4].tag);
-    try std.testing.expectEqual(TokenTag.eof, tokens[5].tag);
+    try std.testing.expectEqual(@as(usize, 8), tokens.len);
+    for (tokens[0..7]) |token| {
+        try std.testing.expectEqual(TokenTag.int_literal, token.tag);
+    }
+    try std.testing.expectEqual(TokenTag.eof, tokens[7].tag);
 
     try std.testing.expectEqualStrings("42", tokens[0].lexeme(lexer.source));
     try std.testing.expectEqualStrings("0xFF", tokens[3].lexeme(lexer.source));
-    try std.testing.expectEqualStrings("0b1010", tokens[4].lexeme(lexer.source));
+    try std.testing.expectEqualStrings("0xdead", tokens[4].lexeme(lexer.source));
+    try std.testing.expectEqualStrings("0b1010", tokens[5].lexeme(lexer.source));
+    try std.testing.expectEqualStrings("0o755", tokens[6].lexeme(lexer.source));
 }
 
 test "lexer: floats" {

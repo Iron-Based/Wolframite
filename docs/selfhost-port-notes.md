@@ -150,7 +150,7 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 | 9 | Frontend ↔ Tungsten coupled by the in-process Zig `api.zig` | Only `wfr_abi` text crosses the boundary, in both the host-shim and post-port configurations | host shim + backend swap | open |
 | 10 | IR builder (`api.zig`) and printer as separate canonicalization paths | One spellings/canonicalization table shared by emitter, printer, and reader; round-trip tests keep them honest | emitter + `be_reader.wfr` | open |
 | 11 | Ferro's seven files layered by accident of growth | Explicit layering inside `ferro/`: object reader → resolution → layout → executable emission | `libs/backend/src/ferro/` | open |
-| 12 | Diagnostics constructed ad hoc per pass | One `Diagnostic` model (code, span, message, notes) shared frontend-wide from the first ported pass | `lib/diagnostics.wfr` | open |
+| 12 | Diagnostics constructed ad hoc per pass | One `Diagnostic` model (code, span, message, notes) shared frontend-wide from the first ported pass | `lib/diagnostics.wfr` | **closed** |
 | 13 | Zig package imports (`@import("Tungsten")`, `"compiler"`) as module glue | The wfc program rooted at `compiler/wfr/` as a relative-file module graph; ore builds the entry | `compiler/wfr/main.wfr` | **closed by this document** (layout established; build wiring lands with the driver) |
 | 14 | Per-pass arena discipline implicit | Every pipeline stage owns a region; the driver resets per compilation unit — no global state; audited in the hardening sweep | wfc driver | open |
 
@@ -233,6 +233,19 @@ applicable artifacts above; a rejected source is a successful H1–H3 snapshot,
 not a producer failure. `--compiler seed` explicitly selects the in-process
 producer. The installed `zig-out/bin/wolframite-parity` executable implements
 both sides of this protocol.
+
+The Wolframite scanner's dedicated H1 check is run from the repository root:
+
+```text
+zig build parity
+zig build ore -- test compiler/wfr/token_parity.wfr
+```
+
+The first command generates the documentation-fence sources used by the check.
+`compiler/wfr/token_parity.manifest` then maps every source module in the
+example, negative, and documentation corpora to its checked-in `tokens.txt`
+section. The Wolframite dump must match all 109 sections byte-for-byte, and the
+test checks that its ambient region releases all corpus allocations.
 
 ### 4.2 Explicit baseline divergences
 

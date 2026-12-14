@@ -1,0 +1,579 @@
+// Token identity, source payload, and canonical spellings.
+//
+// Token storage is region-owned through List. Identifiers and literals carry a
+// tagged lexeme marker; their span supplies the byte range and their source
+// supplies the text. Punctuation and keywords need no payload because their
+// tags carry their complete identity.
+
+import lib::diagnostics
+import lib::list
+
+enum TokenTag {
+    IntLiteral,
+    FloatLiteral,
+    StringLiteral,
+    CharLiteral,
+    Identifier,
+    FnKw,
+    ExternKw,
+    LetKw,
+    MutKw,
+    StructKw,
+    EnumKw,
+    ReturnKw,
+    BreakKw,
+    ContinueKw,
+    UnreachableKw,
+    IfKw,
+    ElseKw,
+    WhileKw,
+    ForKw,
+    InKw,
+    MatchKw,
+    ImportKw,
+    AsKw,
+    DeferKw,
+    TrueKw,
+    FalseKw,
+    NullKw,
+    ComptimeKw,
+    MoveKw,
+    RegionKw,
+    UnsafeKw,
+    TestKw,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Amp,
+    Pipe,
+    Caret,
+    Tilde,
+    Eq,
+    Bang,
+    EqEq,
+    BangEq,
+    Lt,
+    Gt,
+    LtEq,
+    GtEq,
+    AmpAmp,
+    PipePipe,
+    LShift,
+    RShift,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    Arrow,
+    FatArrow,
+    Question,
+    AmpMut,
+    Pipeline,
+    At,
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Colon,
+    Semicolon,
+    Comma,
+    Dot,
+    Underscore,
+    Eof,
+    Invalid,
+    Newline,
+}
+
+enum TokenPayload {
+    NoPayload,
+    Lexeme,
+}
+
+struct Token {
+    tag: u8,
+    start: u32,
+    len: u32,
+    line: u32,
+    col: u32,
+    payload: u8,
+}
+
+fn int_literal_tag() -> TokenTag { return IntLiteral }
+fn float_literal_tag() -> TokenTag { return FloatLiteral }
+fn string_literal_tag() -> TokenTag { return StringLiteral }
+fn char_literal_tag() -> TokenTag { return CharLiteral }
+fn identifier_tag() -> TokenTag { return Identifier }
+fn fn_kw_tag() -> TokenTag { return FnKw }
+fn extern_kw_tag() -> TokenTag { return ExternKw }
+fn let_kw_tag() -> TokenTag { return LetKw }
+fn mut_kw_tag() -> TokenTag { return MutKw }
+fn struct_kw_tag() -> TokenTag { return StructKw }
+fn enum_kw_tag() -> TokenTag { return EnumKw }
+fn return_kw_tag() -> TokenTag { return ReturnKw }
+fn break_kw_tag() -> TokenTag { return BreakKw }
+fn continue_kw_tag() -> TokenTag { return ContinueKw }
+fn unreachable_kw_tag() -> TokenTag { return UnreachableKw }
+fn if_kw_tag() -> TokenTag { return IfKw }
+fn else_kw_tag() -> TokenTag { return ElseKw }
+fn while_kw_tag() -> TokenTag { return WhileKw }
+fn for_kw_tag() -> TokenTag { return ForKw }
+fn in_kw_tag() -> TokenTag { return InKw }
+fn match_kw_tag() -> TokenTag { return MatchKw }
+fn import_kw_tag() -> TokenTag { return ImportKw }
+fn as_kw_tag() -> TokenTag { return AsKw }
+fn defer_kw_tag() -> TokenTag { return DeferKw }
+fn true_kw_tag() -> TokenTag { return TrueKw }
+fn false_kw_tag() -> TokenTag { return FalseKw }
+fn null_kw_tag() -> TokenTag { return NullKw }
+fn comptime_kw_tag() -> TokenTag { return ComptimeKw }
+fn move_kw_tag() -> TokenTag { return MoveKw }
+fn region_kw_tag() -> TokenTag { return RegionKw }
+fn unsafe_kw_tag() -> TokenTag { return UnsafeKw }
+fn test_kw_tag() -> TokenTag { return TestKw }
+fn plus_tag() -> TokenTag { return Plus }
+fn minus_tag() -> TokenTag { return Minus }
+fn star_tag() -> TokenTag { return Star }
+fn slash_tag() -> TokenTag { return Slash }
+fn percent_tag() -> TokenTag { return Percent }
+fn amp_tag() -> TokenTag { return Amp }
+fn pipe_tag() -> TokenTag { return Pipe }
+fn caret_tag() -> TokenTag { return Caret }
+fn tilde_tag() -> TokenTag { return Tilde }
+fn eq_tag() -> TokenTag { return Eq }
+fn bang_tag() -> TokenTag { return Bang }
+fn eq_eq_tag() -> TokenTag { return EqEq }
+fn bang_eq_tag() -> TokenTag { return BangEq }
+fn lt_tag() -> TokenTag { return Lt }
+fn gt_tag() -> TokenTag { return Gt }
+fn lt_eq_tag() -> TokenTag { return LtEq }
+fn gt_eq_tag() -> TokenTag { return GtEq }
+fn amp_amp_tag() -> TokenTag { return AmpAmp }
+fn pipe_pipe_tag() -> TokenTag { return PipePipe }
+fn lshift_tag() -> TokenTag { return LShift }
+fn rshift_tag() -> TokenTag { return RShift }
+fn plus_eq_tag() -> TokenTag { return PlusEq }
+fn minus_eq_tag() -> TokenTag { return MinusEq }
+fn star_eq_tag() -> TokenTag { return StarEq }
+fn slash_eq_tag() -> TokenTag { return SlashEq }
+fn arrow_tag() -> TokenTag { return Arrow }
+fn fat_arrow_tag() -> TokenTag { return FatArrow }
+fn question_tag() -> TokenTag { return Question }
+fn amp_mut_tag() -> TokenTag { return AmpMut }
+fn pipeline_tag() -> TokenTag { return Pipeline }
+fn at_tag() -> TokenTag { return At }
+fn lparen_tag() -> TokenTag { return LParen }
+fn rparen_tag() -> TokenTag { return RParen }
+fn lbrace_tag() -> TokenTag { return LBrace }
+fn rbrace_tag() -> TokenTag { return RBrace }
+fn lbracket_tag() -> TokenTag { return LBracket }
+fn rbracket_tag() -> TokenTag { return RBracket }
+fn colon_tag() -> TokenTag { return Colon }
+fn semicolon_tag() -> TokenTag { return Semicolon }
+fn comma_tag() -> TokenTag { return Comma }
+fn dot_tag() -> TokenTag { return Dot }
+fn underscore_tag() -> TokenTag { return Underscore }
+fn eof_tag() -> TokenTag { return Eof }
+fn invalid_tag() -> TokenTag { return Invalid }
+fn newline_tag() -> TokenTag { return Newline }
+
+// Ordered comparisons are deliberately used instead of a keyword map.
+fn lookup_keyword(ident: String) -> TokenTag {
+    if string_eq(ident, "fn") { return FnKw }
+    if string_eq(ident, "extern") { return ExternKw }
+    if string_eq(ident, "let") { return LetKw }
+    if string_eq(ident, "mut") { return MutKw }
+    if string_eq(ident, "struct") { return StructKw }
+    if string_eq(ident, "enum") { return EnumKw }
+    if string_eq(ident, "return") { return ReturnKw }
+    if string_eq(ident, "break") { return BreakKw }
+    if string_eq(ident, "continue") { return ContinueKw }
+    if string_eq(ident, "unreachable") { return UnreachableKw }
+    if string_eq(ident, "if") { return IfKw }
+    if string_eq(ident, "else") { return ElseKw }
+    if string_eq(ident, "while") { return WhileKw }
+    if string_eq(ident, "for") { return ForKw }
+    if string_eq(ident, "in") { return InKw }
+    if string_eq(ident, "match") { return MatchKw }
+    if string_eq(ident, "import") { return ImportKw }
+    if string_eq(ident, "as") { return AsKw }
+    if string_eq(ident, "defer") { return DeferKw }
+    if string_eq(ident, "true") { return TrueKw }
+    if string_eq(ident, "false") { return FalseKw }
+    if string_eq(ident, "null") { return NullKw }
+    if string_eq(ident, "comptime") { return ComptimeKw }
+    if string_eq(ident, "move") { return MoveKw }
+    if string_eq(ident, "region") { return RegionKw }
+    if string_eq(ident, "unsafe") { return UnsafeKw }
+    if string_eq(ident, "test") { return TestKw }
+    return Identifier
+}
+
+fn tag_from_code(code: u8) -> TokenTag {
+    return match code {
+        0 => IntLiteral,
+        1 => FloatLiteral,
+        2 => StringLiteral,
+        3 => CharLiteral,
+        4 => Identifier,
+        5 => FnKw,
+        6 => ExternKw,
+        7 => LetKw,
+        8 => MutKw,
+        9 => StructKw,
+        10 => EnumKw,
+        11 => ReturnKw,
+        12 => BreakKw,
+        13 => ContinueKw,
+        14 => UnreachableKw,
+        15 => IfKw,
+        16 => ElseKw,
+        17 => WhileKw,
+        18 => ForKw,
+        19 => InKw,
+        20 => MatchKw,
+        21 => ImportKw,
+        22 => AsKw,
+        23 => DeferKw,
+        24 => TrueKw,
+        25 => FalseKw,
+        26 => NullKw,
+        27 => ComptimeKw,
+        28 => MoveKw,
+        29 => RegionKw,
+        30 => UnsafeKw,
+        31 => TestKw,
+        32 => Plus,
+        33 => Minus,
+        34 => Star,
+        35 => Slash,
+        36 => Percent,
+        37 => Amp,
+        38 => Pipe,
+        39 => Caret,
+        40 => Tilde,
+        41 => Eq,
+        42 => Bang,
+        43 => EqEq,
+        44 => BangEq,
+        45 => Lt,
+        46 => Gt,
+        47 => LtEq,
+        48 => GtEq,
+        49 => AmpAmp,
+        50 => PipePipe,
+        51 => LShift,
+        52 => RShift,
+        53 => PlusEq,
+        54 => MinusEq,
+        55 => StarEq,
+        56 => SlashEq,
+        57 => Arrow,
+        58 => FatArrow,
+        59 => Question,
+        60 => AmpMut,
+        61 => Pipeline,
+        62 => At,
+        63 => LParen,
+        64 => RParen,
+        65 => LBrace,
+        66 => RBrace,
+        67 => LBracket,
+        68 => RBracket,
+        69 => Colon,
+        70 => Semicolon,
+        71 => Comma,
+        72 => Dot,
+        73 => Underscore,
+        74 => Eof,
+        75 => Invalid,
+        _ => Newline,
+    }
+}
+
+fn payload_of(item: &Token) -> TokenPayload {
+    return match item.payload { 1 => Lexeme, _ => NoPayload }
+}
+
+fn tag_of(item: &Token) -> TokenTag {
+    return tag_from_code(item.tag)
+}
+
+fn tag_name_from_code(code: u8) -> String {
+    return tag_name(tag_from_code(code))
+}
+
+fn tag_name_of(item: Token) -> String {
+    return tag_name_from_code(item.tag)
+}
+
+fn tag_name(tag: TokenTag) -> String {
+    return match tag {
+        IntLiteral => "int_literal",
+        FloatLiteral => "float_literal",
+        StringLiteral => "string_literal",
+        CharLiteral => "char_literal",
+        Identifier => "identifier",
+        FnKw => "fn_kw",
+        ExternKw => "extern_kw",
+        LetKw => "let_kw",
+        MutKw => "mut_kw",
+        StructKw => "struct_kw",
+        EnumKw => "enum_kw",
+        ReturnKw => "return_kw",
+        BreakKw => "break_kw",
+        ContinueKw => "continue_kw",
+        UnreachableKw => "unreachable_kw",
+        IfKw => "if_kw",
+        ElseKw => "else_kw",
+        WhileKw => "while_kw",
+        ForKw => "for_kw",
+        InKw => "in_kw",
+        MatchKw => "match_kw",
+        ImportKw => "import_kw",
+        AsKw => "as_kw",
+        DeferKw => "defer_kw",
+        TrueKw => "true_kw",
+        FalseKw => "false_kw",
+        NullKw => "null_kw",
+        ComptimeKw => "comptime_kw",
+        MoveKw => "move_kw",
+        RegionKw => "region_kw",
+        UnsafeKw => "unsafe_kw",
+        TestKw => "test_kw",
+        Plus => "plus",
+        Minus => "minus",
+        Star => "star",
+        Slash => "slash",
+        Percent => "percent",
+        Amp => "amp",
+        Pipe => "pipe",
+        Caret => "caret",
+        Tilde => "tilde",
+        Eq => "eq",
+        Bang => "bang",
+        EqEq => "eq_eq",
+        BangEq => "bang_eq",
+        Lt => "lt",
+        Gt => "gt",
+        LtEq => "lt_eq",
+        GtEq => "gt_eq",
+        AmpAmp => "amp_amp",
+        PipePipe => "pipe_pipe",
+        LShift => "lshift",
+        RShift => "rshift",
+        PlusEq => "plus_eq",
+        MinusEq => "minus_eq",
+        StarEq => "star_eq",
+        SlashEq => "slash_eq",
+        Arrow => "arrow",
+        FatArrow => "fat_arrow",
+        Question => "question",
+        AmpMut => "amp_mut",
+        Pipeline => "pipeline",
+        At => "at",
+        LParen => "lparen",
+        RParen => "rparen",
+        LBrace => "lbrace",
+        RBrace => "rbrace",
+        LBracket => "lbracket",
+        RBracket => "rbracket",
+        Colon => "colon",
+        Semicolon => "semicolon",
+        Comma => "comma",
+        Dot => "dot",
+        Underscore => "underscore",
+        Eof => "eof",
+        Invalid => "invalid",
+        Newline => "newline",
+    }
+}
+
+fn tag_lexeme(tag: TokenTag) -> String {
+    return match tag {
+        IntLiteral => "<int>",
+        FloatLiteral => "<float>",
+        StringLiteral => "<string>",
+        CharLiteral => "<char>",
+        Identifier => "<identifier>",
+        FnKw => "fn",
+        ExternKw => "extern",
+        LetKw => "let",
+        MutKw => "mut",
+        StructKw => "struct",
+        EnumKw => "enum",
+        ReturnKw => "return",
+        BreakKw => "break",
+        ContinueKw => "continue",
+        UnreachableKw => "unreachable",
+        IfKw => "if",
+        ElseKw => "else",
+        WhileKw => "while",
+        ForKw => "for",
+        InKw => "in",
+        MatchKw => "match",
+        ImportKw => "import",
+        AsKw => "as",
+        DeferKw => "defer",
+        TrueKw => "true",
+        FalseKw => "false",
+        NullKw => "null",
+        ComptimeKw => "comptime",
+        MoveKw => "move",
+        RegionKw => "region",
+        UnsafeKw => "unsafe",
+        TestKw => "test",
+        Plus => "+",
+        Minus => "-",
+        Star => "*",
+        Slash => "/",
+        Percent => "%",
+        Amp => "&",
+        Pipe => "|",
+        Caret => "^",
+        Tilde => "~",
+        Eq => "=",
+        Bang => "!",
+        EqEq => "==",
+        BangEq => "!=",
+        Lt => "<",
+        Gt => ">",
+        LtEq => "<=",
+        GtEq => ">=",
+        AmpAmp => "&&",
+        PipePipe => "||",
+        LShift => "<<",
+        RShift => ">>",
+        PlusEq => "+=",
+        MinusEq => "-=",
+        StarEq => "*=",
+        SlashEq => "/=",
+        Arrow => "->",
+        FatArrow => "=>",
+        Question => "?",
+        AmpMut => "&mut",
+        Pipeline => "|>",
+        At => "@",
+        LParen => "(",
+        RParen => ")",
+        LBrace => "{",
+        RBrace => "}",
+        LBracket => "[",
+        RBracket => "]",
+        Colon => ":",
+        Semicolon => ";",
+        Comma => ",",
+        Dot => ".",
+        Underscore => "_",
+        Eof => "<eof>",
+        Invalid => "<invalid>",
+        Newline => "<newline>",
+    }
+}
+
+fn append(
+    items: &mut list.List[Token],
+    tag: TokenTag,
+    location: diagnostics.Span,
+) -> Result[usize, list.AllocError] {
+    let tag_code = tag as u8
+    mut item = Token{
+        .tag = tag_code,
+        .start = location.start,
+        .len = location.len,
+        .line = location.line,
+        .col = location.col,
+        .payload = 0,
+    }
+    if tag_code <= 4 {
+        item.payload = 1
+    }
+    return list.append(items, item)
+}
+
+fn read(items: &list.List[Token], index: usize, out: &mut Token) {
+    list.read_into(items, index, out)
+}
+
+fn span_of(item: &Token, out: &mut diagnostics.Span) {
+    out.start = item.start
+    out.len = item.len
+    out.line = item.line
+    out.col = item.col
+}
+
+fn lexeme(item: &Token, source: String) -> String {
+    let start = item.start as usize
+    let finish = (item.start + item.len) as usize
+    return source[start..finish]
+}
+
+test "keyword lookup covers the frozen keyword set" {
+    assert(string_eq(tag_name(lookup_keyword("fn")), "fn_kw"))
+    assert(string_eq(tag_name(lookup_keyword("extern")), "extern_kw"))
+    assert(string_eq(tag_name(lookup_keyword("let")), "let_kw"))
+    assert(string_eq(tag_name(lookup_keyword("mut")), "mut_kw"))
+    assert(string_eq(tag_name(lookup_keyword("struct")), "struct_kw"))
+    assert(string_eq(tag_name(lookup_keyword("enum")), "enum_kw"))
+    assert(string_eq(tag_name(lookup_keyword("return")), "return_kw"))
+    assert(string_eq(tag_name(lookup_keyword("break")), "break_kw"))
+    assert(string_eq(tag_name(lookup_keyword("continue")), "continue_kw"))
+    assert(string_eq(tag_name(lookup_keyword("unreachable")), "unreachable_kw"))
+    assert(string_eq(tag_name(lookup_keyword("if")), "if_kw"))
+    assert(string_eq(tag_name(lookup_keyword("else")), "else_kw"))
+    assert(string_eq(tag_name(lookup_keyword("while")), "while_kw"))
+    assert(string_eq(tag_name(lookup_keyword("for")), "for_kw"))
+    assert(string_eq(tag_name(lookup_keyword("in")), "in_kw"))
+    assert(string_eq(tag_name(lookup_keyword("match")), "match_kw"))
+    assert(string_eq(tag_name(lookup_keyword("import")), "import_kw"))
+    assert(string_eq(tag_name(lookup_keyword("as")), "as_kw"))
+    assert(string_eq(tag_name(lookup_keyword("defer")), "defer_kw"))
+    assert(string_eq(tag_name(lookup_keyword("true")), "true_kw"))
+    assert(string_eq(tag_name(lookup_keyword("false")), "false_kw"))
+    assert(string_eq(tag_name(lookup_keyword("null")), "null_kw"))
+    assert(string_eq(tag_name(lookup_keyword("comptime")), "comptime_kw"))
+    assert(string_eq(tag_name(lookup_keyword("move")), "move_kw"))
+    assert(string_eq(tag_name(lookup_keyword("region")), "region_kw"))
+    assert(string_eq(tag_name(lookup_keyword("unsafe")), "unsafe_kw"))
+    assert(string_eq(tag_name(lookup_keyword("test")), "test_kw"))
+}
+
+test "non-keywords and case variants are identifiers" {
+    assert(string_eq(tag_name(lookup_keyword("foo")), "identifier"))
+    assert(string_eq(tag_name(lookup_keyword("Fn")), "identifier"))
+    assert(string_eq(tag_name(lookup_keyword("class")), "identifier"))
+    assert(string_eq(tag_name(lookup_keyword("impl")), "identifier"))
+    assert(string_eq(tag_name(lookup_keyword("interface")), "identifier"))
+}
+
+test "canonical tag lexemes" {
+    assert(string_eq(tag_lexeme(FnKw), "fn"))
+    assert(string_eq(tag_lexeme(EqEq), "=="))
+    assert(string_eq(tag_lexeme(Arrow), "->"))
+    assert(string_eq(tag_lexeme(AmpMut), "&mut"))
+    assert(string_eq(tag_lexeme(Pipeline), "|>"))
+    assert(string_eq(tag_lexeme(Eof), "<eof>"))
+}
+
+test "token payload retains exact source text" {
+    region work {
+        let source = "hello 0x2a"
+        let direct = Token{ .tag = 4, .start = 0, .len = 5, .line = 1, .col = 1, .payload = 1 }
+        assert(match payload_of(&direct) { Lexeme => true, NoPayload => false })
+        assert(string_eq(lexeme(&direct, source), "hello"))
+        mut items = list.new[Token]()
+        { let _ = append(&mut items, Identifier, diagnostics.span(0, 5, 1, 1)) }
+        { let _ = append(&mut items, Plus, diagnostics.span(5, 1, 1, 6)) }
+        mut first = direct
+        { read(&items, 0 as usize, &mut first) }
+        assert(string_eq(lexeme(&first, source), "hello"))
+        assert(match payload_of(&first) { Lexeme => true, NoPayload => false })
+        mut second = direct
+        { read(&items, 1 as usize, &mut second) }
+        assert(match payload_of(&second) { NoPayload => true, Lexeme => false })
+        assert(string_eq(tag_name_of(second), "plus"))
+    }
+}

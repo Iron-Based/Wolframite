@@ -16,9 +16,12 @@ reach them through relative imports (for example `import lib::list` loads
   aggregate fields of a by-value returned struct dangle (see below).
 - `mem.wfr` — raw allocation helpers over `wfr_std_alloc`/`wfr_std_free`
   (the ambient region), `copy_bytes`, `raw_slice`, `allocation_count`.
+- `diagnostics.wfr` — the shared `Diagnostic` model (severity, phase, code,
+  span, message, notes), with packed scalar storage and typed accessors.
 - `list.wfr` — `List[T]`: growable array (`data`/`len`/`capacity`) with
-  checked `append`/`insert`/`grow` (`Result` returns) and trapping
-  `get`/`set`/`remove`/`pop` on bounds violations.
+  checked `append`/`append_raw`/`insert`/`grow` (`Result` returns), trapping
+  `get`/`set`/`remove`/`pop` on bounds violations, and `read_into` for
+  caller-owned aggregate outputs.
 - `map.wfr` — `Map[K, V]`: open addressing with linear probing and
   tombstones over raw slot buffers; integer keys via `hash_u64`/`eq_u64`,
   String keys via the local `hash_string`/`eq_string` wrappers. Key ops are
@@ -59,7 +62,9 @@ the workarounds are greppable:
 - A by-value returned struct stores its aggregate fields (slices, enums) as
   pointers to the callee's stack allocas, which dangle after the return —
   read such a field immediately or pass it back through a `&mut` out-param
-  in the caller's frame instead (`fs.slurp_file` does the latter).
+  in the caller's frame instead (`fs.slurp_file` does the latter). Records
+  persisted in lists use flat scalar fields; `append_raw` and `read_into`
+  copy their bytes without additional by-value aggregate calls.
 - `mem.raw_slice` allocates its descriptor in the ambient region; a stack
   local would dangle after return.
 
