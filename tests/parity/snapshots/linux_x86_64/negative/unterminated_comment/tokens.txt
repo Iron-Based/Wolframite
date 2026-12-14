@@ -1,0 +1,3 @@
+wfr-tokens 1
+module unterminated_comment.wfr
+lexer-error UnterminatedBlockComment offset=23 line=2 col=5
