@@ -1,0 +1,2177 @@
+// Region-owned abstract syntax tree storage and canonical serialization.
+//
+// Every node has a packed source span and a NodeKind tag. Persisted payloads
+// use flat scalar columns: child handles are u32 indexes and list descriptors
+// are raw data/len/capacity triples. This keeps tagged aggregates out of the
+// current backend's nested-aggregate layout while retaining typed accessors.
+// Zero is the absent-node handle; all storage belongs to the ambient region.
+
+import lib::diagnostics
+import lib::list
+import lib::mem
+import lib::parse
+import lib::string_builder
+
+extern fn wfr_std_f64toa(bits: u64) -> String
+
+struct SourceFile {
+    path: String,
+    text: String,
+}
+
+struct StringRef {
+    start: u32,
+    end: u32,
+    source_id: u32,
+}
+
+struct NodeIdx {
+    value: u32,
+}
+
+enum AstError { OutOfMemory, HandleOverflow, InvalidHandle }
+
+enum BinaryOp {
+    Add, Sub, Mul, Div, Mod, BitAnd, BitOr, BitXor, ShiftLeft, ShiftRight,
+    Eq, Ne, Lt, Gt, Le, Ge, AndOp, OrOp, Assign, AddAssign, SubAssign,
+    MulAssign, DivAssign, Range,
+}
+
+enum UnaryOp { Neg, Not, BitNot, Ref, MutRef }
+
+enum NodeKind {
+    IntLiteral,
+    FloatLiteral,
+    StringLiteral,
+    CharLiteral,
+    BoolLiteral,
+    NullLiteral,
+    Identifier,
+    BinaryOperation,
+    UnaryOperation,
+    Deref,
+    Call,
+    FieldAccess,
+    IndexAccess,
+    ArrayLiteral,
+    ArrayType,
+    GenericApp,
+    ParenExpr,
+    StructInit,
+    RangeExpr,
+    FnType,
+    FnRef,
+    Closure,
+    ComptimeBlock,
+    ComptimeExpr,
+    UnsafeBlock,
+    Pipeline,
+    TryPropagate,
+    RegionExpr,
+    MoveExpr,
+    CastExpr,
+    ComptimeCall,
+    LetStmt,
+    ReturnStmt,
+    BreakStmt,
+    ContinueStmt,
+    UnreachableStmt,
+    ExprStmt,
+    DeferStmt,
+    FnDecl,
+    TestDecl,
+    StructDecl,
+    EnumDecl,
+    ImportDecl,
+    IfExpr,
+    WhileExpr,
+    ForRange,
+    ForEach,
+    MatchExpr,
+    Block,
+    Module,
+    Param,
+    Field,
+    EnumVariant,
+    MatchArm,
+    StructInitField,
+}
+
+struct Node {
+    kind: u8,
+    flags: u8,
+    op: u8,
+    type_repr: u8,
+    span_start: u32,
+    span_len: u32,
+    span_line: u32,
+    span_col: u32,
+    int_value: i64,
+    float_value: f64,
+    ref0_start: u32,
+    ref0_end: u32,
+    ref0_source: u32,
+    ref1_start: u32,
+    ref1_end: u32,
+    ref1_source: u32,
+    child0: u32,
+    child1: u32,
+    child2: u32,
+    child3: u32,
+    child4: u32,
+    list0_data: usize,
+    list0_len: usize,
+    list0_capacity: usize,
+    list1_data: usize,
+    list1_len: usize,
+    list1_capacity: usize,
+    list2_data: usize,
+    list2_len: usize,
+    list2_capacity: usize,
+}
+
+fn none() -> NodeIdx {
+    return NodeIdx{ .value = 0 }
+}
+
+fn is_none(index: NodeIdx) -> bool {
+    return index.value == 0
+}
+
+fn index(value: u32) -> NodeIdx {
+    return NodeIdx{ .value = value }
+}
+
+fn string_ref(start: u32, end: u32, source_id: u32) -> StringRef {
+    return StringRef{ .start = start, .end = end, .source_id = source_id }
+}
+
+fn source_slice(reference: StringRef, source: String) -> String {
+    let start = reference.start as usize
+    let finish = reference.end as usize
+    return source[start..finish]
+}
+
+fn unknown_span() -> diagnostics.Span {
+    return diagnostics.span(0, 0, 0, 0)
+}
+
+fn new_node(kind: NodeKind) -> Node {
+    return Node{
+        .kind = kind as u8,
+        .flags = 0,
+        .op = 0,
+        .type_repr = 0,
+        .span_start = 0,
+        .span_len = 0,
+        .span_line = 0,
+        .span_col = 0,
+        .int_value = 0,
+        .float_value = 0.0,
+        .ref0_start = 0,
+        .ref0_end = 0,
+        .ref0_source = 0,
+        .ref1_start = 0,
+        .ref1_end = 0,
+        .ref1_source = 0,
+        .child0 = 0,
+        .child1 = 0,
+        .child2 = 0,
+        .child3 = 0,
+        .child4 = 0,
+        .list0_data = 0,
+        .list0_len = 0,
+        .list0_capacity = 0,
+        .list1_data = 0,
+        .list1_len = 0,
+        .list1_capacity = 0,
+        .list2_data = 0,
+        .list2_len = 0,
+        .list2_capacity = 0,
+    }
+}
+
+fn kind_of(item: &Node) -> NodeKind {
+    return match item.kind {
+        0 => IntLiteral,
+        1 => FloatLiteral,
+        2 => StringLiteral,
+        3 => CharLiteral,
+        4 => BoolLiteral,
+        5 => NullLiteral,
+        6 => Identifier,
+        7 => BinaryOperation,
+        8 => UnaryOperation,
+        9 => Deref,
+        10 => Call,
+        11 => FieldAccess,
+        12 => IndexAccess,
+        13 => ArrayLiteral,
+        14 => ArrayType,
+        15 => GenericApp,
+        16 => ParenExpr,
+        17 => StructInit,
+        18 => RangeExpr,
+        19 => FnType,
+        20 => FnRef,
+        21 => Closure,
+        22 => ComptimeBlock,
+        23 => ComptimeExpr,
+        24 => UnsafeBlock,
+        25 => Pipeline,
+        26 => TryPropagate,
+        27 => RegionExpr,
+        28 => MoveExpr,
+        29 => CastExpr,
+        30 => ComptimeCall,
+        31 => LetStmt,
+        32 => ReturnStmt,
+        33 => BreakStmt,
+        34 => ContinueStmt,
+        35 => UnreachableStmt,
+        36 => ExprStmt,
+        37 => DeferStmt,
+        38 => FnDecl,
+        39 => TestDecl,
+        40 => StructDecl,
+        41 => EnumDecl,
+        42 => ImportDecl,
+        43 => IfExpr,
+        44 => WhileExpr,
+        45 => ForRange,
+        46 => ForEach,
+        47 => MatchExpr,
+        48 => Block,
+        49 => Module,
+        50 => Param,
+        51 => Field,
+        52 => EnumVariant,
+        53 => MatchArm,
+        54 => StructInitField,
+        _ => StructInitField,
+    }
+}
+
+fn ref0_of(item: &Node) -> StringRef {
+    return string_ref(item.ref0_start, item.ref0_end, item.ref0_source)
+}
+
+fn ref1_of(item: &Node) -> StringRef {
+    return string_ref(item.ref1_start, item.ref1_end, item.ref1_source)
+}
+
+fn list0_of(item: &Node) -> list.List[NodeIdx] {
+    return list.List[NodeIdx]{ .data = item.list0_data, .len = item.list0_len, .capacity = item.list0_capacity }
+}
+
+fn list1_of(item: &Node) -> list.List[NodeIdx] {
+    return list.List[NodeIdx]{ .data = item.list1_data, .len = item.list1_len, .capacity = item.list1_capacity }
+}
+
+fn list2_of(item: &Node) -> list.List[NodeIdx] {
+    return list.List[NodeIdx]{ .data = item.list2_data, .len = item.list2_len, .capacity = item.list2_capacity }
+}
+
+fn ref_to_node(item: &mut Node, slot: u32, reference: StringRef) {
+    if slot == 0 {
+        item.ref0_start = reference.start
+        item.ref0_end = reference.end
+        item.ref0_source = reference.source_id
+    } else {
+        item.ref1_start = reference.start
+        item.ref1_end = reference.end
+        item.ref1_source = reference.source_id
+    }
+}
+
+fn list_to_node(item: &mut Node, slot: u32, values: list.List[NodeIdx]) {
+    if slot == 0 {
+        item.list0_data = values.data
+        item.list0_len = values.len
+        item.list0_capacity = values.capacity
+    } else if slot == 1 {
+        item.list1_data = values.data
+        item.list1_len = values.len
+        item.list1_capacity = values.capacity
+    } else {
+        item.list2_data = values.data
+        item.list2_len = values.len
+        item.list2_capacity = values.capacity
+    }
+}
+
+fn child_to_node(item: &mut Node, slot: u32, child: NodeIdx) {
+    if slot == 0 { item.child0 = child.value }
+    if slot == 1 { item.child1 = child.value }
+    if slot == 2 { item.child2 = child.value }
+    if slot == 3 { item.child3 = child.value }
+    if slot == 4 { item.child4 = child.value }
+}
+
+fn init(nodes: &mut list.List[Node]) -> Result[usize, AstError] {
+    nodes.* = list.new[Node]()
+    let placeholder = new_node(NullLiteral)
+    let address = unsafe { (&placeholder) as usize }
+    let appended = { list.append_raw[Node](nodes, address) }
+    match appended {
+        Ok(index) => { return Ok(index) },
+        Err(_) => { return Err(OutOfMemory) },
+    }
+}
+
+fn append_node(nodes: &mut list.List[Node], item_addr: usize, out: &mut NodeIdx) -> Result[usize, AstError] {
+    if nodes.len == 0 || nodes.len > 4294967295 { return Err(HandleOverflow) }
+    let appended = { list.append_raw[Node](nodes, item_addr) }
+    match appended {
+        Ok(index) => {
+            let i: usize = index
+            out.value = i as u32
+            return Ok(index)
+        },
+        Err(_) => {
+            out.value = 0
+            return Err(OutOfMemory)
+        },
+    }
+}
+
+fn append_kind(nodes: &mut list.List[Node], kind: NodeKind, location: diagnostics.Span, out: &mut NodeIdx) -> Result[usize, AstError] {
+    mut item = new_node(kind)
+    item.span_start = location.start
+    item.span_len = location.len
+    item.span_line = location.line
+    item.span_col = location.col
+    return append_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn checked_index(value: u32, nodes: &list.List[Node], out: &mut NodeIdx) -> Result[usize, AstError] {
+    if value == 0 || value as usize >= nodes.len {
+        out.value = 0
+        return Err(InvalidHandle)
+    }
+    out.value = value
+    return Ok(value as usize)
+}
+
+fn read_node(nodes: &list.List[Node], index: NodeIdx, out: &mut Node) {
+    if index.value == 0 || index.value as usize >= nodes.len { unreachable }
+    list.read_into(nodes, index.value as usize, out)
+}
+
+fn set_node(nodes: &mut list.List[Node], index: NodeIdx, item_addr: usize) {
+    if index.value == 0 || index.value as usize >= nodes.len { unreachable }
+    let offset = index.value as usize * (@sizeOf(Node) as usize)
+    if !mem.copy_bytes(nodes.data + offset, item_addr, @sizeOf(Node) as usize) { unreachable }
+}
+
+fn empty_nodes() -> list.List[NodeIdx] {
+    return list.new[NodeIdx]()
+}
+
+fn append_child(items: &mut list.List[NodeIdx], child: NodeIdx) -> Result[usize, AstError] {
+    let appended = { list.append(items, child) }
+    match appended {
+        Ok(index) => { return Ok(index) },
+        Err(_) => { return Err(OutOfMemory) },
+    }
+}
+
+fn binary_op_name(op: BinaryOp) -> String {
+    return match op {
+        Add => "add", Sub => "sub", Mul => "mul", Div => "div", Mod => "mod",
+        BitAnd => "bit_and", BitOr => "bit_or", BitXor => "bit_xor",
+        ShiftLeft => "shift_left", ShiftRight => "shift_right",
+        Eq => "eq", Ne => "ne", Lt => "lt", Gt => "gt", Le => "le", Ge => "ge",
+        AndOp => "and_op", OrOp => "or_op", Assign => "assign",
+        AddAssign => "add_assign", SubAssign => "sub_assign",
+        MulAssign => "mul_assign", DivAssign => "div_assign", Range => "range",
+    }
+}
+
+fn unary_op_name(op: UnaryOp) -> String {
+    return match op { Neg => "neg", Not => "not", BitNot => "bit_not", Ref => "ref", MutRef => "mut_ref" }
+}
+
+fn binary_op_from_name(name: String, out: &mut BinaryOp) -> bool {
+    if string_eq(name, "add") { out.* = Add; return true }
+    if string_eq(name, "sub") { out.* = Sub; return true }
+    if string_eq(name, "mul") { out.* = Mul; return true }
+    if string_eq(name, "div") { out.* = Div; return true }
+    if string_eq(name, "mod") { out.* = Mod; return true }
+    if string_eq(name, "bit_and") { out.* = BitAnd; return true }
+    if string_eq(name, "bit_or") { out.* = BitOr; return true }
+    if string_eq(name, "bit_xor") { out.* = BitXor; return true }
+    if string_eq(name, "shift_left") { out.* = ShiftLeft; return true }
+    if string_eq(name, "shift_right") { out.* = ShiftRight; return true }
+    if string_eq(name, "eq") { out.* = Eq; return true }
+    if string_eq(name, "ne") { out.* = Ne; return true }
+    if string_eq(name, "lt") { out.* = Lt; return true }
+    if string_eq(name, "gt") { out.* = Gt; return true }
+    if string_eq(name, "le") { out.* = Le; return true }
+    if string_eq(name, "ge") { out.* = Ge; return true }
+    if string_eq(name, "and_op") { out.* = AndOp; return true }
+    if string_eq(name, "or_op") { out.* = OrOp; return true }
+    if string_eq(name, "assign") { out.* = Assign; return true }
+    if string_eq(name, "add_assign") { out.* = AddAssign; return true }
+    if string_eq(name, "sub_assign") { out.* = SubAssign; return true }
+    if string_eq(name, "mul_assign") { out.* = MulAssign; return true }
+    if string_eq(name, "div_assign") { out.* = DivAssign; return true }
+    if string_eq(name, "range") { out.* = Range; return true }
+    return false
+}
+
+fn unary_op_from_name(name: String, out: &mut UnaryOp) -> bool {
+    if string_eq(name, "neg") { out.* = Neg; return true }
+    if string_eq(name, "not") { out.* = Not; return true }
+    if string_eq(name, "bit_not") { out.* = BitNot; return true }
+    if string_eq(name, "ref") { out.* = Ref; return true }
+    if string_eq(name, "mut_ref") { out.* = MutRef; return true }
+    return false
+}
+
+fn write_quoted(out: &mut list.List[u8], value: String) -> Result[usize, string_builder.BuildError] {
+    let hex = "0123456789abcdef"
+    { let _ = string_builder.append_byte(out, '"')? }
+    for byte in value {
+        if byte == '"' {
+            { let _ = string_builder.append(out, "\\\"")? }
+        } else if byte == '\\' {
+            { let _ = string_builder.append(out, "\\\\")? }
+        } else if byte == '\n' {
+            { let _ = string_builder.append(out, "\\n")? }
+        } else if byte == '\r' {
+            { let _ = string_builder.append(out, "\\r")? }
+        } else if byte == '\t' {
+            { let _ = string_builder.append(out, "\\t")? }
+        } else if byte >= 0x20 && byte <= 126 {
+            { let _ = string_builder.append_byte(out, byte)? }
+        } else {
+            let code = byte as u32
+            { let _ = string_builder.append(out, "\\x")? }
+            { let _ = string_builder.append_byte(out, hex[(code / 16) as usize])? }
+            { let _ = string_builder.append_byte(out, hex[(code % 16) as usize])? }
+        }
+    }
+    { let _ = string_builder.append_byte(out, '"')? }
+    return Ok(out.len)
+}
+
+fn write_indent(out: &mut list.List[u8], depth: usize) -> Result[usize, string_builder.BuildError] {
+    mut i: usize = 0
+    while i < depth {
+        { let _ = string_builder.append(out, "  ")? }
+        i += 1 as usize
+    }
+    return Ok(out.len)
+}
+
+fn write_node_start(out: &mut list.List[u8], depth: usize, name: String) -> Result[usize, string_builder.BuildError] {
+    { let _ = write_indent(out, depth)? }
+    { let _ = string_builder.append(out, name)? }
+    return Ok(out.len)
+}
+
+fn write_string_ref_inline(out: &mut list.List[u8], reference: StringRef, source: String) -> Result[usize, string_builder.BuildError] {
+    { let _ = string_builder.append(out, " source=")? }
+    { let _ = string_builder.append_u64(out, reference.source_id as u64)? }
+    { let _ = string_builder.append(out, " span=")? }
+    { let _ = string_builder.append_u64(out, reference.start as u64)? }
+    { let _ = string_builder.append(out, "..")? }
+    { let _ = string_builder.append_u64(out, reference.end as u64)? }
+    { let _ = string_builder.append(out, " text=")? }
+    { let _ = write_quoted(out, source_slice(reference, source))? }
+    { let _ = string_builder.append_byte(out, '\n')? }
+    return Ok(out.len)
+}
+
+fn write_string_ref_field(out: &mut list.List[u8], depth: usize, name: String, reference: StringRef, source: String) -> Result[usize, string_builder.BuildError] {
+    { let _ = write_indent(out, depth)? }
+    { let _ = string_builder.append(out, name)? }
+    { let _ = write_string_ref_inline(out, reference, source)? }
+    return Ok(out.len)
+}
+
+fn write_optional_string_ref_field(out: &mut list.List[u8], depth: usize, name: String, present: bool, reference: StringRef, source: String) -> Result[usize, string_builder.BuildError] {
+    if present { return write_string_ref_field(out, depth, name, reference, source) }
+    { let _ = write_indent(out, depth)? }
+    { let _ = string_builder.append(out, name + " null\n")? }
+    return Ok(out.len)
+}
+
+fn write_bool_field(out: &mut list.List[u8], depth: usize, name: String, value: bool) -> Result[usize, string_builder.BuildError] {
+    { let _ = write_indent(out, depth)? }
+    { let _ = string_builder.append(out, name)? }
+    { let _ = string_builder.append(out, if value { " true\n" } else { " false\n" })? }
+    return Ok(out.len)
+}
+
+struct DumpTask {
+    kind: u8,
+    depth: usize,
+    node: u32,
+    aux: u64,
+    name_data: usize,
+    name_len: usize,
+    ref_start: u32,
+    ref_end: u32,
+    ref_source: u32,
+    list_data: usize,
+    list_len: usize,
+}
+
+fn new_task(kind: u8, depth: usize) -> DumpTask {
+    return DumpTask{
+        .kind = kind,
+        .depth = depth,
+        .node = 0,
+        .aux = 0,
+        .name_data = 0,
+        .name_len = 0,
+        .ref_start = 0,
+        .ref_end = 0,
+        .ref_source = 0,
+        .list_data = 0,
+        .list_len = 0,
+    }
+}
+
+fn push_task(tasks: &mut list.List[DumpTask], task: DumpTask) -> Result[usize, string_builder.BuildError] {
+    let address = unsafe { (&task) as usize }
+    let appended = { list.append_raw[DumpTask](tasks, address) }
+    match appended {
+        Ok(index) => { return Ok(index) },
+        Err(_) => { return Err(string_builder.out_of_memory()) },
+    }
+}
+
+fn name_task(kind: u8, depth: usize, name: String) -> DumpTask {
+    mut task = new_task(kind, depth)
+    mut stored_name = diagnostics.Text{ .data = 0, .len = 0 }
+    { diagnostics.text(name, &mut stored_name) }
+    task.name_data = stored_name.data
+    task.name_len = stored_name.len
+    return task
+}
+
+fn push_node_field(tasks: &mut list.List[DumpTask], depth: usize, name: String, child: NodeIdx, optional: bool) -> Result[usize, string_builder.BuildError] {
+    mut task = name_task(if optional { 2 as u8 } else { 1 as u8 }, depth, name)
+    task.node = child.value
+    return push_task(tasks, task)
+}
+
+fn push_string_field(tasks: &mut list.List[DumpTask], depth: usize, name: String, reference: StringRef, present: bool, optional: bool) -> Result[usize, string_builder.BuildError] {
+    mut task = name_task(if optional { 4 as u8 } else { 3 as u8 }, depth, name)
+    task.ref_start = reference.start
+    task.ref_end = reference.end
+    task.ref_source = reference.source_id
+    if present { task.aux = 1 }
+    return push_task(tasks, task)
+}
+
+fn push_bool_field(tasks: &mut list.List[DumpTask], depth: usize, name: String, value: bool) -> Result[usize, string_builder.BuildError] {
+    mut task = name_task(5, depth, name)
+    if value { task.aux = 1 }
+    return push_task(tasks, task)
+}
+
+fn push_binary_op_field(tasks: &mut list.List[DumpTask], depth: usize, op: u8) -> Result[usize, string_builder.BuildError] {
+    mut task = name_task(6, depth, ".op")
+    task.aux = op as u64
+    return push_task(tasks, task)
+}
+
+fn push_unary_op_field(tasks: &mut list.List[DumpTask], depth: usize, op: u8) -> Result[usize, string_builder.BuildError] {
+    mut task = name_task(7, depth, ".op")
+    task.aux = op as u64
+    return push_task(tasks, task)
+}
+
+fn push_type_repr_field(tasks: &mut list.List[DumpTask], depth: usize, name: String, repr: u8, child: NodeIdx) -> Result[usize, string_builder.BuildError] {
+    mut task = name_task(8, depth, name)
+    task.aux = repr as u64
+    task.node = child.value
+    return push_task(tasks, task)
+}
+
+fn push_list_field(tasks: &mut list.List[DumpTask], depth: usize, name: String, items: list.List[NodeIdx]) -> Result[usize, string_builder.BuildError] {
+    mut task = name_task(9, depth, name)
+    task.list_data = items.data
+    task.list_len = items.len
+    return push_task(tasks, task)
+}
+
+fn schedule_node(tasks: &mut list.List[DumpTask], child: NodeIdx, depth: usize, out: &mut list.List[u8]) -> Result[usize, string_builder.BuildError] {
+    if is_none(child) {
+        { let _ = string_builder.append(out, " none\n")? }
+        return Ok(out.len)
+    }
+    { let _ = string_builder.append_byte(out, '\n')? }
+    mut task = new_task(0, depth + 1 as usize)
+    task.node = child.value
+    { let _ = push_task(tasks, task)? }
+    return Ok(out.len)
+}
+
+fn schedule_list(tasks: &mut list.List[DumpTask], items: list.List[NodeIdx], depth: usize, out: &mut list.List[u8]) -> Result[usize, string_builder.BuildError] {
+    if items.len == 0 {
+        { let _ = string_builder.append(out, " []\n")? }
+        return Ok(out.len)
+    }
+    { let _ = string_builder.append_byte(out, '\n')? }
+    mut i = items.len
+    while i > 0 {
+        i -= 1 as usize
+        let child = { list.read_at[NodeIdx](items.data, i) }
+        mut task = new_task(10, depth)
+        task.node = child.value
+        task.aux = i as u64
+        { let _ = push_task(tasks, task)? }
+    }
+    return Ok(out.len)
+}
+
+fn write_binary_op_field(out: &mut list.List[u8], depth: usize, op: BinaryOp) -> Result[usize, string_builder.BuildError] {
+    { let _ = write_indent(out, depth)? }
+    { let _ = string_builder.append(out, ".op " + binary_op_name(op) + "\n")? }
+    return Ok(out.len)
+}
+
+fn write_unary_op_field(out: &mut list.List[u8], depth: usize, op: UnaryOp) -> Result[usize, string_builder.BuildError] {
+    { let _ = write_indent(out, depth)? }
+    { let _ = string_builder.append(out, ".op " + unary_op_name(op) + "\n")? }
+    return Ok(out.len)
+}
+
+fn process_task(nodes: &list.List[Node], source: String, task: DumpTask, tasks: &mut list.List[DumpTask], out: &mut list.List[u8]) -> Result[usize, string_builder.BuildError] {
+    let name = mem.raw_slice[u8](task.name_data, task.name_len)
+    if task.kind == 0 {
+        return process_node(nodes, source, index(task.node), task.depth, tasks, out)
+    }
+    if task.kind == 1 || task.kind == 2 {
+        if task.kind == 2 && task.node == 0 {
+            { let _ = write_indent(out, task.depth)? }
+            { let _ = string_builder.append(out, name + " null\n")? }
+            return Ok(out.len)
+        }
+        { let _ = write_indent(out, task.depth)? }
+        { let _ = string_builder.append(out, name)? }
+        { let _ = schedule_node(tasks, index(task.node), task.depth, out)? }
+        return Ok(out.len)
+    }
+    if task.kind == 3 || task.kind == 4 {
+        let reference = string_ref(task.ref_start, task.ref_end, task.ref_source)
+        if task.kind == 3 || task.aux != 0 {
+            { let _ = write_string_ref_field(out, task.depth, name, reference, source)? }
+        } else {
+            { let _ = write_optional_string_ref_field(out, task.depth, name, false, reference, source)? }
+        }
+        return Ok(out.len)
+    }
+    if task.kind == 5 {
+        { let _ = write_bool_field(out, task.depth, name, task.aux != 0)? }
+        return Ok(out.len)
+    }
+    if task.kind == 6 {
+        { let _ = write_binary_op_field(out, task.depth, binary_op_from_code(task.aux as u8))? }
+        return Ok(out.len)
+    }
+    if task.kind == 7 {
+        { let _ = write_unary_op_field(out, task.depth, unary_op_from_code(task.aux as u8))? }
+        return Ok(out.len)
+    }
+    if task.kind == 8 {
+        { let _ = write_indent(out, task.depth)? }
+        { let _ = string_builder.append(out, name)? }
+        if task.aux == 0 {
+            { let _ = string_builder.append(out, " plain\n")? }
+        } else if task.aux == 1 {
+            { let _ = string_builder.append(out, " reference\n")? }
+        } else {
+            { let _ = string_builder.append(out, " mut_reference\n")? }
+        }
+        { let _ = write_indent(out, task.depth + 1 as usize)? }
+        { let _ = string_builder.append(out, "payload")? }
+        { let _ = schedule_node(tasks, index(task.node), task.depth + 1 as usize, out)? }
+        return Ok(out.len)
+    }
+    if task.kind == 9 {
+        { let _ = write_indent(out, task.depth)? }
+        { let _ = string_builder.append(out, name)? }
+        let items = list.List[NodeIdx]{ .data = task.list_data, .len = task.list_len, .capacity = task.list_len }
+        { let _ = schedule_list(tasks, items, task.depth, out)? }
+        return Ok(out.len)
+    }
+    if task.kind == 10 {
+        { let _ = write_indent(out, task.depth + 1 as usize)? }
+        { let _ = string_builder.append(out, "[")? }
+        { let _ = string_builder.append_u64(out, task.aux)? }
+        { let _ = string_builder.append(out, "]\n")? }
+        mut child_task = new_task(0, task.depth + 2 as usize)
+        child_task.node = task.node
+        { let _ = push_task(tasks, child_task)? }
+        return Ok(out.len)
+    }
+    unreachable
+}
+
+fn process_node(nodes: &list.List[Node], source: String, idx: NodeIdx, depth: usize, tasks: &mut list.List[DumpTask], out: &mut list.List[u8]) -> Result[usize, string_builder.BuildError] {
+    if is_none(idx) {
+        { let _ = write_node_start(out, depth, "none\n")? }
+        return Ok(out.len)
+    }
+    mut stored = new_node(NullLiteral)
+    { read_node(nodes, idx, &mut stored) }
+    match kind_of(&stored) {
+        IntLiteral => {
+            { let _ = write_node_start(out, depth, "int_literal ")? }
+            { let _ = string_builder.append_i64(out, stored.int_value)? }
+            { let _ = string_builder.append_byte(out, '\n')? }
+        },
+        FloatLiteral => {
+            { let _ = write_node_start(out, depth, "float_literal ")? }
+            { let _ = string_builder.append(out, wfr_std_f64toa(unsafe { stored.float_value as u64 }))? }
+            { let _ = string_builder.append_byte(out, '\n')? }
+        },
+        StringLiteral => {
+            { let _ = write_node_start(out, depth, "string_literal")? }
+            { let _ = write_string_ref_inline(out, string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), source)? }
+        },
+        CharLiteral => {
+            { let _ = write_node_start(out, depth, "char_literal")? }
+            { let _ = write_string_ref_inline(out, string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), source)? }
+        },
+        BoolLiteral => {
+            { let _ = write_node_start(out, depth, if (stored.flags & 1) != 0 { "bool_literal true\n" } else { "bool_literal false\n" })? }
+        },
+        NullLiteral => {
+            { let _ = write_node_start(out, depth, "null_literal\n")? }
+        },
+        Identifier => {
+            { let _ = write_node_start(out, depth, "identifier")? }
+            { let _ = write_string_ref_inline(out, string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), source)? }
+        },
+        BinaryOperation => {
+            { let _ = write_node_start(out, depth, "binary_op\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".right", index(stored.child1), false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".left", index(stored.child0), false)? }
+            { let _ = push_binary_op_field(tasks, depth + 1 as usize, stored.op)? }
+        },
+        UnaryOperation => {
+            { let _ = write_node_start(out, depth, "unary_op\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".operand", index(stored.child0), false)? }
+            { let _ = push_unary_op_field(tasks, depth + 1 as usize, stored.op)? }
+        },
+        Deref => {
+            { let _ = write_node_start(out, depth, "deref")? }
+            { let _ = schedule_node(tasks, index(stored.child0), depth, out)? }
+        },
+        Call => {
+            { let _ = write_node_start(out, depth, "call\n")? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".args", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".func", index(stored.child0), false)? }
+        },
+        FieldAccess => {
+            { let _ = write_node_start(out, depth, "field_access\n")? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".field", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".object", index(stored.child0), false)? }
+        },
+        IndexAccess => {
+            { let _ = write_node_start(out, depth, "index_access\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".index", index(stored.child1), false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".object", index(stored.child0), false)? }
+        },
+        ArrayLiteral => {
+            { let _ = write_node_start(out, depth, "array_literal")? }
+            { let _ = schedule_list(tasks, list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity }, depth, out)? }
+        },
+        ArrayType => {
+            { let _ = write_node_start(out, depth, "array_type\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".elem", index(stored.child1), false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".size", index(stored.child0), false)? }
+        },
+        GenericApp => {
+            { let _ = write_node_start(out, depth, "generic_app\n")? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".args", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".base", index(stored.child0), false)? }
+        },
+        ParenExpr => {
+            { let _ = write_node_start(out, depth, "paren_expr")? }
+            { let _ = schedule_node(tasks, index(stored.child0), depth, out)? }
+        },
+        StructInit => {
+            { let _ = write_node_start(out, depth, "struct_init\n")? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".fields", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".ty", index(stored.child0), false)? }
+        },
+        RangeExpr => {
+            { let _ = write_node_start(out, depth, "range_expr\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".end", index(stored.child1), false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".start", index(stored.child0), false)? }
+        },
+        FnType => {
+            { let _ = write_node_start(out, depth, "fn_type\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".return_type", index(stored.child0), false)? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".params", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+        },
+        FnRef => {
+            { let _ = write_node_start(out, depth, "fn_ref")? }
+            { let _ = write_string_ref_inline(out, string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), source)? }
+        },
+        Closure => {
+            { let _ = write_node_start(out, depth, "closure\n")? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".env", list.List[NodeIdx]{ .data = stored.list1_data, .len = stored.list1_len, .capacity = stored.list1_capacity })? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".body", index(stored.child0), false)? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".params", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+        },
+        ComptimeBlock => {
+            { let _ = write_node_start(out, depth, "comptime_block")? }
+            { let _ = schedule_node(tasks, index(stored.child0), depth, out)? }
+        },
+        ComptimeExpr => {
+            { let _ = write_node_start(out, depth, "comptime_expr")? }
+            { let _ = schedule_node(tasks, index(stored.child0), depth, out)? }
+        },
+        UnsafeBlock => {
+            { let _ = write_node_start(out, depth, "unsafe_block")? }
+            { let _ = schedule_node(tasks, index(stored.child0), depth, out)? }
+        },
+        Pipeline => {
+            { let _ = write_node_start(out, depth, "pipeline\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".rhs", index(stored.child1), false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".lhs", index(stored.child0), false)? }
+        },
+        TryPropagate => {
+            { let _ = write_node_start(out, depth, "try_propagate")? }
+            { let _ = schedule_node(tasks, index(stored.child0), depth, out)? }
+        },
+        RegionExpr => {
+            { let _ = write_node_start(out, depth, "region_expr\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".body", index(stored.child1), false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".allocator", index(stored.child0), true)? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".name", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+        },
+        MoveExpr => {
+            { let _ = write_node_start(out, depth, "move_expr")? }
+            { let _ = schedule_node(tasks, index(stored.child0), depth, out)? }
+        },
+        CastExpr => {
+            { let _ = write_node_start(out, depth, "cast_expr\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".target", index(stored.child1), false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".operand", index(stored.child0), false)? }
+        },
+        ComptimeCall => {
+            { let _ = write_node_start(out, depth, "comptime_call\n")? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".args", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".name", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+        },
+        LetStmt => {
+            { let _ = write_node_start(out, depth, "let_stmt\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".init_expr", index(stored.child1), true)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".ty", index(stored.child0), true)? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".name", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+            { let _ = push_bool_field(tasks, depth + 1 as usize, ".mutable", (stored.flags & 1) != 0)? }
+        },
+        ReturnStmt => {
+            { let _ = write_node_start(out, depth, "return_stmt\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".value", index(stored.child0), true)? }
+        },
+        BreakStmt => {
+            { let _ = write_node_start(out, depth, "break_stmt\n")? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".label", string_ref(stored.ref1_start, stored.ref1_end, stored.ref1_source), (stored.flags & 2) != 0, true)? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".keyword", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+        },
+        ContinueStmt => {
+            { let _ = write_node_start(out, depth, "continue_stmt\n")? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".label", string_ref(stored.ref1_start, stored.ref1_end, stored.ref1_source), (stored.flags & 2) != 0, true)? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".keyword", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+        },
+        UnreachableStmt => {
+            { let _ = write_node_start(out, depth, "unreachable_stmt")? }
+            { let _ = write_string_ref_inline(out, string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), source)? }
+        },
+        ExprStmt => {
+            { let _ = write_node_start(out, depth, "expr_stmt\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".expr", index(stored.child0), false)? }
+        },
+        DeferStmt => {
+            { let _ = write_node_start(out, depth, "defer_stmt\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".expr", index(stored.child0), false)? }
+        },
+        FnDecl => {
+            { let _ = write_node_start(out, depth, "fn_decl\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".body", index(stored.child1), false)? }
+            { let _ = push_bool_field(tasks, depth + 1 as usize, ".is_extern", (stored.flags & 1) != 0)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".return_type", index(stored.child0), true)? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".params", list.List[NodeIdx]{ .data = stored.list1_data, .len = stored.list1_len, .capacity = stored.list1_capacity })? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".generic_params", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".name", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+        },
+        TestDecl => {
+            { let _ = write_node_start(out, depth, "test_decl\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".body", index(stored.child0), false)? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".name", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), (stored.flags & 1) != 0, true)? }
+        },
+        StructDecl => {
+            { let _ = write_node_start(out, depth, "struct_decl\n")? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".fields", list.List[NodeIdx]{ .data = stored.list1_data, .len = stored.list1_len, .capacity = stored.list1_capacity })? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".generic_params", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".name", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+        },
+        EnumDecl => {
+            { let _ = write_node_start(out, depth, "enum_decl\n")? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".variants", list.List[NodeIdx]{ .data = stored.list1_data, .len = stored.list1_len, .capacity = stored.list1_capacity })? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".generic_params", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".name", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+        },
+        ImportDecl => {
+            { let _ = write_node_start(out, depth, "import_decl\n")? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".alias", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), (stored.flags & 1) != 0, true)? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".path", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+        },
+        IfExpr => {
+            { let _ = write_node_start(out, depth, "if_expr\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".else_body", index(stored.child2), true)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".then_body", index(stored.child1), false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".cond", index(stored.child0), false)? }
+        },
+        WhileExpr => {
+            { let _ = write_node_start(out, depth, "while_expr\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".body", index(stored.child1), false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".cond", index(stored.child0), false)? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".label", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), (stored.flags & 1) != 0, true)? }
+        },
+        ForRange => {
+            { let _ = write_node_start(out, depth, "for_range\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".body", index(stored.child2), false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".end", index(stored.child1), false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".start", index(stored.child0), false)? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".var_name", string_ref(stored.ref1_start, stored.ref1_end, stored.ref1_source), true, false)? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".label", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), (stored.flags & 1) != 0, true)? }
+        },
+        ForEach => {
+            { let _ = write_node_start(out, depth, "for_each\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".body", index(stored.child1), false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".iterable", index(stored.child0), false)? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".var_name", string_ref(stored.ref1_start, stored.ref1_end, stored.ref1_source), true, false)? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".label", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), (stored.flags & 1) != 0, true)? }
+        },
+        MatchExpr => {
+            { let _ = write_node_start(out, depth, "match_expr\n")? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".arms", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".scrutinee", index(stored.child0), false)? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".keyword", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+        },
+        Block => {
+            { let _ = write_node_start(out, depth, "block\n")? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".stmts", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+        },
+        Module => {
+            { let _ = write_node_start(out, depth, "module\n")? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".decls", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+        },
+        Param => {
+            { let _ = write_node_start(out, depth, "param\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".ty", index(stored.child0), false)? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".name", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+        },
+        Field => {
+            { let _ = write_node_start(out, depth, "field\n")? }
+            { let _ = push_type_repr_field(tasks, depth + 1 as usize, ".ty", stored.type_repr, index(stored.child0))? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".name", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+        },
+        EnumVariant => {
+            { let _ = write_node_start(out, depth, "enum_variant\n")? }
+            { let _ = push_list_field(tasks, depth + 1 as usize, ".fields", list.List[NodeIdx]{ .data = stored.list0_data, .len = stored.list0_len, .capacity = stored.list0_capacity })? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".name", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+        },
+        MatchArm => {
+            { let _ = write_node_start(out, depth, "match_arm\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".body", index(stored.child2), false)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".guard", index(stored.child1), true)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".pattern", index(stored.child0), false)? }
+        },
+        StructInitField => {
+            { let _ = write_node_start(out, depth, "struct_init_field\n")? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".value", index(stored.child0), false)? }
+            { let _ = push_string_field(tasks, depth + 1 as usize, ".name", string_ref(stored.ref0_start, stored.ref0_end, stored.ref0_source), true, false)? }
+        },
+    }
+    return Ok(out.len)
+}
+
+fn write_module(nodes: &list.List[Node], source: String, module: NodeIdx, out: &mut list.List[u8]) -> Result[usize, string_builder.BuildError] {
+    { let _ = string_builder.append(out, "wfr-ast 1\n")? }
+    mut tasks = list.new[DumpTask]()
+    mut root_task = new_task(0, 0 as usize)
+    root_task.node = module.value
+    let root_pushed = { push_task(&mut tasks, root_task) }
+    match root_pushed {
+        Ok(_) => {},
+        Err(error) => { return Err(error) },
+    }
+    while tasks.len > 0 {
+        let task = { list.read_at[DumpTask](tasks.data, tasks.len - 1 as usize) }
+        tasks.len -= 1 as usize
+        let processed = { process_task(nodes, source, task, &mut tasks, out) }
+        match processed {
+            Ok(_) => {},
+            Err(error) => { return Err(error) },
+        }
+    }
+    return Ok(out.len)
+}
+
+fn binary_op_from_code(code: u8) -> BinaryOp {
+    return match code {
+        0 => Add,
+        1 => Sub,
+        2 => Mul,
+        3 => Div,
+        4 => Mod,
+        5 => BitAnd,
+        6 => BitOr,
+        7 => BitXor,
+        8 => ShiftLeft,
+        9 => ShiftRight,
+        10 => Eq,
+        11 => Ne,
+        12 => Lt,
+        13 => Gt,
+        14 => Le,
+        15 => Ge,
+        16 => AndOp,
+        17 => OrOp,
+        18 => Assign,
+        19 => AddAssign,
+        20 => SubAssign,
+        21 => MulAssign,
+        22 => DivAssign,
+        23 => Range,
+        _ => Range,
+    }
+}
+
+fn unary_op_from_code(code: u8) -> UnaryOp {
+    return match code {
+        0 => Neg,
+        1 => Not,
+        2 => BitNot,
+        3 => Ref,
+        _ => MutRef,
+    }
+}
+
+struct Reader {
+    text: String,
+    source: String,
+    pos: usize,
+}
+
+fn current_line(reader: &Reader, out: &mut String) -> bool {
+    if reader.pos > reader.text.len as usize { return false }
+    mut finish = reader.pos
+    let text_len = reader.text.len as usize
+    while finish < text_len && reader.text[finish] != '\n' { finish += 1 as usize }
+    mut line_end = finish
+    if line_end > reader.pos && reader.text[line_end - 1 as usize] == '\r' { line_end -= 1 as usize }
+    out.* = reader.text[reader.pos..line_end]
+    return true
+}
+
+fn advance_line(reader: &mut Reader) {
+    let text_len = reader.text.len as usize
+    while reader.pos < text_len && reader.text[reader.pos] != '\n' { reader.pos += 1 as usize }
+    if reader.pos < text_len { reader.pos += 1 as usize }
+}
+
+fn line_content(reader: &Reader, depth: usize, out: &mut String) -> bool {
+    mut line: String = ""
+    if !current_line(reader, &mut line) { return false }
+    let needed = depth * 2 as usize
+    if line.len as usize < needed { return false }
+    mut i: usize = 0
+    while i < needed {
+        if line[i] != ' ' { return false }
+        i += 1 as usize
+    }
+    out.* = line[needed..line.len as usize]
+    return true
+}
+
+fn consume_line(reader: &mut Reader, depth: usize, expected: String) -> bool {
+    mut content: String = ""
+    if !line_content(&reader.*, depth, &mut content) { return false }
+    if !string_eq(content, expected) { return false }
+    { advance_line(reader) }
+    return true
+}
+
+fn prefix_at(value: String, pos: usize, prefix: String) -> bool {
+    if pos + prefix.len as usize > value.len as usize { return false }
+    mut i: usize = 0
+    while i < prefix.len as usize {
+        if value[pos + i] != prefix[i] { return false }
+        i += 1 as usize
+    }
+    return true
+}
+
+fn parse_u32_at(value: String, pos: &mut usize, out: &mut u32) -> bool {
+    let start = pos.*
+    mut acc: u64 = 0
+    while pos.* < value.len as usize {
+        let byte = value[pos.*]
+        if byte < '0' || byte > '9' { break }
+        acc = acc * 10 + (byte - '0') as u64
+        if acc > 4294967295 { return false }
+        pos.* += 1 as usize
+    }
+    if pos.* == start { return false }
+    out.* = acc as u32
+    return true
+}
+
+fn parse_string_ref(value: String, source: String, out: &mut StringRef) -> bool {
+    mut pos: usize = 0
+    if !prefix_at(value, pos, "source=") { return false }
+    pos += 7 as usize
+    mut source_id: u32 = 0
+    let source_id_ok = { parse_u32_at(value, &mut pos, &mut source_id) }
+    if !source_id_ok { return false }
+    if !prefix_at(value, pos, " span=") { return false }
+    pos += 6 as usize
+    mut start: u32 = 0
+    let start_ok = { parse_u32_at(value, &mut pos, &mut start) }
+    if !start_ok { return false }
+    if !prefix_at(value, pos, "..") { return false }
+    pos += 2 as usize
+    mut finish: u32 = 0
+    let finish_ok = { parse_u32_at(value, &mut pos, &mut finish) }
+    if !finish_ok { return false }
+    if !prefix_at(value, pos, " text=\"") { return false }
+    if value.len == 0 || value[value.len as usize - 1 as usize] != '"' { return false }
+    if finish < start || finish as usize > source.len as usize { return false }
+    out.* = string_ref(start, finish, source_id)
+    return true
+}
+
+fn parse_float_text(value: String, out: &mut f64) -> bool {
+    if value.len == 0 { return false }
+    mut pos: usize = 0
+    mut negative = false
+    if value[pos] == '-' {
+        negative = true
+        pos += 1 as usize
+        if pos == value.len as usize { return false }
+    }
+    mut significand: f64 = 0.0
+    mut divisor: f64 = 1.0
+    mut digits: usize = 0
+    while pos < value.len as usize && value[pos] >= '0' && value[pos] <= '9' {
+        significand = significand * 10.0 + (value[pos] - '0') as f64
+        digits += 1 as usize
+        pos += 1 as usize
+    }
+    if pos < value.len as usize && value[pos] == '.' {
+        pos += 1 as usize
+        while pos < value.len as usize && value[pos] >= '0' && value[pos] <= '9' {
+            significand = significand * 10.0 + (value[pos] - '0') as f64
+            divisor *= 10.0
+            digits += 1 as usize
+            pos += 1 as usize
+        }
+    }
+    if digits == 0 { return false }
+    mut number = significand / divisor
+    if pos < value.len as usize && (value[pos] == 'e' || value[pos] == 'E') {
+        pos += 1 as usize
+        mut exp_negative = false
+        if pos < value.len as usize && (value[pos] == '-' || value[pos] == '+') {
+            exp_negative = value[pos] == '-'
+            pos += 1 as usize
+        }
+        let exp_start = pos
+        mut exponent: i32 = 0
+        while pos < value.len as usize && value[pos] >= '0' && value[pos] <= '9' {
+            exponent = exponent * 10 + (value[pos] - '0') as i32
+            pos += 1 as usize
+        }
+        if pos == exp_start { return false }
+        mut i: i32 = 0
+        while i < exponent {
+            if exp_negative { number /= 10.0 } else { number *= 10.0 }
+            i += 1
+        }
+    }
+    if pos != value.len as usize { return false }
+    out.* = if negative { -number } else { number }
+    return true
+}
+
+fn emit_node(nodes: &mut list.List[Node], item_addr: usize, out: &mut NodeIdx) -> bool {
+    let result = { append_node(nodes, item_addr, out) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn parse_list_items(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut list.List[NodeIdx]) -> bool {
+    out.* = empty_nodes()
+    mut expected_index: u32 = 0
+    while true {
+        mut content: String = ""
+        if !line_content(&reader.*, depth, &mut content) { break }
+        if content.len == 0 || content[0] != '[' { break }
+        mut pos: usize = 1
+        mut item_index: u32 = 0
+        let index_ok = { parse_u32_at(content, &mut pos, &mut item_index) }
+        if !index_ok { return false }
+        if item_index != expected_index || pos >= content.len as usize || content[pos] != ']' || pos + 1 as usize != content.len as usize { return false }
+        { advance_line(reader) }
+        mut child = none()
+        let child_ok = { parse_node(reader, nodes, depth + 1 as usize, &mut child) }
+        if !child_ok { return false }
+        let appended = { append_child(out, child) }
+        if match appended { Ok(_) => false, Err(_) => true } { return false }
+        expected_index += 1
+    }
+    return true
+}
+
+fn parse_direct_list(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, tail: String, out: &mut list.List[NodeIdx]) -> bool {
+    if string_eq(tail, "[]") {
+        out.* = empty_nodes()
+        return true
+    }
+    if tail.len != 0 { return false }
+    return parse_list_items(reader, nodes, depth + 1 as usize, out)
+}
+
+fn parse_list_field(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, name: String, out: &mut list.List[NodeIdx]) -> bool {
+    mut content: String = ""
+    if !line_content(&reader.*, depth, &mut content) { return false }
+    if string_eq(content, name + " []") {
+        { advance_line(reader) }
+        out.* = empty_nodes()
+        return true
+    }
+    if !string_eq(content, name) { return false }
+    { advance_line(reader) }
+    return parse_list_items(reader, nodes, depth + 1 as usize, out)
+}
+
+fn parse_node_field(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, name: String, out: &mut NodeIdx) -> bool {
+    mut content: String = ""
+    if !line_content(&reader.*, depth, &mut content) { return false }
+    if string_eq(content, name + " none") || string_eq(content, name + " null") {
+        { advance_line(reader) }
+        out.* = none()
+        return true
+    }
+    if !string_eq(content, name) { return false }
+    { advance_line(reader) }
+    return parse_node(reader, nodes, depth + 1 as usize, out)
+}
+
+fn parse_string_field(reader: &mut Reader, depth: usize, name: String, out: &mut StringRef) -> bool {
+    mut content: String = ""
+    if !line_content(&reader.*, depth, &mut content) { return false }
+    if !prefix_at(content, 0 as usize, name + " source=") { return false }
+    let value = content[(name.len as usize + 1 as usize)..content.len as usize]
+    let value_ok = { parse_string_ref(value, reader.source, out) }
+    if !value_ok { return false }
+    { advance_line(reader) }
+    return true
+}
+
+fn parse_optional_string_field(reader: &mut Reader, depth: usize, name: String, out: &mut StringRef, present: &mut bool) -> bool {
+    mut content: String = ""
+    if !line_content(&reader.*, depth, &mut content) { return false }
+    if string_eq(content, name + " null") {
+        { advance_line(reader) }
+        present.* = false
+        return true
+    }
+    let value_ok = { parse_string_field(reader, depth, name, out) }
+    if !value_ok { return false }
+    present.* = true
+    return true
+}
+
+fn parse_bool_field(reader: &mut Reader, depth: usize, name: String, out: &mut bool) -> bool {
+    mut content: String = ""
+    if !line_content(&reader.*, depth, &mut content) { return false }
+    if string_eq(content, name + " true") {
+        out.* = true
+    } else if string_eq(content, name + " false") {
+        out.* = false
+    } else {
+        return false
+    }
+    { advance_line(reader) }
+    return true
+}
+
+fn parse_type_repr_field(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, name: String, repr: &mut u32, child: &mut NodeIdx) -> bool {
+    mut content: String = ""
+    if !line_content(&reader.*, depth, &mut content) { return false }
+    if string_eq(content, name + " plain") {
+        repr.* = 0
+    } else if string_eq(content, name + " reference") {
+        repr.* = 1
+    } else if string_eq(content, name + " mut_reference") {
+        repr.* = 2
+    } else {
+        return false
+    }
+    { advance_line(reader) }
+    let payload_ok = { consume_line(reader, depth + 1 as usize, "payload") }
+    if !payload_ok { return false }
+    return parse_node(reader, nodes, depth + 2 as usize, child)
+}
+
+fn parse_binary_op_field(reader: &mut Reader, depth: usize, out: &mut BinaryOp) -> bool {
+    mut content: String = ""
+    if !line_content(&reader.*, depth, &mut content) { return false }
+    if !prefix_at(content, 0 as usize, ".op ") { return false }
+    let name = content[4..content.len as usize]
+    let op_ok = { binary_op_from_name(name, out) }
+    if !op_ok { return false }
+    { advance_line(reader) }
+    return true
+}
+
+fn parse_unary_op_field(reader: &mut Reader, depth: usize, out: &mut UnaryOp) -> bool {
+    mut content: String = ""
+    if !line_content(&reader.*, depth, &mut content) { return false }
+    if !prefix_at(content, 0 as usize, ".op ") { return false }
+    let name = content[4..content.len as usize]
+    let op_ok = { unary_op_from_name(name, out) }
+    if !op_ok { return false }
+    { advance_line(reader) }
+    return true
+}
+
+fn parse_binary_op_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut op = Add
+    mut left = none()
+    mut right = none()
+    let field_0_ok = { parse_binary_op_field(reader, depth + 1 as usize, &mut op) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".left", &mut left) }
+    if !field_1_ok { return false }
+    let field_2_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".right", &mut right) }
+    if !field_2_ok { return false }
+    mut item = new_node(BinaryOperation)
+    item.op = op as u8
+    { child_to_node(&mut item, 0, left) }
+    { child_to_node(&mut item, 1, right) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_unary_op_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut op = Neg
+    mut operand = none()
+    let field_0_ok = { parse_unary_op_field(reader, depth + 1 as usize, &mut op) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".operand", &mut operand) }
+    if !field_1_ok { return false }
+    mut item = new_node(UnaryOperation)
+    item.op = op as u8
+    { child_to_node(&mut item, 0, operand) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_call_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut func = none()
+    mut args = empty_nodes()
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".func", &mut func) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".args", &mut args) }
+    if !field_1_ok { return false }
+    mut item = new_node(Call)
+    { child_to_node(&mut item, 0, func) }
+    { list_to_node(&mut item, 0, args) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_field_access_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut object = none()
+    mut field = string_ref(0, 0, 0)
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".object", &mut object) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_string_field(reader, depth + 1 as usize, ".field", &mut field) }
+    if !field_1_ok { return false }
+    mut item = new_node(FieldAccess)
+    { child_to_node(&mut item, 0, object) }
+    { ref_to_node(&mut item, 0, field) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_index_access_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut object = none()
+    mut index = none()
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".object", &mut object) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".index", &mut index) }
+    if !field_1_ok { return false }
+    mut item = new_node(IndexAccess)
+    { child_to_node(&mut item, 0, object) }
+    { child_to_node(&mut item, 1, index) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_array_type_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut size = none()
+    mut elem = none()
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".size", &mut size) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".elem", &mut elem) }
+    if !field_1_ok { return false }
+    mut item = new_node(ArrayType)
+    { child_to_node(&mut item, 0, size) }
+    { child_to_node(&mut item, 1, elem) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_generic_app_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut base = none()
+    mut args = empty_nodes()
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".base", &mut base) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".args", &mut args) }
+    if !field_1_ok { return false }
+    mut item = new_node(GenericApp)
+    { child_to_node(&mut item, 0, base) }
+    { list_to_node(&mut item, 0, args) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_struct_init_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut ty = none()
+    mut fields = empty_nodes()
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".ty", &mut ty) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".fields", &mut fields) }
+    if !field_1_ok { return false }
+    mut item = new_node(StructInit)
+    { child_to_node(&mut item, 0, ty) }
+    { list_to_node(&mut item, 0, fields) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_range_expr_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut start = none()
+    mut end = none()
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".start", &mut start) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".end", &mut end) }
+    if !field_1_ok { return false }
+    mut item = new_node(RangeExpr)
+    { child_to_node(&mut item, 0, start) }
+    { child_to_node(&mut item, 1, end) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_fn_type_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut params = empty_nodes()
+    mut return_type = none()
+    let field_0_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".params", &mut params) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".return_type", &mut return_type) }
+    if !field_1_ok { return false }
+    mut item = new_node(FnType)
+    { list_to_node(&mut item, 0, params) }
+    { child_to_node(&mut item, 0, return_type) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_closure_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut params = empty_nodes()
+    mut body = none()
+    mut env = empty_nodes()
+    let field_0_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".params", &mut params) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".body", &mut body) }
+    if !field_1_ok { return false }
+    let field_2_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".env", &mut env) }
+    if !field_2_ok { return false }
+    mut item = new_node(Closure)
+    { list_to_node(&mut item, 0, params) }
+    { child_to_node(&mut item, 0, body) }
+    { list_to_node(&mut item, 1, env) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_pipeline_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut lhs = none()
+    mut rhs = none()
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".lhs", &mut lhs) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".rhs", &mut rhs) }
+    if !field_1_ok { return false }
+    mut item = new_node(Pipeline)
+    { child_to_node(&mut item, 0, lhs) }
+    { child_to_node(&mut item, 1, rhs) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_region_expr_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut name = string_ref(0, 0, 0)
+    mut allocator = none()
+    mut body = none()
+    let field_0_ok = { parse_string_field(reader, depth + 1 as usize, ".name", &mut name) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".allocator", &mut allocator) }
+    if !field_1_ok { return false }
+    let field_2_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".body", &mut body) }
+    if !field_2_ok { return false }
+    mut item = new_node(RegionExpr)
+    { ref_to_node(&mut item, 0, name) }
+    { child_to_node(&mut item, 0, allocator) }
+    { child_to_node(&mut item, 1, body) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_cast_expr_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut operand = none()
+    mut target = none()
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".operand", &mut operand) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".target", &mut target) }
+    if !field_1_ok { return false }
+    mut item = new_node(CastExpr)
+    { child_to_node(&mut item, 0, operand) }
+    { child_to_node(&mut item, 1, target) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_comptime_call_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut name = string_ref(0, 0, 0)
+    mut args = empty_nodes()
+    let field_0_ok = { parse_string_field(reader, depth + 1 as usize, ".name", &mut name) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".args", &mut args) }
+    if !field_1_ok { return false }
+    mut item = new_node(ComptimeCall)
+    { ref_to_node(&mut item, 0, name) }
+    { list_to_node(&mut item, 0, args) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_let_stmt_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut mutable = false
+    mut name = string_ref(0, 0, 0)
+    mut ty = none()
+    mut init_expr = none()
+    let field_0_ok = { parse_bool_field(reader, depth + 1 as usize, ".mutable", &mut mutable) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_string_field(reader, depth + 1 as usize, ".name", &mut name) }
+    if !field_1_ok { return false }
+    let field_2_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".ty", &mut ty) }
+    if !field_2_ok { return false }
+    let field_3_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".init_expr", &mut init_expr) }
+    if !field_3_ok { return false }
+    mut item = new_node(LetStmt)
+    if mutable { item.flags = item.flags | 1 }
+    { ref_to_node(&mut item, 0, name) }
+    { child_to_node(&mut item, 0, ty) }
+    { child_to_node(&mut item, 1, init_expr) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_return_stmt_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut value = none()
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".value", &mut value) }
+    if !field_0_ok { return false }
+    mut item = new_node(ReturnStmt)
+    { child_to_node(&mut item, 0, value) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_break_stmt_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut keyword = string_ref(0, 0, 0)
+    mut label = string_ref(0, 0, 0)
+    mut label_present = false
+    let field_0_ok = { parse_string_field(reader, depth + 1 as usize, ".keyword", &mut keyword) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_optional_string_field(reader, depth + 1 as usize, ".label", &mut label, &mut label_present) }
+    if !field_1_ok { return false }
+    mut item = new_node(BreakStmt)
+    { ref_to_node(&mut item, 0, keyword) }
+    { ref_to_node(&mut item, 1, label) }
+    if label_present { item.flags = item.flags | 2 }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_continue_stmt_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut keyword = string_ref(0, 0, 0)
+    mut label = string_ref(0, 0, 0)
+    mut label_present = false
+    let field_0_ok = { parse_string_field(reader, depth + 1 as usize, ".keyword", &mut keyword) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_optional_string_field(reader, depth + 1 as usize, ".label", &mut label, &mut label_present) }
+    if !field_1_ok { return false }
+    mut item = new_node(ContinueStmt)
+    { ref_to_node(&mut item, 0, keyword) }
+    { ref_to_node(&mut item, 1, label) }
+    if label_present { item.flags = item.flags | 2 }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_expr_stmt_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut expr = none()
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".expr", &mut expr) }
+    if !field_0_ok { return false }
+    mut item = new_node(ExprStmt)
+    { child_to_node(&mut item, 0, expr) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_defer_stmt_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut expr = none()
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".expr", &mut expr) }
+    if !field_0_ok { return false }
+    mut item = new_node(DeferStmt)
+    { child_to_node(&mut item, 0, expr) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_fn_decl_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut name = string_ref(0, 0, 0)
+    mut generic_params = empty_nodes()
+    mut params = empty_nodes()
+    mut return_type = none()
+    mut is_extern = false
+    mut body = none()
+    let field_0_ok = { parse_string_field(reader, depth + 1 as usize, ".name", &mut name) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".generic_params", &mut generic_params) }
+    if !field_1_ok { return false }
+    let field_2_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".params", &mut params) }
+    if !field_2_ok { return false }
+    let field_3_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".return_type", &mut return_type) }
+    if !field_3_ok { return false }
+    let field_4_ok = { parse_bool_field(reader, depth + 1 as usize, ".is_extern", &mut is_extern) }
+    if !field_4_ok { return false }
+    let field_5_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".body", &mut body) }
+    if !field_5_ok { return false }
+    mut item = new_node(FnDecl)
+    { ref_to_node(&mut item, 0, name) }
+    { list_to_node(&mut item, 0, generic_params) }
+    { list_to_node(&mut item, 1, params) }
+    { child_to_node(&mut item, 0, return_type) }
+    if is_extern { item.flags = item.flags | 1 }
+    { child_to_node(&mut item, 1, body) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_test_decl_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut name = string_ref(0, 0, 0)
+    mut name_present = false
+    mut body = none()
+    let field_0_ok = { parse_optional_string_field(reader, depth + 1 as usize, ".name", &mut name, &mut name_present) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".body", &mut body) }
+    if !field_1_ok { return false }
+    mut item = new_node(TestDecl)
+    { ref_to_node(&mut item, 0, name) }
+    if name_present { item.flags = item.flags | 1 }
+    { child_to_node(&mut item, 0, body) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_struct_decl_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut name = string_ref(0, 0, 0)
+    mut generic_params = empty_nodes()
+    mut fields = empty_nodes()
+    let field_0_ok = { parse_string_field(reader, depth + 1 as usize, ".name", &mut name) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".generic_params", &mut generic_params) }
+    if !field_1_ok { return false }
+    let field_2_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".fields", &mut fields) }
+    if !field_2_ok { return false }
+    mut item = new_node(StructDecl)
+    { ref_to_node(&mut item, 0, name) }
+    { list_to_node(&mut item, 0, generic_params) }
+    { list_to_node(&mut item, 1, fields) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_enum_decl_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut name = string_ref(0, 0, 0)
+    mut generic_params = empty_nodes()
+    mut variants = empty_nodes()
+    let field_0_ok = { parse_string_field(reader, depth + 1 as usize, ".name", &mut name) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".generic_params", &mut generic_params) }
+    if !field_1_ok { return false }
+    let field_2_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".variants", &mut variants) }
+    if !field_2_ok { return false }
+    mut item = new_node(EnumDecl)
+    { ref_to_node(&mut item, 0, name) }
+    { list_to_node(&mut item, 0, generic_params) }
+    { list_to_node(&mut item, 1, variants) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_import_decl_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut path = empty_nodes()
+    mut alias = string_ref(0, 0, 0)
+    mut alias_present = false
+    let field_0_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".path", &mut path) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_optional_string_field(reader, depth + 1 as usize, ".alias", &mut alias, &mut alias_present) }
+    if !field_1_ok { return false }
+    mut item = new_node(ImportDecl)
+    { list_to_node(&mut item, 0, path) }
+    { ref_to_node(&mut item, 0, alias) }
+    if alias_present { item.flags = item.flags | 1 }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_if_expr_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut cond = none()
+    mut then_body = none()
+    mut else_body = none()
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".cond", &mut cond) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".then_body", &mut then_body) }
+    if !field_1_ok { return false }
+    let field_2_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".else_body", &mut else_body) }
+    if !field_2_ok { return false }
+    mut item = new_node(IfExpr)
+    { child_to_node(&mut item, 0, cond) }
+    { child_to_node(&mut item, 1, then_body) }
+    { child_to_node(&mut item, 2, else_body) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_while_expr_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut label = string_ref(0, 0, 0)
+    mut label_present = false
+    mut cond = none()
+    mut body = none()
+    let field_0_ok = { parse_optional_string_field(reader, depth + 1 as usize, ".label", &mut label, &mut label_present) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".cond", &mut cond) }
+    if !field_1_ok { return false }
+    let field_2_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".body", &mut body) }
+    if !field_2_ok { return false }
+    mut item = new_node(WhileExpr)
+    { ref_to_node(&mut item, 0, label) }
+    if label_present { item.flags = item.flags | 1 }
+    { child_to_node(&mut item, 0, cond) }
+    { child_to_node(&mut item, 1, body) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_for_range_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut label = string_ref(0, 0, 0)
+    mut label_present = false
+    mut var_name = string_ref(0, 0, 0)
+    mut start = none()
+    mut end = none()
+    mut body = none()
+    let field_0_ok = { parse_optional_string_field(reader, depth + 1 as usize, ".label", &mut label, &mut label_present) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_string_field(reader, depth + 1 as usize, ".var_name", &mut var_name) }
+    if !field_1_ok { return false }
+    let field_2_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".start", &mut start) }
+    if !field_2_ok { return false }
+    let field_3_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".end", &mut end) }
+    if !field_3_ok { return false }
+    let field_4_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".body", &mut body) }
+    if !field_4_ok { return false }
+    mut item = new_node(ForRange)
+    { ref_to_node(&mut item, 0, label) }
+    if label_present { item.flags = item.flags | 1 }
+    { ref_to_node(&mut item, 1, var_name) }
+    { child_to_node(&mut item, 0, start) }
+    { child_to_node(&mut item, 1, end) }
+    { child_to_node(&mut item, 2, body) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_for_each_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut label = string_ref(0, 0, 0)
+    mut label_present = false
+    mut var_name = string_ref(0, 0, 0)
+    mut iterable = none()
+    mut body = none()
+    let field_0_ok = { parse_optional_string_field(reader, depth + 1 as usize, ".label", &mut label, &mut label_present) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_string_field(reader, depth + 1 as usize, ".var_name", &mut var_name) }
+    if !field_1_ok { return false }
+    let field_2_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".iterable", &mut iterable) }
+    if !field_2_ok { return false }
+    let field_3_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".body", &mut body) }
+    if !field_3_ok { return false }
+    mut item = new_node(ForEach)
+    { ref_to_node(&mut item, 0, label) }
+    if label_present { item.flags = item.flags | 1 }
+    { ref_to_node(&mut item, 1, var_name) }
+    { child_to_node(&mut item, 0, iterable) }
+    { child_to_node(&mut item, 1, body) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_match_expr_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut keyword = string_ref(0, 0, 0)
+    mut scrutinee = none()
+    mut arms = empty_nodes()
+    let field_0_ok = { parse_string_field(reader, depth + 1 as usize, ".keyword", &mut keyword) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".scrutinee", &mut scrutinee) }
+    if !field_1_ok { return false }
+    let field_2_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".arms", &mut arms) }
+    if !field_2_ok { return false }
+    mut item = new_node(MatchExpr)
+    { ref_to_node(&mut item, 0, keyword) }
+    { child_to_node(&mut item, 0, scrutinee) }
+    { list_to_node(&mut item, 0, arms) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_block_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut stmts = empty_nodes()
+    let field_0_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".stmts", &mut stmts) }
+    if !field_0_ok { return false }
+    mut item = new_node(Block)
+    { list_to_node(&mut item, 0, stmts) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_module_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut decls = empty_nodes()
+    let field_0_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".decls", &mut decls) }
+    if !field_0_ok { return false }
+    mut item = new_node(Module)
+    { list_to_node(&mut item, 0, decls) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_param_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut name = string_ref(0, 0, 0)
+    mut ty = none()
+    let field_0_ok = { parse_string_field(reader, depth + 1 as usize, ".name", &mut name) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".ty", &mut ty) }
+    if !field_1_ok { return false }
+    mut item = new_node(Param)
+    { ref_to_node(&mut item, 0, name) }
+    { child_to_node(&mut item, 0, ty) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_field_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut name = string_ref(0, 0, 0)
+    mut ty_repr: u32 = 0
+    mut ty = none()
+    let field_0_ok = { parse_string_field(reader, depth + 1 as usize, ".name", &mut name) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_type_repr_field(reader, nodes, depth + 1 as usize, ".ty", &mut ty_repr, &mut ty) }
+    if !field_1_ok { return false }
+    mut item = new_node(Field)
+    { ref_to_node(&mut item, 0, name) }
+    item.type_repr = ty_repr as u8
+    { child_to_node(&mut item, 0, ty) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_enum_variant_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut name = string_ref(0, 0, 0)
+    mut fields = empty_nodes()
+    let field_0_ok = { parse_string_field(reader, depth + 1 as usize, ".name", &mut name) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_list_field(reader, nodes, depth + 1 as usize, ".fields", &mut fields) }
+    if !field_1_ok { return false }
+    mut item = new_node(EnumVariant)
+    { ref_to_node(&mut item, 0, name) }
+    { list_to_node(&mut item, 0, fields) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_match_arm_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut pattern = none()
+    mut guard = none()
+    mut body = none()
+    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".pattern", &mut pattern) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".guard", &mut guard) }
+    if !field_1_ok { return false }
+    let field_2_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".body", &mut body) }
+    if !field_2_ok { return false }
+    mut item = new_node(MatchArm)
+    { child_to_node(&mut item, 0, pattern) }
+    { child_to_node(&mut item, 1, guard) }
+    { child_to_node(&mut item, 2, body) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+fn parse_struct_init_field_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut name = string_ref(0, 0, 0)
+    mut value = none()
+    let field_0_ok = { parse_string_field(reader, depth + 1 as usize, ".name", &mut name) }
+    if !field_0_ok { return false }
+    let field_1_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".value", &mut value) }
+    if !field_1_ok { return false }
+    mut item = new_node(StructInitField)
+    { ref_to_node(&mut item, 0, name) }
+    { child_to_node(&mut item, 0, value) }
+    return emit_node(nodes, unsafe { (&item) as usize }, out)
+}
+
+
+fn parse_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
+    mut content: String = ""
+    if !line_content(&reader.*, depth, &mut content) { return false }
+    mut split: usize = 0
+    while split < content.len as usize && content[split] != ' ' { split += 1 as usize }
+    let kind = content[0..split]
+    mut tail: String = ""
+    if split < content.len as usize { tail = content[(split + 1 as usize)..content.len as usize] }
+    { advance_line(reader) }
+
+    if string_eq(kind, "none") && tail.len == 0 {
+        out.* = none()
+        return true
+    }
+    if string_eq(kind, "int_literal") {
+        let parsed = { parse.parse_i64(tail) }
+        match parsed {
+            Ok(value) => {
+                mut item = new_node(IntLiteral)
+                item.int_value = value
+                return emit_node(nodes, unsafe { (&item) as usize }, out)
+            },
+            Err(_) => { return false },
+        }
+    }
+    if string_eq(kind, "float_literal") {
+        mut value: f64 = 0.0
+        if !parse_float_text(tail, &mut value) { return false }
+        mut item = new_node(FloatLiteral)
+        item.float_value = value
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "bool_literal") {
+        if !string_eq(tail, "true") && !string_eq(tail, "false") { return false }
+        mut item = new_node(BoolLiteral)
+        if string_eq(tail, "true") { item.flags = 1 }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "null_literal") && tail.len == 0 {
+        mut item = new_node(NullLiteral)
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "string_literal") {
+        mut reference = string_ref(0, 0, 0)
+        let reference_ok = { parse_string_ref(tail, reader.source, &mut reference) }
+        if !reference_ok { return false }
+        mut item = new_node(StringLiteral)
+        { ref_to_node(&mut item, 0, reference) }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "char_literal") {
+        mut reference = string_ref(0, 0, 0)
+        let reference_ok = { parse_string_ref(tail, reader.source, &mut reference) }
+        if !reference_ok { return false }
+        mut item = new_node(CharLiteral)
+        { ref_to_node(&mut item, 0, reference) }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "identifier") {
+        mut reference = string_ref(0, 0, 0)
+        let reference_ok = { parse_string_ref(tail, reader.source, &mut reference) }
+        if !reference_ok { return false }
+        mut item = new_node(Identifier)
+        { ref_to_node(&mut item, 0, reference) }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "fn_ref") {
+        mut reference = string_ref(0, 0, 0)
+        let reference_ok = { parse_string_ref(tail, reader.source, &mut reference) }
+        if !reference_ok { return false }
+        mut item = new_node(FnRef)
+        { ref_to_node(&mut item, 0, reference) }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "unreachable_stmt") {
+        mut reference = string_ref(0, 0, 0)
+        let reference_ok = { parse_string_ref(tail, reader.source, &mut reference) }
+        if !reference_ok { return false }
+        mut item = new_node(UnreachableStmt)
+        { ref_to_node(&mut item, 0, reference) }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "array_literal") {
+        mut items = empty_nodes()
+        let items_ok = { parse_direct_list(reader, nodes, depth, tail, &mut items) }
+        if !items_ok { return false }
+        mut item = new_node(ArrayLiteral)
+        { list_to_node(&mut item, 0, items) }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "deref") && tail.len == 0 {
+        mut child = none()
+        let child_ok = { parse_node(reader, nodes, depth + 1 as usize, &mut child) }
+        if !child_ok { return false }
+        mut item = new_node(Deref)
+        { child_to_node(&mut item, 0, child) }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "paren_expr") && tail.len == 0 {
+        mut child = none()
+        let child_ok = { parse_node(reader, nodes, depth + 1 as usize, &mut child) }
+        if !child_ok { return false }
+        mut item = new_node(ParenExpr)
+        { child_to_node(&mut item, 0, child) }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "comptime_block") && tail.len == 0 {
+        mut child = none()
+        let child_ok = { parse_node(reader, nodes, depth + 1 as usize, &mut child) }
+        if !child_ok { return false }
+        mut item = new_node(ComptimeBlock)
+        { child_to_node(&mut item, 0, child) }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "comptime_expr") && tail.len == 0 {
+        mut child = none()
+        let child_ok = { parse_node(reader, nodes, depth + 1 as usize, &mut child) }
+        if !child_ok { return false }
+        mut item = new_node(ComptimeExpr)
+        { child_to_node(&mut item, 0, child) }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "unsafe_block") && tail.len == 0 {
+        mut child = none()
+        let child_ok = { parse_node(reader, nodes, depth + 1 as usize, &mut child) }
+        if !child_ok { return false }
+        mut item = new_node(UnsafeBlock)
+        { child_to_node(&mut item, 0, child) }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "try_propagate") && tail.len == 0 {
+        mut child = none()
+        let child_ok = { parse_node(reader, nodes, depth + 1 as usize, &mut child) }
+        if !child_ok { return false }
+        mut item = new_node(TryPropagate)
+        { child_to_node(&mut item, 0, child) }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "move_expr") && tail.len == 0 {
+        mut child = none()
+        let child_ok = { parse_node(reader, nodes, depth + 1 as usize, &mut child) }
+        if !child_ok { return false }
+        mut item = new_node(MoveExpr)
+        { child_to_node(&mut item, 0, child) }
+        return emit_node(nodes, unsafe { (&item) as usize }, out)
+    }
+    if string_eq(kind, "binary_op") && tail.len == 0 { return parse_binary_op_node(reader, nodes, depth, out) }
+    if string_eq(kind, "unary_op") && tail.len == 0 { return parse_unary_op_node(reader, nodes, depth, out) }
+    if string_eq(kind, "call") && tail.len == 0 { return parse_call_node(reader, nodes, depth, out) }
+    if string_eq(kind, "field_access") && tail.len == 0 { return parse_field_access_node(reader, nodes, depth, out) }
+    if string_eq(kind, "index_access") && tail.len == 0 { return parse_index_access_node(reader, nodes, depth, out) }
+    if string_eq(kind, "array_type") && tail.len == 0 { return parse_array_type_node(reader, nodes, depth, out) }
+    if string_eq(kind, "generic_app") && tail.len == 0 { return parse_generic_app_node(reader, nodes, depth, out) }
+    if string_eq(kind, "struct_init") && tail.len == 0 { return parse_struct_init_node(reader, nodes, depth, out) }
+    if string_eq(kind, "range_expr") && tail.len == 0 { return parse_range_expr_node(reader, nodes, depth, out) }
+    if string_eq(kind, "fn_type") && tail.len == 0 { return parse_fn_type_node(reader, nodes, depth, out) }
+    if string_eq(kind, "closure") && tail.len == 0 { return parse_closure_node(reader, nodes, depth, out) }
+    if string_eq(kind, "pipeline") && tail.len == 0 { return parse_pipeline_node(reader, nodes, depth, out) }
+    if string_eq(kind, "region_expr") && tail.len == 0 { return parse_region_expr_node(reader, nodes, depth, out) }
+    if string_eq(kind, "cast_expr") && tail.len == 0 { return parse_cast_expr_node(reader, nodes, depth, out) }
+    if string_eq(kind, "comptime_call") && tail.len == 0 { return parse_comptime_call_node(reader, nodes, depth, out) }
+    if string_eq(kind, "let_stmt") && tail.len == 0 { return parse_let_stmt_node(reader, nodes, depth, out) }
+    if string_eq(kind, "return_stmt") && tail.len == 0 { return parse_return_stmt_node(reader, nodes, depth, out) }
+    if string_eq(kind, "break_stmt") && tail.len == 0 { return parse_break_stmt_node(reader, nodes, depth, out) }
+    if string_eq(kind, "continue_stmt") && tail.len == 0 { return parse_continue_stmt_node(reader, nodes, depth, out) }
+    if string_eq(kind, "expr_stmt") && tail.len == 0 { return parse_expr_stmt_node(reader, nodes, depth, out) }
+    if string_eq(kind, "defer_stmt") && tail.len == 0 { return parse_defer_stmt_node(reader, nodes, depth, out) }
+    if string_eq(kind, "fn_decl") && tail.len == 0 { return parse_fn_decl_node(reader, nodes, depth, out) }
+    if string_eq(kind, "test_decl") && tail.len == 0 { return parse_test_decl_node(reader, nodes, depth, out) }
+    if string_eq(kind, "struct_decl") && tail.len == 0 { return parse_struct_decl_node(reader, nodes, depth, out) }
+    if string_eq(kind, "enum_decl") && tail.len == 0 { return parse_enum_decl_node(reader, nodes, depth, out) }
+    if string_eq(kind, "import_decl") && tail.len == 0 { return parse_import_decl_node(reader, nodes, depth, out) }
+    if string_eq(kind, "if_expr") && tail.len == 0 { return parse_if_expr_node(reader, nodes, depth, out) }
+    if string_eq(kind, "while_expr") && tail.len == 0 { return parse_while_expr_node(reader, nodes, depth, out) }
+    if string_eq(kind, "for_range") && tail.len == 0 { return parse_for_range_node(reader, nodes, depth, out) }
+    if string_eq(kind, "for_each") && tail.len == 0 { return parse_for_each_node(reader, nodes, depth, out) }
+    if string_eq(kind, "match_expr") && tail.len == 0 { return parse_match_expr_node(reader, nodes, depth, out) }
+    if string_eq(kind, "block") && tail.len == 0 { return parse_block_node(reader, nodes, depth, out) }
+    if string_eq(kind, "module") && tail.len == 0 { return parse_module_node(reader, nodes, depth, out) }
+    if string_eq(kind, "param") && tail.len == 0 { return parse_param_node(reader, nodes, depth, out) }
+    if string_eq(kind, "field") && tail.len == 0 { return parse_field_node(reader, nodes, depth, out) }
+    if string_eq(kind, "enum_variant") && tail.len == 0 { return parse_enum_variant_node(reader, nodes, depth, out) }
+    if string_eq(kind, "match_arm") && tail.len == 0 { return parse_match_arm_node(reader, nodes, depth, out) }
+    if string_eq(kind, "struct_init_field") && tail.len == 0 { return parse_struct_init_field_node(reader, nodes, depth, out) }
+    return false
+}
+
+fn round_trip(source: String, canonical: String, out: &mut list.List[u8]) -> bool {
+    mut reader = Reader{ .text = canonical, .source = source, .pos = 0 }
+    let header_ok = { consume_line(&mut reader, 0 as usize, "wfr-ast 1") }
+    if !header_ok { return false }
+    mut nodes = list.new[Node]()
+    let initialized = { init(&mut nodes) }
+    if match initialized { Ok(_) => false, Err(_) => true } { return false }
+    mut root = none()
+    let parsed = { parse_node(&mut reader, &mut nodes, 0 as usize, &mut root) }
+    if !parsed { return false }
+    if reader.pos != canonical.len as usize { return false }
+    let written = { write_module(&nodes, source, root, out) }
+    return match written { Ok(_) => true, Err(_) => false }
+}
+
+test "checked handles and spans survive region-backed storage" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut nodes = list.new[Node]()
+        { assert(match init(&mut nodes) { Ok(_) => true, Err(_) => false }) }
+        let location = diagnostics.span(7, 3, 2, 5)
+        mut idx = none()
+        { assert(match append_kind(&mut nodes, IntLiteral, location, &mut idx) { Ok(_) => true, Err(_) => false }) }
+        assert(idx.value == 1)
+        mut checked = none()
+        { assert(match checked_index(idx.value, &nodes, &mut checked) { Ok(_) => true, Err(_) => false }) }
+        assert(checked.value == idx.value)
+        { assert(match checked_index(0, &nodes, &mut checked) { Err(InvalidHandle) => true, _ => false }) }
+        mut stored = new_node(NullLiteral)
+        { read_node(&nodes, idx, &mut stored) }
+        assert(stored.span_start == 7 && stored.span_len == 3)
+        assert(stored.span_line == 2 && stored.span_col == 5)
+        assert(match kind_of(&stored) { IntLiteral => true, _ => false })
+    }
+    assert(mem.allocation_count() == baseline)
+}
+
+test "resolved function references have a canonical spelling" {
+    region work {
+        let source = "apply(add, 2, 3)"
+        let canonical = "wfr-ast 1\nfn_ref source=0 span=6..9 text=\"add\"\n"
+        mut out = string_builder.new()
+        let round_tripped = { round_trip(source, canonical, &mut out) }
+        assert(round_tripped)
+        let actual = { string_builder.to_string(&out) }
+        assert(string_eq(actual, canonical))
+    }
+}
+
+test "canonical float conversion uses runtime spelling" {
+    region work {
+        let zero = wfr_std_f64toa(unsafe { 0.0 as u64 })
+        let fraction = wfr_std_f64toa(unsafe { 3.75 as u64 })
+        assert(string_eq(zero, "0"))
+        assert(string_eq(fraction, "3.75"))
+    }
+}
+
+test "quoted canonical text escapes bytes deterministically" {
+    region work {
+        mut out = string_builder.new()
+        { let _ = write_quoted(&mut out, "a\n\"b\\") }
+        { let _ = write_quoted(&mut out, "\t") }
+        let value = { string_builder.to_string(&out) }
+        assert(string_eq(value, "\"a\\n\\\"b\\\\\"\"\\t\""))
+    }
+}

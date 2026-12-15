@@ -74,7 +74,7 @@ map. Rows marked *seed-only* stay in Zig by decision.
 |---|---|---|
 | `lexer/token.zig` | `token.wfr` | packed span `{start, len, line, col}`; payload as a tagged enum; one keyword-lookup function (ordered `string_eq`, no map) |
 | `lexer/lexer.zig` | `lexer.wfr` | byte-oriented scanning; one `Diagnostic` model from the first pass |
-| `parser/ast.zig` | `ast.wfr` | tagged enums with spans on every node; u32-index handles for cross-references (ledger row 5) |
+| `parser/ast.zig` | `ast.wfr` | `NodeKind` tags and packed spans on every node; checked u32 handles; flat scalar payloads and region-owned child lists; canonical dump uses an explicit traversal stack (ledger row 5) |
 | `parser/parser.zig` | `parser.wfr` + `parser_decls.wfr`, `parser_types.wfr`, `parser_stmts.wfr`, `parser_exprs.wfr` | one recursive-descent driver; precedence table in exactly one place; one recovery policy (sync-token sets) |
 | `semantic/module_graph.zig` | `module_graph.wfr` | import graph, load order, one-load-per-normalized-path |
 | `semantic/resolve.zig`, `semantic/scope.zig` | `resolve.wfr`, `scope.wfr` | decl resolution, shadowing, compiler-implicit `Option`/`Result` |
@@ -258,6 +258,33 @@ the test build. On 2026-12-14, five Windows x86_64 debug runs on an AMD Ryzen 5
 and all scanner unit tests, so it is a conservative bound on corpus lexing. The
 recorded reference-host budget is **2.0 seconds**; exceeding it requires
 investigation before the lexer performance gate is considered green.
+
+The Wolframite AST's dedicated H2 check is run from the repository root:
+
+```text
+zig build parity
+zig build ore -- test compiler/wfr/ast_parity.wfr
+```
+
+It shares `token_parity.manifest` with H1 and derives the corresponding `ast.txt`
+path for each module. `compiler/wfr/ast.wfr` reconstructs a region-owned AST from
+each seed canonical dump and serializes it with the Wolframite writer. All **108**
+available AST sections match byte-for-byte; the remaining **3** sections are the
+expected lexer-error `unavailable` records, which are independently regenerated
+and compared. Focused tests cover literals, expressions, declarations, types,
+statements, control flow, closures, propagation, regions, comptime forms, and the
+post-resolution `fn_ref` spelling.
+
+The bridge isolates the AST model and canonical serializer from source parsing;
+native parser output will feed the same model and writer directly. Persisted
+nodes use a `NodeKind` tag, a packed span, checked nonzero u32 child handles,
+flat scalar payload columns, and region-owned list descriptors. Canonical output
+omits internal handles and retains the seed's field order, source spans, escaped
+text, operator spellings, and optional/`none` distinctions. Serialization uses an
+explicit region-owned task stack instead of recursive descent, so deeply nested
+aggregate expressions cannot exhaust the host call stack. Reconstruction also
+uses per-node-family frames, and the corpus check verifies that its ambient
+region releases all allocations.
 
 ### 4.2 Explicit baseline divergences
 

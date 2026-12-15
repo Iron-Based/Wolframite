@@ -1,0 +1,242 @@
+// Canonical AST round-trip checks against the checked-in H2 snapshots.
+//
+// Until source parsing enters the graph, this bridge reconstructs the
+// region-owned Wolframite AST from the seed's structural dump. Serializing that
+// tree must reproduce the same bytes, exercising every node and payload without
+// depending on internal node numbering. The manifest is shared with H1.
+
+import ast
+import lexer
+import lib::fs
+import lib::list
+import lib::mem
+import lib::string_builder
+import lib::text
+
+fn eq_byte(a: u8, b: u8) -> bool {
+    return text.eq_u8(a, b)
+}
+
+fn snapshot_section(snapshot: String, header: String, out: &mut String) -> bool {
+    let found = text.index_of(snapshot, header, eq_byte)
+    mut start: usize = 0
+    match found {
+        Some(index) => { start = index },
+        None => { return false },
+    }
+    let content_start = start + header.len as usize
+    let remaining = snapshot[content_start..snapshot.len as usize]
+    let next = text.index_of(remaining, "\nmodule ", eq_byte)
+    mut finish = snapshot.len as usize
+    match next {
+        Some(index) => { finish = content_start + index + 1 as usize },
+        None => {},
+    }
+    out.* = snapshot[start..finish]
+    return true
+}
+
+fn append_text(out: &mut list.List[u8], value: String) -> bool {
+    let result = { string_builder.append(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn ast_snapshot_path(token_path: String, out: &mut list.List[u8]) -> bool {
+    { string_builder.clear(out) }
+    if token_path.len < 10 { return false }
+    let base = token_path.len as usize - 10 as usize
+    if !string_eq(token_path[base..token_path.len as usize], "tokens.txt") { return false }
+    if !append_text(out, token_path[0..base]) { return false }
+    return append_text(out, "ast.txt")
+}
+
+fn append_unavailable(module_name: String, source: String, out: &mut list.List[u8], lex_dump: &mut list.List[u8]) -> bool {
+    { string_builder.clear(lex_dump) }
+    let dumped = { lexer.dump_module(module_name, source, lex_dump) }
+    if match dumped { Ok(_) => false, Err(_) => true } { return false }
+    let dump = mem.raw_slice[u8](lex_dump.data, lex_dump.len)
+    let marker = text.index_of(dump, "lexer-error ", eq_byte)
+    mut start: usize = 0
+    match marker {
+        Some(index) => { start = index + 12 as usize },
+        None => { return false },
+    }
+    let remaining = dump[start..dump.len as usize]
+    let offset = text.index_of(remaining, " offset=", eq_byte)
+    mut finish: usize = 0
+    match offset {
+        Some(index) => { finish = start + index },
+        None => { return false },
+    }
+    if !append_text(out, "unavailable lexer-error ") { return false }
+    if !append_text(out, dump[start..finish]) { return false }
+    if !append_text(out, "\n") { return false }
+    return true
+}
+
+// 0 is failure, 1 is an AST round trip, and 2 is a lexer-unavailable match.
+fn check_row(
+    source_path: String,
+    token_snapshot_path: String,
+    module_name: String,
+    actual: &mut list.List[u8],
+    header_buffer: &mut list.List[u8],
+    path_buffer: &mut list.List[u8],
+    lex_dump: &mut list.List[u8],
+) -> u32 {
+    { string_builder.clear(actual) }
+    { string_builder.clear(header_buffer) }
+    {
+        if !append_text(header_buffer, "module ") { return 0 }
+        if !append_text(header_buffer, module_name) { return 0 }
+        if !append_text(header_buffer, "\n") { return 0 }
+        let header = mem.raw_slice[u8](header_buffer.data, header_buffer.len)
+
+        if !ast_snapshot_path(token_snapshot_path, path_buffer) {
+            print("ast parity: invalid H1 path " + token_snapshot_path)
+            return 0
+        }
+        let snapshot_path = mem.raw_slice[u8](path_buffer.data, path_buffer.len)
+
+        mut source: []u8 = mem.raw_slice[u8](0, 0)
+        let source_read = { fs.slurp_file(source_path, &mut source) }
+        if match source_read { Ok(_) => false, Err(_) => true } {
+            print("ast parity: cannot read " + source_path)
+            return 0
+        }
+        mut snapshot: []u8 = mem.raw_slice[u8](0, 0)
+        let snapshot_read = { fs.slurp_file(snapshot_path, &mut snapshot) }
+        if match snapshot_read { Ok(_) => false, Err(_) => true } {
+            print("ast parity: cannot read " + snapshot_path)
+            return 0
+        }
+        mut expected: String = ""
+        if !snapshot_section(snapshot, header, &mut expected) {
+            print("ast parity: missing section for " + source_path)
+            return 0
+        }
+        if !append_text(actual, header) { return 0 }
+        let canonical_start = header.len as usize
+        let canonical_end = expected.len as usize
+        let canonical = expected[canonical_start..canonical_end]
+        mut status: u32 = 1
+        if text.starts_with(canonical, "wfr-ast 1\n", eq_byte) {
+            let round_tripped = { ast.round_trip(source, canonical, actual) }
+            if !round_tripped {
+                print("ast parity: cannot reconstruct " + source_path)
+                return 0
+            }
+        } else if text.starts_with(canonical, "unavailable lexer-error ", eq_byte) {
+            status = 2
+            let unavailable_ok = { append_unavailable(module_name, source, actual, lex_dump) }
+            if !unavailable_ok { return 0 }
+        } else {
+            print("ast parity: unknown snapshot body for " + source_path)
+            return 0
+        }
+
+        let actual_bytes = mem.raw_slice[u8](actual.data, actual.len)
+        if !string_eq(actual_bytes, expected) {
+            print("ast parity: mismatch in " + source_path)
+            print("ast parity: expected section:")
+            print(expected)
+            print("ast parity: actual section:")
+            print(actual_bytes)
+            return 0
+        }
+        return status
+    }
+    return 0
+}
+
+fn focus_case(case: String, module_name: String) {
+    region work {
+        let source_path = "examples/" + case + ".wfr"
+        let snapshot_path = "tests/parity/snapshots/windows_x86_64/examples/" + case + "/tokens.txt"
+        mut actual = string_builder.new()
+        mut header_buffer = string_builder.new()
+        mut path_buffer = string_builder.new()
+        mut lex_dump = string_builder.new()
+        let status = { check_row(source_path, snapshot_path, module_name, &mut actual, &mut header_buffer, &mut path_buffer, &mut lex_dump) }
+        assert(status == 1)
+    }
+}
+
+test "literal and expression AST node families" {
+    focus_case("casts", "casts.wfr")
+    focus_case("arrays", "arrays.wfr")
+    focus_case("slices", "slices.wfr")
+}
+
+test "declaration and type AST node families" {
+    focus_case("structs", "structs.wfr")
+    focus_case("enums", "enums.wfr")
+    focus_case("generics", "generics.wfr")
+    focus_case("pointers", "pointers.wfr")
+}
+
+test "statement and control-flow AST node families" {
+    focus_case("variables", "variables.wfr")
+    focus_case("control_flow", "control_flow.wfr")
+    focus_case("match", "match.wfr")
+}
+
+test "closure propagation region and comptime AST node families" {
+    focus_case("closures", "closures.wfr")
+    focus_case("error_propagation", "error_propagation.wfr")
+    focus_case("regions", "regions.wfr")
+    focus_case("pipeline", "pipeline.wfr")
+    focus_case("comptime_eval", "comptime_eval.wfr")
+}
+
+test "AST dump parity over the complete corpus" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut manifest: []u8 = mem.raw_slice[u8](0, 0)
+        let manifest_read = { fs.slurp_file("compiler/wfr/token_parity.manifest", &mut manifest) }
+        assert(match manifest_read { Ok(_) => true, Err(_) => false })
+
+        mut actual = string_builder.new()
+        mut header_buffer = string_builder.new()
+        mut path_buffer = string_builder.new()
+        mut lex_dump = string_builder.new()
+        let manifest_len = manifest.len as usize
+        mut cursor: usize = 0
+        mut count: usize = 0
+        mut round_trips: usize = 0
+        mut unavailable: usize = 0
+
+        while cursor < manifest_len {
+            let line_start = cursor
+            while cursor < manifest_len && manifest[cursor] != '\n' { cursor += 1 as usize }
+            mut line_end = cursor
+            if line_end > line_start && manifest[line_end - 1 as usize] == '\r' { line_end -= 1 as usize }
+            if cursor < manifest_len { cursor += 1 as usize }
+            if line_end == line_start { continue }
+
+            mut first_separator = line_start
+            while first_separator < line_end && manifest[first_separator] != '|' { first_separator += 1 as usize }
+            assert(first_separator < line_end)
+            mut second_separator = first_separator + 1 as usize
+            while second_separator < line_end && manifest[second_separator] != '|' { second_separator += 1 as usize }
+            assert(second_separator < line_end)
+
+            let source_path = manifest[line_start..first_separator]
+            let snapshot_path = manifest[(first_separator + 1 as usize)..second_separator]
+            let module_name = manifest[(second_separator + 1 as usize)..line_end]
+            let status = { check_row(source_path, snapshot_path, module_name, &mut actual, &mut header_buffer, &mut path_buffer, &mut lex_dump) }
+            if status == 0 {
+                assert(false)
+                return
+            }
+            if status == 1 { round_trips += 1 as usize }
+            if status == 2 { unavailable += 1 as usize }
+            count += 1 as usize
+        }
+        assert(count == 111)
+        assert(round_trips == 108)
+        assert(unavailable == 3)
+        print("ast parity: 108 AST round trips and 3 unavailable sections passed")
+    }
+    assert(mem.allocation_count() == baseline)
+}

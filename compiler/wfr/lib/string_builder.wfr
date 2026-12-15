@@ -16,6 +16,10 @@ import mem
 
 enum BuildError { OutOfMemory }
 
+fn out_of_memory() -> BuildError {
+    return OutOfMemory
+}
+
 fn new() -> list.List[u8] {
     return list.new[u8]()
 }
