@@ -4,9 +4,15 @@
 
 import ast
 import parser_core
+import parser_exprs
+import parser_stmts
 import parser_types
 import token
 import lib::list
+
+fn block_entry(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
+    return parser_stmts.parse_block(parser, out)
+}
 
 fn parse_generic_params(parser: &mut parser_core.Parser, out: &mut list.List[ast.NodeIdx]) -> bool {
     out.* = ast.empty_nodes()
@@ -68,7 +74,7 @@ fn parse_param_list(parser: &mut parser_core.Parser, out: &mut list.List[ast.Nod
         mut colon = open
         { let _ = parser_core.expect(parser, token.colon_tag(), &mut colon) }
         mut ty = ast.none()
-        { let _ = parser_types.parse_type_expr(parser, 0, &mut ty) }
+        { let _ = parser_exprs.parse_expr(parser, block_entry, 0, &mut ty) }
 
         mut node = parser_core.node_for(ast.param_kind(), name)
         { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, name)) }
@@ -113,7 +119,7 @@ fn parse_fn_decl(parser: &mut parser_core.Parser, is_extern: bool, out: &mut ast
     mut arrow = name
     if parser_core.expect_peek(parser, token.arrow_tag(), &mut arrow) {
         { parser_core.skip_separators(parser) }
-        if !parser_types.parse_type(parser, &mut return_type) { return false }
+        if !parser_types.parse_type(parser, block_entry, &mut return_type) { return false }
         { parser_core.skip_separators(parser) }
     }
     { parser_core.skip_separators(parser) }
@@ -122,7 +128,7 @@ fn parse_fn_decl(parser: &mut parser_core.Parser, is_extern: bool, out: &mut ast
     if is_extern {
         if parser_core.check(&parser.*, token.lbrace_tag()) {
             parser_core.error_here(parser, "ExternBody", "extern function '" + token.lexeme(&name, parser.source) + "' cannot have a body")
-            { let _ = parser_core.parse_block(parser, &mut body) }
+            { let _ = block_entry(parser,&mut body) }
             return false
         }
         if parser_core.check(&parser.*, token.eq_tag()) {
@@ -133,11 +139,11 @@ fn parse_fn_decl(parser: &mut parser_core.Parser, is_extern: bool, out: &mut ast
         }
         body = ast.none()
     } else if parser_core.check(&parser.*, token.lbrace_tag()) {
-        if !parser_core.parse_block(parser, &mut body) { return false }
+        if !block_entry(parser,&mut body) { return false }
     } else if parser_core.check(&parser.*, token.eq_tag()) {
         { let _ = parser_core.advance(parser) }
         mut expr = ast.none()
-        if !parser_types.parse_type_expr(parser, 0, &mut expr) { return false }
+        if !parser_exprs.parse_expr(parser, block_entry, 0, &mut expr) { return false }
         mut return_node = parser_core.node_for(ast.return_stmt_kind(), name)
         { ast.child_to_node(&mut return_node, 0, expr) }
         if !parser_core.emit(parser, unsafe { (&return_node) as usize }, &mut body) { return false }
@@ -170,7 +176,7 @@ fn parse_test_decl(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bo
         parser_core.error_here(parser, "ExpectedTestBody", "expected '{' for test body")
         return false
     }
-    if !parser_core.parse_block(parser, &mut body) { return false }
+    if !block_entry(parser,&mut body) { return false }
 
     mut node = parser_core.node_for(ast.test_decl_kind(), name)
     if has_name {
@@ -188,7 +194,7 @@ fn parse_field(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
     mut colon = name
     if !parser_core.expect(parser, token.colon_tag(), &mut colon) { return false }
     mut ty = parser_types.TypeRepr{ .kind = 0, .payload = 0 }
-    let type_ok = { parser_types.parse_type_repr(parser, &mut ty) }
+    let type_ok = { parser_types.parse_type_repr(parser, block_entry, &mut ty) }
     if !type_ok { return false }
 
     mut node = parser_core.node_for(ast.field_kind(), name)
@@ -277,7 +283,7 @@ fn parse_enum_decl(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bo
                     if parser_core.check(&parser.*, token.rparen_tag()) { break }
                 }
                 mut field = ast.none()
-                if !parser_types.parse_type_expr(parser, 0, &mut field) { break }
+                if !parser_exprs.parse_expr(parser, block_entry, 0, &mut field) { break }
                 if !parser_core.append_node(&mut fields, field) {
                     parser_core.error_here(parser, "OutOfMemory", "could not append enum payload type")
                     return false
@@ -347,42 +353,6 @@ fn parse_import_decl(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> 
     return parser_core.emit(parser, unsafe { (&node) as usize }, out)
 }
 
-fn parse_module_binding(parser: &mut parser_core.Parser, mutable: bool, out: &mut ast.NodeIdx) -> bool {
-    { let _ = parser_core.advance(parser) }
-    mut name = parser_core.eof_token()
-    let name_ok = { parser_core.expect_name(parser, &mut name) }
-    if !name_ok { return false }
-    mut ty = ast.none()
-    mut init_expr = ast.none()
-    { parser_core.skip_separators(parser) }
-    mut colon = name
-    if parser_core.expect_peek(parser, token.colon_tag(), &mut colon) {
-        mut repr = parser_types.TypeRepr{ .kind = 0, .payload = 0 }
-        let type_ok = { parser_types.parse_type_repr(parser, &mut repr) }
-        if !type_ok { return false }
-        ty = ast.index(repr.payload)
-        if repr.kind != 0 {
-            mut ref_node = parser_core.node_for(ast.unary_operation_kind(), name)
-            ref_node.op = if repr.kind == 1 { ast.ref_op() as u8 } else { ast.mut_ref_op() as u8 }
-            { ast.child_to_node(&mut ref_node, 0, ast.index(repr.payload)) }
-            let ref_emitted = { parser_core.emit(parser, unsafe { (&ref_node) as usize }, &mut ty) }
-            if !ref_emitted { return false }
-        }
-        { parser_core.skip_separators(parser) }
-    }
-    mut eq = name
-    if parser_core.expect_peek(parser, token.eq_tag(), &mut eq) {
-        let init_ok = { parser_types.parse_type_expr(parser, 0, &mut init_expr) }
-        if !init_ok { return false }
-    }
-    mut node = parser_core.node_for(ast.let_stmt_kind(), name)
-    if mutable { node.flags = node.flags | 1 }
-    { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, name)) }
-    { ast.child_to_node(&mut node, 0, ty) }
-    { ast.child_to_node(&mut node, 1, init_expr) }
-    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
-}
-
 fn parse_decl(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
     let item = parser_core.peek(&parser.*)
     if item.tag == token.fn_kw_tag() as u8 {
@@ -395,6 +365,7 @@ fn parse_decl(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
         if !parser_core.expect(parser, token.fn_kw_tag(), &mut keyword) { return false }
         return parse_fn_decl(parser, true, out)
     }
+    if item.tag == token.comptime_kw_tag() as u8 { return parser_exprs.parse_comptime(parser, block_entry, out) }
     if item.tag == token.struct_kw_tag() as u8 {
         { let _ = parser_core.advance(parser) }
         return parse_struct_decl(parser, out)
@@ -411,8 +382,7 @@ fn parse_decl(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
         { let _ = parser_core.advance(parser) }
         return parse_import_decl(parser, out)
     }
-    if item.tag == token.let_kw_tag() as u8 { return parse_module_binding(parser, false, out) }
-    if item.tag == token.mut_kw_tag() as u8 { return parse_module_binding(parser, true, out) }
+    if item.tag == token.let_kw_tag() as u8 || item.tag == token.mut_kw_tag() as u8 { return parser_stmts.parse_let_stmt(parser, out) }
 
     parser_core.error_at(parser, item, "ExpectedDeclaration", "expected declaration (fn, extern fn, struct, enum, import, comptime, let, mut)")
     return false

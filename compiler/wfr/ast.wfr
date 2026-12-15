@@ -101,28 +101,59 @@ enum NodeKind {
 }
 
 fn int_literal_kind() -> NodeKind { return IntLiteral }
+fn float_literal_kind() -> NodeKind { return FloatLiteral }
+fn string_literal_kind() -> NodeKind { return StringLiteral }
+fn char_literal_kind() -> NodeKind { return CharLiteral }
+fn bool_literal_kind() -> NodeKind { return BoolLiteral }
+fn null_literal_kind() -> NodeKind { return NullLiteral }
 fn identifier_kind() -> NodeKind { return Identifier }
+fn binary_operation_kind() -> NodeKind { return BinaryOperation }
 fn unary_operation_kind() -> NodeKind { return UnaryOperation }
 fn deref_kind() -> NodeKind { return Deref }
+fn call_kind() -> NodeKind { return Call }
 fn field_access_kind() -> NodeKind { return FieldAccess }
 fn index_access_kind() -> NodeKind { return IndexAccess }
+fn array_literal_kind() -> NodeKind { return ArrayLiteral }
 fn array_type_kind() -> NodeKind { return ArrayType }
 fn generic_app_kind() -> NodeKind { return GenericApp }
 fn paren_expr_kind() -> NodeKind { return ParenExpr }
+fn struct_init_kind() -> NodeKind { return StructInit }
+fn range_expr_kind() -> NodeKind { return RangeExpr }
 fn fn_type_kind() -> NodeKind { return FnType }
+fn closure_kind() -> NodeKind { return Closure }
+fn comptime_block_kind() -> NodeKind { return ComptimeBlock }
+fn comptime_expr_kind() -> NodeKind { return ComptimeExpr }
+fn unsafe_block_kind() -> NodeKind { return UnsafeBlock }
+fn pipeline_kind() -> NodeKind { return Pipeline }
+fn try_propagate_kind() -> NodeKind { return TryPropagate }
+fn region_expr_kind() -> NodeKind { return RegionExpr }
+fn move_expr_kind() -> NodeKind { return MoveExpr }
+fn cast_expr_kind() -> NodeKind { return CastExpr }
+fn comptime_call_kind() -> NodeKind { return ComptimeCall }
 fn let_stmt_kind() -> NodeKind { return LetStmt }
 fn return_stmt_kind() -> NodeKind { return ReturnStmt }
+fn break_stmt_kind() -> NodeKind { return BreakStmt }
+fn continue_stmt_kind() -> NodeKind { return ContinueStmt }
+fn unreachable_stmt_kind() -> NodeKind { return UnreachableStmt }
+fn expr_stmt_kind() -> NodeKind { return ExprStmt }
+fn defer_stmt_kind() -> NodeKind { return DeferStmt }
 fn fn_decl_kind() -> NodeKind { return FnDecl }
 fn test_decl_kind() -> NodeKind { return TestDecl }
 fn struct_decl_kind() -> NodeKind { return StructDecl }
 fn enum_decl_kind() -> NodeKind { return EnumDecl }
 fn import_decl_kind() -> NodeKind { return ImportDecl }
+fn if_expr_kind() -> NodeKind { return IfExpr }
+fn while_expr_kind() -> NodeKind { return WhileExpr }
+fn for_range_kind() -> NodeKind { return ForRange }
+fn for_each_kind() -> NodeKind { return ForEach }
+fn match_expr_kind() -> NodeKind { return MatchExpr }
 fn block_kind() -> NodeKind { return Block }
 fn module_kind() -> NodeKind { return Module }
 fn param_kind() -> NodeKind { return Param }
 fn field_kind() -> NodeKind { return Field }
 fn enum_variant_kind() -> NodeKind { return EnumVariant }
-fn null_literal_kind() -> NodeKind { return NullLiteral }
+fn match_arm_kind() -> NodeKind { return MatchArm }
+fn struct_init_field_kind() -> NodeKind { return StructInitField }
 
 struct Node {
     kind: u8,

@@ -110,6 +110,18 @@ fn peek_next(parser: &Parser) -> token.Token {
     return list.read_at[token.Token](tokens.data, tokens.len - 1 as usize)
 }
 
+fn peek_next_non_newline(parser: &Parser) -> token.Token {
+    let tokens = tokens_of(parser)
+    if tokens.len == 0 { return eof_token() }
+    mut index = parser.pos + 1 as usize
+    while index < tokens.len {
+        let item = list.read_at[token.Token](tokens.data, index)
+        if item.tag != token.newline_tag() as u8 && item.tag != token.semicolon_tag() as u8 { return item }
+        index += 1 as usize
+    }
+    return list.read_at[token.Token](tokens.data, tokens.len - 1 as usize)
+}
+
 fn advance(parser: &mut Parser) -> token.Token {
     let item = peek(&parser.*)
     if parser.pos < parser.tokens_len { parser.pos += 1 as usize }
@@ -227,23 +239,6 @@ fn tokenize(parser: &mut Parser) -> bool {
     { set_tokens(parser, tokens) }
     { set_diagnostics(parser, diagnostics_out) }
     return match result { Ok(_) => true, Err(_) => false }
-}
-
-fn parse_block(parser: &mut Parser, out: &mut ast.NodeIdx) -> bool {
-    mut open = eof_token()
-    let open_ok = { expect(parser, token.lbrace_tag(), &mut open) }
-    if !open_ok { return false }
-    { skip_separators(parser) }
-    if !check(&parser.*, token.rbrace_tag()) {
-        error_here(parser, "UnsupportedStatement", "expected an empty declaration body")
-        recover_statement(parser)
-        if !check(&parser.*, token.rbrace_tag()) { recover_to(parser, token.rbrace_tag()) }
-        return false
-    }
-    { let _ = advance(parser) }
-    mut item = node_for(ast.block_kind(), open)
-    { ast.list_to_node(&mut item, 0, ast.empty_nodes()) }
-    return emit(parser, unsafe { (&item) as usize }, out)
 }
 
 fn parse_integer(parser: &mut Parser, item: token.Token, out: &mut i64) -> bool {

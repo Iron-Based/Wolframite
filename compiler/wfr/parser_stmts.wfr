@@ -1,0 +1,210 @@
+// Statement parsing, blocks, and for loops. Control-flow expressions live in
+// parser_exprs; block_entry is passed explicitly so expression forms can
+// recursively contain statements without an import cycle.
+
+import ast
+import parser_core
+import parser_exprs
+import parser_types
+import token
+
+fn block_entry(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
+    return parse_block(parser, out)
+}
+
+fn parse_let_stmt(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
+    let start = parser_core.peek(&parser.*)
+    mut mutable = false
+    if parser_core.check(&parser.*, token.mut_kw_tag()) {
+        { let _ = parser_core.advance(parser) }
+        mutable = true
+    } else if parser_core.check(&parser.*, token.let_kw_tag()) {
+        { let _ = parser_core.advance(parser) }
+    }
+    mut name = start
+    if !parser_core.expect_name(parser, &mut name) { return false }
+    mut ty = ast.none()
+    mut init_expr = ast.none()
+    { parser_core.skip_separators(parser) }
+    mut colon = start
+    if parser_core.expect_peek(parser, token.colon_tag(), &mut colon) {
+        mut repr = parser_types.TypeRepr{ .kind = 0, .payload = 0 }
+        if !parser_types.parse_type_repr(parser, block_entry, &mut repr) { return false }
+        ty = ast.index(repr.payload)
+        if repr.kind != 0 {
+            mut ref_node = parser_core.node_for(ast.unary_operation_kind(), colon)
+            ref_node.op = if repr.kind == 1 { ast.ref_op() as u8 } else { ast.mut_ref_op() as u8 }
+            { ast.child_to_node(&mut ref_node, 0, ast.index(repr.payload)) }
+            if !parser_core.emit(parser, unsafe { (&ref_node) as usize }, &mut ty) { return false }
+        }
+        { parser_core.skip_separators(parser) }
+    }
+    mut eq = start
+    if parser_core.expect_peek(parser, token.eq_tag(), &mut eq) {
+        { let _ = parser_exprs.parse_expr(parser, block_entry, 0, &mut init_expr) }
+    }
+    mut node = parser_core.node_for(ast.let_stmt_kind(), start)
+    if mutable { node.flags = node.flags | 1 }
+    { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, name)) }
+    { ast.child_to_node(&mut node, 0, ty) }
+    { ast.child_to_node(&mut node, 1, init_expr) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_loop_control(parser: &mut parser_core.Parser, is_break: bool, out: &mut ast.NodeIdx) -> bool {
+    let keyword = parser_core.advance(parser)
+    let kind = if is_break { ast.break_stmt_kind() } else { ast.continue_stmt_kind() }
+    mut node = parser_core.node_for(kind, keyword)
+    { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, keyword)) }
+    if parser_core.check(&parser.*, token.identifier_tag()) {
+        let label = parser_core.advance(parser)
+        { ast.ref_to_node(&mut node, 1, parser_core.make_ref(&parser.*, label)) }
+        node.flags = node.flags | 2
+    }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_stmt(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
+    let item = parser_core.peek(&parser.*)
+    if item.tag == token.let_kw_tag() as u8 || item.tag == token.mut_kw_tag() as u8 { return parse_let_stmt(parser, out) }
+    if item.tag == token.return_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        mut value = ast.none()
+        if !parser_core.check(&parser.*, token.newline_tag()) && !parser_core.check(&parser.*, token.semicolon_tag()) && !parser_core.check(&parser.*, token.rbrace_tag()) && !parser_core.check(&parser.*, token.eof_tag()) {
+            if !parser_exprs.parse_expr(parser, block_entry, 0, &mut value) { return false }
+        }
+        mut node = parser_core.node_for(ast.return_stmt_kind(), item)
+        { ast.child_to_node(&mut node, 0, value) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    if item.tag == token.break_kw_tag() as u8 { return parse_loop_control(parser, true, out) }
+    if item.tag == token.continue_kw_tag() as u8 { return parse_loop_control(parser, false, out) }
+    if item.tag == token.unreachable_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        mut node = parser_core.node_for(ast.unreachable_stmt_kind(), item)
+        { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, item)) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    if item.tag == token.if_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return parser_exprs.parse_if_expr(parser, block_entry, out)
+    }
+    if item.tag == token.while_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return parser_exprs.parse_while_expr(parser, block_entry, ast.string_ref(0, 0, 0), false, out)
+    }
+    if item.tag == token.for_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return parse_for_stmt(parser, ast.string_ref(0, 0, 0), false, out)
+    }
+    if item.tag == token.defer_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        mut expr = ast.none()
+        if !parser_exprs.parse_expr(parser, block_entry, 0, &mut expr) { return false }
+        mut node = parser_core.node_for(ast.defer_stmt_kind(), item)
+        { ast.child_to_node(&mut node, 0, expr) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    if item.tag == token.lbrace_tag() as u8 { return parse_block(parser, out) }
+    if item.tag == token.match_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return parser_exprs.parse_match_expr(parser, block_entry, parser_core.make_ref(&parser.*, item), out)
+    }
+    if item.tag == token.identifier_tag() as u8 && parser_core.peek_next(&parser.*).tag == token.colon_tag() as u8 {
+        let label_token = parser_core.advance(parser)
+        { let _ = parser_core.advance(parser) }
+        let label = parser_core.make_ref(&parser.*, label_token)
+        mut keyword = label_token
+        let is_while = { parser_core.expect_peek(parser, token.while_kw_tag(), &mut keyword) }
+        if is_while { return parser_exprs.parse_while_expr(parser, block_entry, label, true, out) }
+        let is_for = { parser_core.expect_peek(parser, token.for_kw_tag(), &mut keyword) }
+        if is_for { return parse_for_stmt(parser, label, true, out) }
+        parser_core.error_here(parser, "ExpectedLabeledLoop", "expected 'while' or 'for' after loop label")
+        return false
+    }
+
+    mut expr = ast.none()
+    if !parser_exprs.parse_expr(parser, block_entry, 0, &mut expr) { return false }
+    mut node = parser_core.node_for(ast.expr_stmt_kind(), item)
+    { ast.child_to_node(&mut node, 0, expr) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn emit_for_node(parser: &mut parser_core.Parser, start_token: token.Token, label: ast.StringRef, has_label: bool, name: token.Token, first: ast.NodeIdx, second: ast.NodeIdx, body: ast.NodeIdx, is_range: bool, out: &mut ast.NodeIdx) -> bool {
+    let kind = if is_range { ast.for_range_kind() } else { ast.for_each_kind() }
+    mut node = parser_core.node_for(kind, start_token)
+    if has_label {
+        { ast.ref_to_node(&mut node, 0, label) }
+        node.flags = node.flags | 1
+    }
+    { ast.ref_to_node(&mut node, 1, parser_core.make_ref(&parser.*, name)) }
+    { ast.child_to_node(&mut node, 0, first) }
+    if is_range {
+        { ast.child_to_node(&mut node, 1, second) }
+        { ast.child_to_node(&mut node, 2, body) }
+    } else {
+        { ast.child_to_node(&mut node, 1, body) }
+    }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_for_stmt(parser: &mut parser_core.Parser, label: ast.StringRef, has_label: bool, out: &mut ast.NodeIdx) -> bool {
+    let start_token = parser_core.peek(&parser.*)
+    mut name = start_token
+    if !parser_core.expect(parser, token.identifier_tag(), &mut name) { return false }
+    mut in_token = start_token
+    if !parser_core.expect(parser, token.in_kw_tag(), &mut in_token) { return false }
+    mut start = ast.none()
+    if !parser_exprs.parse_expr(parser, block_entry, 0, &mut start) { return false }
+
+    let nodes = parser_core.nodes_of(&parser.*)
+    mut start_node = ast.new_node(ast.null_literal_kind())
+    { ast.read_node(&nodes, start, &mut start_node) }
+    if start_node.kind == ast.range_expr_kind() as u8 {
+        { parser_core.skip_separators(parser) }
+        mut body = ast.none()
+        if !parse_block(parser, &mut body) { return false }
+        return emit_for_node(parser, start_token, label, has_label, name, ast.index(start_node.child0), ast.index(start_node.child1), body, true, out)
+    }
+
+    if parser_core.check(&parser.*, token.dot_tag()) && parser_core.peek_next(&parser.*).tag == token.dot_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        { let _ = parser_core.advance(parser) }
+        mut end = ast.none()
+        if !parser_exprs.parse_expr(parser, block_entry, 0, &mut end) { return false }
+        { parser_core.skip_separators(parser) }
+        mut body = ast.none()
+        if !parse_block(parser, &mut body) { return false }
+        return emit_for_node(parser, start_token, label, has_label, name, start, end, body, true, out)
+    }
+
+    { parser_core.skip_separators(parser) }
+    mut body = ast.none()
+    if !parse_block(parser, &mut body) { return false }
+    return emit_for_node(parser, start_token, label, has_label, name, start, ast.none(), body, false, out)
+}
+
+fn parse_block(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
+    mut open = parser_core.eof_token()
+    if !parser_core.expect(parser, token.lbrace_tag(), &mut open) { return false }
+    mut statements = ast.empty_nodes()
+    while true {
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.rbrace_tag()) || parser_core.check(&parser.*, token.eof_tag()) { break }
+        mut statement = ast.none()
+        if parse_stmt(parser, &mut statement) {
+            if !parser_core.append_node(&mut statements, statement) {
+                parser_core.error_here(parser, "OutOfMemory", "could not append block statement")
+                return false
+            }
+        } else {
+            parser_core.recover_statement(parser)
+            continue
+        }
+    }
+    mut close = open
+    { let _ = parser_core.expect(parser, token.rbrace_tag(), &mut close) }
+    mut node = parser_core.node_for(ast.block_kind(), open)
+    { ast.list_to_node(&mut node, 0, statements) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}

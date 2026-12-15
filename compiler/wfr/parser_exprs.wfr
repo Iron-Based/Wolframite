@@ -1,0 +1,781 @@
+// Expression recursive descent and the parser's single precedence table.
+// Statement callers pass their block parser explicitly so expressions and
+// statements can recurse without a module import cycle or global state.
+
+import ast
+import parser_core
+import token
+import lib::list
+
+// none=0, pipeline=1, range=2, assignment=3, logical or=4, logical and=5,
+// bitwise or=6, xor=7, and=8, equality=9, comparison=10, shift=11,
+// term=12, factor=13, prefix=14, postfix=15.
+fn infix_precedence(tag: u8, out: &mut u8) -> bool {
+    if tag == token.pipeline_tag() as u8 { out.* = 1; return true }
+    if tag == token.eq_tag() as u8 || tag == token.plus_eq_tag() as u8 || tag == token.minus_eq_tag() as u8 || tag == token.star_eq_tag() as u8 || tag == token.slash_eq_tag() as u8 { out.* = 3; return true }
+    if tag == token.pipe_pipe_tag() as u8 { out.* = 4; return true }
+    if tag == token.amp_amp_tag() as u8 { out.* = 5; return true }
+    if tag == token.pipe_tag() as u8 { out.* = 6; return true }
+    if tag == token.caret_tag() as u8 { out.* = 7; return true }
+    if tag == token.amp_tag() as u8 { out.* = 8; return true }
+    if tag == token.eq_eq_tag() as u8 || tag == token.bang_eq_tag() as u8 { out.* = 9; return true }
+    if tag == token.lt_tag() as u8 || tag == token.gt_tag() as u8 || tag == token.lt_eq_tag() as u8 || tag == token.gt_eq_tag() as u8 { out.* = 10; return true }
+    if tag == token.lshift_tag() as u8 || tag == token.rshift_tag() as u8 { out.* = 11; return true }
+    if tag == token.plus_tag() as u8 || tag == token.minus_tag() as u8 { out.* = 12; return true }
+    if tag == token.star_tag() as u8 || tag == token.slash_tag() as u8 || tag == token.percent_tag() as u8 { out.* = 13; return true }
+    if tag == token.lparen_tag() as u8 || tag == token.lbracket_tag() as u8 || tag == token.dot_tag() as u8 || tag == token.as_kw_tag() as u8 { out.* = 15; return true }
+    return false
+}
+
+fn is_right_associative(tag: u8) -> bool {
+    return tag == token.eq_tag() as u8 || tag == token.plus_eq_tag() as u8 || tag == token.minus_eq_tag() as u8 || tag == token.star_eq_tag() as u8 || tag == token.slash_eq_tag() as u8
+}
+
+// Values are the stable BinaryOp column codes from ast.wfr.
+fn binary_op_code(tag: u8) -> u8 {
+    if tag == token.plus_tag() as u8 { return 0 }
+    if tag == token.minus_tag() as u8 { return 1 }
+    if tag == token.star_tag() as u8 { return 2 }
+    if tag == token.slash_tag() as u8 { return 3 }
+    if tag == token.percent_tag() as u8 { return 4 }
+    if tag == token.amp_tag() as u8 { return 5 }
+    if tag == token.pipe_tag() as u8 { return 6 }
+    if tag == token.caret_tag() as u8 { return 7 }
+    if tag == token.lshift_tag() as u8 { return 8 }
+    if tag == token.rshift_tag() as u8 { return 9 }
+    if tag == token.eq_eq_tag() as u8 { return 10 }
+    if tag == token.bang_eq_tag() as u8 { return 11 }
+    if tag == token.lt_tag() as u8 { return 12 }
+    if tag == token.gt_tag() as u8 { return 13 }
+    if tag == token.lt_eq_tag() as u8 { return 14 }
+    if tag == token.gt_eq_tag() as u8 { return 15 }
+    if tag == token.amp_amp_tag() as u8 { return 16 }
+    if tag == token.pipe_pipe_tag() as u8 { return 17 }
+    if tag == token.eq_tag() as u8 { return 18 }
+    if tag == token.plus_eq_tag() as u8 { return 19 }
+    if tag == token.minus_eq_tag() as u8 { return 20 }
+    if tag == token.star_eq_tag() as u8 { return 21 }
+    if tag == token.slash_eq_tag() as u8 { return 22 }
+    return 0
+}
+
+fn emit_identifier(parser: &mut parser_core.Parser, item: token.Token, out: &mut ast.NodeIdx) -> bool {
+    mut node = parser_core.node_for(ast.identifier_kind(), item)
+    { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, item)) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn emit_integer(parser: &mut parser_core.Parser, item: token.Token, out: &mut ast.NodeIdx) -> bool {
+    mut value: i64 = 0
+    if !parser_core.parse_integer(parser, item, &mut value) { return false }
+    mut node = parser_core.node_for(ast.int_literal_kind(), item)
+    node.int_value = value
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_cast_target(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, out: &mut ast.NodeIdx) -> bool {
+    let saved_type = parser.in_type_ref
+    let saved_cast = parser.in_cast_target
+    parser.in_type_ref = true
+    parser.in_cast_target = true
+    let ok = parse_expr(parser, block_parser, 14, out)
+    parser.in_type_ref = saved_type
+    parser.in_cast_target = saved_cast
+    return ok
+}
+
+fn parse_fn_type(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, out: &mut ast.NodeIdx) -> bool {
+    mut keyword = parser_core.eof_token()
+    if !parser_core.expect(parser, token.fn_kw_tag(), &mut keyword) { return false }
+    mut open = keyword
+    if !parser_core.expect(parser, token.lparen_tag(), &mut open) { return false }
+
+    mut params = ast.empty_nodes()
+    while true {
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.rparen_tag()) { break }
+        if params.len > 0 {
+            mut comma = keyword
+            if !parser_core.expect(parser, token.comma_tag(), &mut comma) { break }
+            { parser_core.skip_separators(parser) }
+            if parser_core.check(&parser.*, token.rparen_tag()) { break }
+        }
+        mut param = ast.none()
+        if !parse_expr(parser, block_parser, 14, &mut param) {
+            parser_core.recover_to(parser, token.rparen_tag())
+            break
+        }
+        if !parser_core.append_node(&mut params, param) {
+            parser_core.error_here(parser, "OutOfMemory", "could not append function type parameter")
+            return false
+        }
+        { parser_core.skip_separators(parser) }
+    }
+    mut close = keyword
+    { let _ = parser_core.expect(parser, token.rparen_tag(), &mut close) }
+    mut arrow = keyword
+    if !parser_core.expect(parser, token.arrow_tag(), &mut arrow) { return false }
+    mut return_type = ast.none()
+    if !parse_expr(parser, block_parser, 14, &mut return_type) { return false }
+
+    mut node = parser_core.node_for(ast.fn_type_kind(), keyword)
+    { ast.list_to_node(&mut node, 0, params) }
+    { ast.child_to_node(&mut node, 0, return_type) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_bracket_prefix(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, out: &mut ast.NodeIdx) -> bool {
+    mut open = parser_core.eof_token()
+    if !parser_core.expect(parser, token.lbracket_tag(), &mut open) { return false }
+    if parser.in_type_ref {
+        mut size = ast.none()
+        if !parser_core.check(&parser.*, token.rbracket_tag()) {
+            if !parse_expr(parser, block_parser, 0, &mut size) { return false }
+        }
+        mut close = open
+        if !parser_core.expect(parser, token.rbracket_tag(), &mut close) { return false }
+        mut elem = ast.none()
+        if !parse_expr(parser, block_parser, 14, &mut elem) { return false }
+        mut node = parser_core.node_for(ast.array_type_kind(), open)
+        { ast.child_to_node(&mut node, 0, size) }
+        { ast.child_to_node(&mut node, 1, elem) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+
+    mut elements = ast.empty_nodes()
+    while true {
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.rbracket_tag()) { break }
+        if elements.len > 0 {
+            mut comma = open
+            if !parser_core.expect(parser, token.comma_tag(), &mut comma) { break }
+            { parser_core.skip_separators(parser) }
+            if parser_core.check(&parser.*, token.rbracket_tag()) { break }
+        }
+        mut element = ast.none()
+        if !parse_expr(parser, block_parser, 0, &mut element) { break }
+        if !parser_core.append_node(&mut elements, element) {
+            parser_core.error_here(parser, "OutOfMemory", "could not append array element")
+            return false
+        }
+        { parser_core.skip_separators(parser) }
+    }
+    mut close = open
+    { let _ = parser_core.expect(parser, token.rbracket_tag(), &mut close) }
+    mut node = parser_core.node_for(ast.array_literal_kind(), open)
+    { ast.list_to_node(&mut node, 0, elements) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_expr(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, min_precedence: u8, out: &mut ast.NodeIdx) -> bool {
+    mut left = ast.none()
+    let prefix_ok = { parse_prefix(parser, block_parser, &mut left) }
+    if !prefix_ok { return false }
+
+    while true {
+        let item = parser_core.peek(&parser.*)
+        if item.tag == token.newline_tag() as u8 || item.tag == token.semicolon_tag() as u8 || item.tag == token.rbrace_tag() as u8 || item.tag == token.rparen_tag() as u8 || item.tag == token.rbracket_tag() as u8 || item.tag == token.comma_tag() as u8 || item.tag == token.eof_tag() as u8 || item.tag == token.else_kw_tag() as u8 || item.tag == token.fat_arrow_tag() as u8 {
+            break
+        }
+
+        if item.tag == token.lbrace_tag() as u8 {
+            let next = parser_core.peek_next_non_newline(&parser.*)
+            if next.tag == token.dot_tag() as u8 {
+                { let _ = parser_core.advance(parser) }
+                let init_ok = { parse_struct_init_body(parser, block_parser, left, &mut left) }
+                if !init_ok { return false }
+                continue
+            }
+            break
+        }
+
+        if item.tag == token.as_kw_tag() as u8 && parser.in_type_ref {
+            if parser.in_cast_target { break }
+            parser_core.error_at(parser, item, "TypeCast", "'as' casts a value in expression position; it is not part of a type")
+            { let _ = parser_core.advance(parser) }
+            break
+        }
+
+        if item.tag == token.dot_tag() as u8 && parser_core.peek_next(&parser.*).tag == token.star_tag() as u8 {
+            if 15 < min_precedence { break }
+            { let _ = parser_core.advance(parser) }
+            { let _ = parser_core.advance(parser) }
+            mut node = parser_core.node_for(ast.deref_kind(), item)
+            { ast.child_to_node(&mut node, 0, left) }
+            let emitted = { parser_core.emit(parser, unsafe { (&node) as usize }, &mut left) }
+            if !emitted { return false }
+            continue
+        }
+
+        if item.tag == token.question_tag() as u8 {
+            if 15 < min_precedence { break }
+            if parser.in_type_ref {
+                parser_core.error_at(parser, item, "TypePropagation", "'?' propagates an error in expression position; it is not part of a type")
+                { let _ = parser_core.advance(parser) }
+                break
+            }
+            let nodes = parser_core.nodes_of(&parser.*)
+            mut stored = ast.new_node(ast.null_literal_kind())
+            { ast.read_node(&nodes, left, &mut stored) }
+            if stored.kind == ast.try_propagate_kind() as u8 {
+                parser_core.error_at(parser, item, "DuplicatePropagation", "'?' already unwrapped this value")
+                { let _ = parser_core.advance(parser) }
+                break
+            }
+            { let _ = parser_core.advance(parser) }
+            mut node = parser_core.node_for(ast.try_propagate_kind(), item)
+            { ast.child_to_node(&mut node, 0, left) }
+            let emitted = { parser_core.emit(parser, unsafe { (&node) as usize }, &mut left) }
+            if !emitted { return false }
+            continue
+        }
+
+        mut precedence: u8 = 0
+        if !infix_precedence(item.tag, &mut precedence) { break }
+        if precedence < min_precedence { break }
+
+        if item.tag == token.dot_tag() as u8 && parser_core.peek_next(&parser.*).tag == token.dot_tag() as u8 {
+            { let _ = parser_core.advance(parser) }
+            { let _ = parser_core.advance(parser) }
+            mut right = ast.none()
+            if !parse_expr(parser, block_parser, precedence, &mut right) { return false }
+            mut node = parser_core.node_for(ast.range_expr_kind(), item)
+            { ast.child_to_node(&mut node, 0, left) }
+            { ast.child_to_node(&mut node, 1, right) }
+            let emitted = { parser_core.emit(parser, unsafe { (&node) as usize }, &mut left) }
+            if !emitted { return false }
+            continue
+        }
+
+        { let _ = parser_core.advance(parser) }
+        let infix_ok = { parse_infix(parser, block_parser, left, item, precedence, &mut left) }
+        if !infix_ok { return false }
+    }
+
+    out.* = left
+    return true
+}
+
+fn parse_prefix(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, out: &mut ast.NodeIdx) -> bool {
+    let item = parser_core.peek(&parser.*)
+    if item.tag == token.int_literal_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return emit_integer(parser, item, out)
+    }
+    if item.tag == token.float_literal_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        mut value: f64 = 0.0
+        if !ast.parse_float_text(token.lexeme(&item, parser.source), &mut value) {
+            parser_core.error_at(parser, item, "InvalidFloatLiteral", "invalid float literal")
+            return false
+        }
+        mut node = parser_core.node_for(ast.float_literal_kind(), item)
+        node.float_value = value
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    if item.tag == token.string_literal_tag() as u8 || item.tag == token.char_literal_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        let kind = if item.tag == token.string_literal_tag() as u8 { ast.string_literal_kind() } else { ast.char_literal_kind() }
+        mut node = parser_core.node_for(kind, item)
+        { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, item)) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    if item.tag == token.true_kw_tag() as u8 || item.tag == token.false_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        mut node = parser_core.node_for(ast.bool_literal_kind(), item)
+        if item.tag == token.true_kw_tag() as u8 { node.flags = node.flags | 1 }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    if item.tag == token.null_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        let node = parser_core.node_for(ast.null_literal_kind(), item)
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    if item.tag == token.identifier_tag() as u8 || item.tag == token.underscore_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return emit_identifier(parser, item, out)
+    }
+    if item.tag == token.lparen_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        mut inner = ast.none()
+        if !parse_expr(parser, block_parser, 0, &mut inner) { return false }
+        mut close = item
+        { let _ = parser_core.expect(parser, token.rparen_tag(), &mut close) }
+        mut node = parser_core.node_for(ast.paren_expr_kind(), item)
+        { ast.child_to_node(&mut node, 0, inner) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    if item.tag == token.lbrace_tag() as u8 { return block_parser(parser, out) }
+    if item.tag == token.lbracket_tag() as u8 { return parse_bracket_prefix(parser, block_parser, out) }
+    if item.tag == token.if_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return parse_if_expr(parser, block_parser, out)
+    }
+    if item.tag == token.match_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return parse_match_expr(parser, block_parser, parser_core.make_ref(&parser.*, item), out)
+    }
+    if item.tag == token.minus_tag() as u8 || item.tag == token.bang_tag() as u8 || item.tag == token.tilde_tag() as u8 || item.tag == token.amp_tag() as u8 || item.tag == token.amp_mut_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        mut operand = ast.none()
+        if !parse_expr(parser, block_parser, 14, &mut operand) { return false }
+        mut node = parser_core.node_for(ast.unary_operation_kind(), item)
+        node.op = if item.tag == token.minus_tag() as u8 { 0 as u8 } else if item.tag == token.bang_tag() as u8 { 1 as u8 } else if item.tag == token.tilde_tag() as u8 { 2 as u8 } else if item.tag == token.amp_tag() as u8 { ast.ref_op() as u8 } else { ast.mut_ref_op() as u8 }
+        { ast.child_to_node(&mut node, 0, operand) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    if item.tag == token.plus_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return parse_expr(parser, block_parser, 14, out)
+    }
+    if item.tag == token.move_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        mut operand = ast.none()
+        if !parse_expr(parser, block_parser, 14, &mut operand) { return false }
+        mut node = parser_core.node_for(ast.move_expr_kind(), item)
+        { ast.child_to_node(&mut node, 0, operand) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    if item.tag == token.pipe_tag() as u8 || item.tag == token.pipe_pipe_tag() as u8 { return parse_closure(parser, block_parser, out) }
+    if item.tag == token.fn_kw_tag() as u8 { return parse_fn_type(parser, block_parser, out) }
+    if item.tag == token.comptime_kw_tag() as u8 { return parse_comptime(parser, block_parser, out) }
+    if item.tag == token.region_kw_tag() as u8 { return parse_region(parser, block_parser, out) }
+    if item.tag == token.unsafe_kw_tag() as u8 { return parse_unsafe(parser, block_parser, out) }
+    if item.tag == token.at_tag() as u8 { return parse_comptime_call(parser, block_parser, out) }
+
+    parser_core.error_at(parser, item, "UnexpectedToken", "unexpected token in expression: '" + token.tag_lexeme(token.tag_of(&item)) + "'")
+    return false
+}
+
+fn append_argument(parser: &mut parser_core.Parser, args: &mut list.List[ast.NodeIdx], arg: ast.NodeIdx, message: String) -> bool {
+    if !parser_core.append_node(args, arg) {
+        parser_core.error_here(parser, "OutOfMemory", message)
+        return false
+    }
+    return true
+}
+
+fn parse_call_suffix(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, left: ast.NodeIdx, open: token.Token, out: &mut ast.NodeIdx) -> bool {
+    mut args = ast.empty_nodes()
+    while true {
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.rparen_tag()) { break }
+        if args.len > 0 {
+            mut comma = open
+            if !parser_core.expect(parser, token.comma_tag(), &mut comma) { break }
+            { parser_core.skip_separators(parser) }
+            if parser_core.check(&parser.*, token.rparen_tag()) { break }
+        }
+        mut arg = ast.none()
+        if !parse_expr(parser, block_parser, 0, &mut arg) { break }
+        if !append_argument(parser, &mut args, arg, "could not append call argument") { return false }
+        { parser_core.skip_separators(parser) }
+    }
+    mut close = open
+    { let _ = parser_core.expect(parser, token.rparen_tag(), &mut close) }
+    mut node = parser_core.node_for(ast.call_kind(), open)
+    { ast.child_to_node(&mut node, 0, left) }
+    { ast.list_to_node(&mut node, 0, args) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_index_suffix(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, left: ast.NodeIdx, open: token.Token, out: &mut ast.NodeIdx) -> bool {
+    if parser_core.check(&parser.*, token.dot_tag()) && parser_core.peek_next(&parser.*).tag == token.dot_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        { let _ = parser_core.advance(parser) }
+        { parser_core.skip_separators(parser) }
+        mut close = open
+        if !parser_core.expect(parser, token.rbracket_tag(), &mut close) {
+            out.* = left
+            return true
+        }
+        mut range = parser_core.node_for(ast.range_expr_kind(), open)
+        { ast.child_to_node(&mut range, 0, ast.none()) }
+        { ast.child_to_node(&mut range, 1, ast.none()) }
+        mut range_index = ast.none()
+        if !parser_core.emit(parser, unsafe { (&range) as usize }, &mut range_index) { return false }
+        mut node = parser_core.node_for(ast.index_access_kind(), open)
+        { ast.child_to_node(&mut node, 0, left) }
+        { ast.child_to_node(&mut node, 1, range_index) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+
+    mut args = ast.empty_nodes()
+    while true {
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.rbracket_tag()) { break }
+        if args.len > 0 {
+            mut comma = open
+            if !parser_core.expect(parser, token.comma_tag(), &mut comma) { break }
+            { parser_core.skip_separators(parser) }
+            if parser_core.check(&parser.*, token.rbracket_tag()) { break }
+        }
+        mut arg = ast.none()
+        if !parse_expr(parser, block_parser, 0, &mut arg) {
+            parser_core.recover_to(parser, token.rbracket_tag())
+            break
+        }
+        if !append_argument(parser, &mut args, arg, "could not append index or generic argument") { return false }
+        { parser_core.skip_separators(parser) }
+    }
+    mut close = open
+    { let _ = parser_core.expect(parser, token.rbracket_tag(), &mut close) }
+    if args.len == 0 {
+        parser_core.error_here(parser, "ExpectedTypeArgument", "expected an index or type argument inside '[]'")
+        out.* = left
+        return true
+    }
+    if args.len == 1 {
+        let arg = list.get(&args, 0 as usize)
+        mut node = parser_core.node_for(ast.index_access_kind(), open)
+        { ast.child_to_node(&mut node, 0, left) }
+        { ast.child_to_node(&mut node, 1, arg) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    mut node = parser_core.node_for(ast.generic_app_kind(), open)
+    { ast.child_to_node(&mut node, 0, left) }
+    { ast.list_to_node(&mut node, 0, args) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_struct_init_body(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, ty: ast.NodeIdx, out: &mut ast.NodeIdx) -> bool {
+    mut fields = ast.empty_nodes()
+    while true {
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.rbrace_tag()) { break }
+        if fields.len > 0 {
+            mut comma = parser_core.eof_token()
+            if !parser_core.expect(parser, token.comma_tag(), &mut comma) { break }
+            { parser_core.skip_separators(parser) }
+            if parser_core.check(&parser.*, token.rbrace_tag()) { break }
+        }
+        mut dot = parser_core.eof_token()
+        if !parser_core.expect(parser, token.dot_tag(), &mut dot) { break }
+        mut name = dot
+        if !parser_core.expect_field_name(parser, &mut name) { break }
+        mut eq = dot
+        if !parser_core.expect(parser, token.eq_tag(), &mut eq) { break }
+        mut value = ast.none()
+        if !parse_expr(parser, block_parser, 0, &mut value) { break }
+        mut field_node = parser_core.node_for(ast.struct_init_field_kind(), name)
+        { ast.ref_to_node(&mut field_node, 0, parser_core.make_ref(&parser.*, name)) }
+        { ast.child_to_node(&mut field_node, 0, value) }
+        mut field = ast.none()
+        if !parser_core.emit(parser, unsafe { (&field_node) as usize }, &mut field) { return false }
+        if !append_argument(parser, &mut fields, field, "could not append struct initializer field") { return false }
+        { parser_core.skip_separators(parser) }
+    }
+    mut close = parser_core.eof_token()
+    { let _ = parser_core.expect(parser, token.rbrace_tag(), &mut close) }
+    mut node = parser_core.node_for(ast.struct_init_kind(), close)
+    { ast.child_to_node(&mut node, 0, ty) }
+    { ast.list_to_node(&mut node, 0, fields) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_infix(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, left: ast.NodeIdx, item: token.Token, precedence: u8, out: &mut ast.NodeIdx) -> bool {
+    if item.tag == token.lparen_tag() as u8 { return parse_call_suffix(parser, block_parser, left, item, out) }
+    if item.tag == token.lbracket_tag() as u8 { return parse_index_suffix(parser, block_parser, left, item, out) }
+    if item.tag == token.dot_tag() as u8 {
+        mut field = item
+        if !parser_core.expect(parser, token.identifier_tag(), &mut field) {
+            out.* = left
+            return true
+        }
+        mut node = parser_core.node_for(ast.field_access_kind(), item)
+        { ast.child_to_node(&mut node, 0, left) }
+        { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, field)) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    if item.tag == token.pipeline_tag() as u8 {
+        mut right = ast.none()
+        if !parse_expr(parser, block_parser, precedence + 1, &mut right) {
+            out.* = left
+            return true
+        }
+        let nodes = parser_core.nodes_of(&parser.*)
+        mut stored = ast.new_node(ast.null_literal_kind())
+        { ast.read_node(&nodes, right, &mut stored) }
+        if stored.kind == ast.try_propagate_kind() as u8 {
+            mut pipe_node = parser_core.node_for(ast.pipeline_kind(), item)
+            { ast.child_to_node(&mut pipe_node, 0, left) }
+            { ast.child_to_node(&mut pipe_node, 1, ast.index(stored.child0)) }
+            mut piped = ast.none()
+            if !parser_core.emit(parser, unsafe { (&pipe_node) as usize }, &mut piped) { return false }
+            mut propagate = parser_core.node_for(ast.try_propagate_kind(), item)
+            { ast.child_to_node(&mut propagate, 0, piped) }
+            return parser_core.emit(parser, unsafe { (&propagate) as usize }, out)
+        }
+        mut node = parser_core.node_for(ast.pipeline_kind(), item)
+        { ast.child_to_node(&mut node, 0, left) }
+        { ast.child_to_node(&mut node, 1, right) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    if item.tag == token.as_kw_tag() as u8 {
+        mut target = ast.none()
+        if !parse_cast_target(parser, block_parser, &mut target) {
+            out.* = left
+            return true
+        }
+        mut node = parser_core.node_for(ast.cast_expr_kind(), item)
+        { ast.child_to_node(&mut node, 0, left) }
+        { ast.child_to_node(&mut node, 1, target) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+
+    let next_min = if is_right_associative(item.tag) { precedence } else { precedence + 1 }
+    mut right = ast.none()
+    if !parse_expr(parser, block_parser, next_min, &mut right) {
+        out.* = left
+        return true
+    }
+    mut node = parser_core.node_for(ast.binary_operation_kind(), item)
+    node.op = binary_op_code(item.tag)
+    { ast.child_to_node(&mut node, 0, left) }
+    { ast.child_to_node(&mut node, 1, right) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_closure(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, out: &mut ast.NodeIdx) -> bool {
+    let start = parser_core.peek(&parser.*)
+    mut params = ast.empty_nodes()
+    if parser_core.check(&parser.*, token.pipe_pipe_tag()) {
+        { let _ = parser_core.advance(parser) }
+    } else {
+        mut open = start
+        if !parser_core.expect(parser, token.pipe_tag(), &mut open) { return false }
+        { parser_core.skip_separators(parser) }
+        if !parser_core.check(&parser.*, token.pipe_tag()) {
+            while true {
+                { parser_core.skip_separators(parser) }
+                mut name = start
+                if !parser_core.expect_name(parser, &mut name) { break }
+                mut ty = ast.none()
+                mut colon = start
+                if parser_core.expect_peek(parser, token.colon_tag(), &mut colon) {
+                    if !parse_expr(parser, block_parser, 14, &mut ty) { ty = ast.none() }
+                }
+                mut param_node = parser_core.node_for(ast.param_kind(), name)
+                { ast.ref_to_node(&mut param_node, 0, parser_core.make_ref(&parser.*, name)) }
+                { ast.child_to_node(&mut param_node, 0, ty) }
+                mut param = ast.none()
+                if !parser_core.emit(parser, unsafe { (&param_node) as usize }, &mut param) { return false }
+                if !append_argument(parser, &mut params, param, "could not append closure parameter") { return false }
+                { parser_core.skip_separators(parser) }
+                if parser_core.check(&parser.*, token.comma_tag()) {
+                    { let _ = parser_core.advance(parser) }
+                } else {
+                    break
+                }
+            }
+        }
+        mut close = start
+        { let _ = parser_core.expect(parser, token.pipe_tag(), &mut close) }
+    }
+
+    mut body = ast.none()
+    if parser_core.check(&parser.*, token.lbrace_tag()) {
+        if !block_parser(parser, &mut body) { return false }
+    } else {
+        if !parse_expr(parser, block_parser, 0, &mut body) { return false }
+    }
+    mut node = parser_core.node_for(ast.closure_kind(), start)
+    { ast.list_to_node(&mut node, 0, params) }
+    { ast.child_to_node(&mut node, 0, body) }
+    { ast.list_to_node(&mut node, 1, ast.empty_nodes()) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_comptime(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, out: &mut ast.NodeIdx) -> bool {
+    mut keyword = parser_core.eof_token()
+    if !parser_core.expect(parser, token.comptime_kw_tag(), &mut keyword) { return false }
+    if parser_core.check(&parser.*, token.lbrace_tag()) {
+        mut body = ast.none()
+        if !block_parser(parser, &mut body) { return false }
+        mut node = parser_core.node_for(ast.comptime_block_kind(), keyword)
+        { ast.child_to_node(&mut node, 0, body) }
+        return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+    }
+    mut expr = ast.none()
+    if !parse_expr(parser, block_parser, 0, &mut expr) { return false }
+    mut node = parser_core.node_for(ast.comptime_expr_kind(), keyword)
+    { ast.child_to_node(&mut node, 0, expr) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_unsafe(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, out: &mut ast.NodeIdx) -> bool {
+    mut keyword = parser_core.eof_token()
+    if !parser_core.expect(parser, token.unsafe_kw_tag(), &mut keyword) { return false }
+    { parser_core.skip_separators(parser) }
+    if !parser_core.check(&parser.*, token.lbrace_tag()) {
+        parser_core.error_here(parser, "ExpectedUnsafeBlock", "expected '{' after 'unsafe'")
+        return false
+    }
+    mut body = ast.none()
+    if !block_parser(parser, &mut body) { return false }
+    mut node = parser_core.node_for(ast.unsafe_block_kind(), keyword)
+    { ast.child_to_node(&mut node, 0, body) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_region(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, out: &mut ast.NodeIdx) -> bool {
+    mut keyword = parser_core.eof_token()
+    if !parser_core.expect(parser, token.region_kw_tag(), &mut keyword) { return false }
+    mut name = keyword
+    if !parser_core.expect(parser, token.identifier_tag(), &mut name) { return false }
+    mut allocator = ast.none()
+    mut colon = keyword
+    if parser_core.expect_peek(parser, token.colon_tag(), &mut colon) {
+        if !parse_expr(parser, block_parser, 0, &mut allocator) { allocator = ast.none() }
+    }
+    { parser_core.skip_separators(parser) }
+    mut body = ast.none()
+    if !block_parser(parser, &mut body) { return false }
+    mut node = parser_core.node_for(ast.region_expr_kind(), keyword)
+    { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, name)) }
+    { ast.child_to_node(&mut node, 0, allocator) }
+    { ast.child_to_node(&mut node, 1, body) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_comptime_call(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, out: &mut ast.NodeIdx) -> bool {
+    mut at = parser_core.eof_token()
+    if !parser_core.expect(parser, token.at_tag(), &mut at) { return false }
+    mut name = at
+    if !parser_core.expect(parser, token.identifier_tag(), &mut name) { return false }
+    mut args = ast.empty_nodes()
+    mut open = at
+    if parser_core.expect_peek(parser, token.lparen_tag(), &mut open) {
+        while true {
+            { parser_core.skip_separators(parser) }
+            if parser_core.check(&parser.*, token.rparen_tag()) { break }
+            if args.len > 0 {
+                mut comma = at
+                if !parser_core.expect(parser, token.comma_tag(), &mut comma) { break }
+                { parser_core.skip_separators(parser) }
+                if parser_core.check(&parser.*, token.rparen_tag()) { break }
+            }
+            mut arg = ast.none()
+            if !parse_expr(parser, block_parser, 0, &mut arg) { break }
+            if !append_argument(parser, &mut args, arg, "could not append comptime argument") { return false }
+            { parser_core.skip_separators(parser) }
+        }
+        mut close = at
+        { let _ = parser_core.expect(parser, token.rparen_tag(), &mut close) }
+    }
+    mut node = parser_core.node_for(ast.comptime_call_kind(), at)
+    { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, name)) }
+    { ast.list_to_node(&mut node, 0, args) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_if_expr(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, out: &mut ast.NodeIdx) -> bool {
+    let start = parser_core.peek(&parser.*)
+    mut cond = ast.none()
+    if !parse_expr(parser, block_parser, 0, &mut cond) { return false }
+    { parser_core.skip_separators(parser) }
+    mut then_body = ast.none()
+    if !block_parser(parser, &mut then_body) {
+        if parser_core.check(&parser.*, token.if_kw_tag()) {
+            { let _ = parser_core.advance(parser) }
+            mut nested = ast.none()
+            if !parse_if_expr(parser, block_parser, &mut nested) { return false }
+            mut node = parser_core.node_for(ast.if_expr_kind(), start)
+            { ast.child_to_node(&mut node, 0, cond) }
+            { ast.child_to_node(&mut node, 1, nested) }
+            { ast.child_to_node(&mut node, 2, ast.none()) }
+            return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+        }
+        return false
+    }
+
+    mut else_body = ast.none()
+    { parser_core.skip_separators(parser) }
+    mut else_token = start
+    if parser_core.expect_peek(parser, token.else_kw_tag(), &mut else_token) {
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.if_kw_tag()) {
+            { let _ = parser_core.advance(parser) }
+            { let _ = parse_if_expr(parser, block_parser, &mut else_body) }
+        } else if parser_core.check(&parser.*, token.lbrace_tag()) {
+            { let _ = block_parser(parser, &mut else_body) }
+        } else {
+            parser_core.error_here(parser, "ExpectedElseBody", "expected 'if' or block after 'else'")
+        }
+    }
+    mut node = parser_core.node_for(ast.if_expr_kind(), start)
+    { ast.child_to_node(&mut node, 0, cond) }
+    { ast.child_to_node(&mut node, 1, then_body) }
+    { ast.child_to_node(&mut node, 2, else_body) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_while_expr(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, label: ast.StringRef, has_label: bool, out: &mut ast.NodeIdx) -> bool {
+    let start = parser_core.peek(&parser.*)
+    mut cond = ast.none()
+    if !parse_expr(parser, block_parser, 0, &mut cond) { return false }
+    { parser_core.skip_separators(parser) }
+    mut body = ast.none()
+    if !block_parser(parser, &mut body) { return false }
+    mut node = parser_core.node_for(ast.while_expr_kind(), start)
+    if has_label {
+        { ast.ref_to_node(&mut node, 0, label) }
+        node.flags = node.flags | 1
+    }
+    { ast.child_to_node(&mut node, 0, cond) }
+    { ast.child_to_node(&mut node, 1, body) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_match_expr(parser: &mut parser_core.Parser, block_parser: fn(&mut parser_core.Parser, &mut ast.NodeIdx) -> bool, keyword: ast.StringRef, out: &mut ast.NodeIdx) -> bool {
+    let start = parser_core.peek(&parser.*)
+    mut scrutinee = ast.none()
+    if !parse_expr(parser, block_parser, 0, &mut scrutinee) { return false }
+    mut open = start
+    if !parser_core.expect(parser, token.lbrace_tag(), &mut open) { return false }
+    mut arms = ast.empty_nodes()
+    while true {
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.rbrace_tag()) { break }
+        if parser_core.check(&parser.*, token.comma_tag()) {
+            { let _ = parser_core.advance(parser) }
+            continue
+        }
+        mut pattern = ast.none()
+        if !parse_expr(parser, block_parser, 0, &mut pattern) {
+            parser_core.recover_to(parser, token.rbrace_tag())
+            break
+        }
+        { parser_core.skip_separators(parser) }
+        mut guard = ast.none()
+        mut if_token = start
+        if parser_core.expect_peek(parser, token.if_kw_tag(), &mut if_token) {
+            { let _ = parse_expr(parser, block_parser, 0, &mut guard) }
+            { parser_core.skip_separators(parser) }
+        }
+        mut arrow = start
+        { let _ = parser_core.expect(parser, token.fat_arrow_tag(), &mut arrow) }
+        { parser_core.skip_separators(parser) }
+        mut body = ast.none()
+        if !parse_expr(parser, block_parser, 0, &mut body) {
+            parser_core.recover_to(parser, token.rbrace_tag())
+            break
+        }
+        mut arm_node = parser_core.node_for(ast.match_arm_kind(), start)
+        { ast.child_to_node(&mut arm_node, 0, pattern) }
+        { ast.child_to_node(&mut arm_node, 1, guard) }
+        { ast.child_to_node(&mut arm_node, 2, body) }
+        mut arm = ast.none()
+        if !parser_core.emit(parser, unsafe { (&arm_node) as usize }, &mut arm) { return false }
+        if !append_argument(parser, &mut arms, arm, "could not append match arm") { return false }
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.comma_tag()) { { let _ = parser_core.advance(parser) } }
+    }
+    mut close = open
+    { let _ = parser_core.expect(parser, token.rbrace_tag(), &mut close) }
+    mut node = parser_core.node_for(ast.match_expr_kind(), start)
+    { ast.ref_to_node(&mut node, 0, keyword) }
+    { ast.child_to_node(&mut node, 0, scrutinee) }
+    { ast.list_to_node(&mut node, 0, arms) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}

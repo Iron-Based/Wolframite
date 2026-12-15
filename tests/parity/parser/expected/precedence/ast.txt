@@ -1,0 +1,447 @@
+wfr-ast-corpus 1
+module precedence.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..5 text="id"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=6..11 text="value"
+              .ty
+                identifier source=0 span=13..16 text="i32"
+        .return_type
+          identifier source=0 span=21..24 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              identifier source=0 span=27..32 text="value"
+    [1]
+      fn_decl
+        .name source=0 span=37..47 text="arithmetic"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=53..56 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              binary_op
+                .op sub
+                .left
+                  binary_op
+                    .op add
+                    .left
+                      int_literal 1
+                    .right
+                      binary_op
+                        .op mul
+                        .left
+                          int_literal 2
+                        .right
+                          int_literal 3
+                .right
+                  binary_op
+                    .op mod
+                    .left
+                      binary_op
+                        .op div
+                        .left
+                          int_literal 4
+                        .right
+                          int_literal 2
+                    .right
+                      int_literal 2
+    [2]
+      fn_decl
+        .name source=0 span=84..90 text="shifts"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=96..99 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              binary_op
+                .op shift_left
+                .left
+                  int_literal 1
+                .right
+                  binary_op
+                    .op add
+                    .left
+                      int_literal 2
+                    .right
+                      int_literal 3
+    [3]
+      fn_decl
+        .name source=0 span=116..126 text="comparison"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=132..136 text="bool"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              binary_op
+                .op eq
+                .left
+                  binary_op
+                    .op lt
+                    .left
+                      binary_op
+                        .op add
+                        .left
+                          int_literal 1
+                        .right
+                          int_literal 2
+                    .right
+                      binary_op
+                        .op mul
+                        .left
+                          int_literal 4
+                        .right
+                          int_literal 5
+                .right
+                  bool_literal true
+    [4]
+      fn_decl
+        .name source=0 span=164..171 text="logical"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=177..181 text="bool"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              binary_op
+                .op or_op
+                .left
+                  bool_literal true
+                .right
+                  binary_op
+                    .op and_op
+                    .left
+                      bool_literal false
+                    .right
+                      bool_literal true
+    [5]
+      fn_decl
+        .name source=0 span=209..216 text="bitwise"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=222..225 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              binary_op
+                .op bit_or
+                .left
+                  int_literal 1
+                .right
+                  binary_op
+                    .op bit_xor
+                    .left
+                      int_literal 2
+                    .right
+                      binary_op
+                        .op bit_and
+                        .left
+                          int_literal 3
+                        .right
+                          int_literal 4
+    [6]
+      fn_decl
+        .name source=0 span=245..250 text="unary"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=256..259 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              binary_op
+                .op add
+                .left
+                  unary_op
+                    .op neg
+                    .operand
+                      int_literal 1
+                .right
+                  binary_op
+                    .op mul
+                    .left
+                      int_literal 2
+                    .right
+                      unary_op
+                        .op bit_not
+                        .operand
+                          int_literal 3
+    [7]
+      fn_decl
+        .name source=0 span=278..283 text="casts"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=284..289 text="value"
+              .ty
+                identifier source=0 span=291..294 text="i32"
+        .return_type
+          identifier source=0 span=299..302 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              cast_expr
+                .operand
+                  cast_expr
+                    .operand
+                      identifier source=0 span=305..310 text="value"
+                    .target
+                      identifier source=0 span=314..317 text="i64"
+                .target
+                  identifier source=0 span=321..324 text="i32"
+    [8]
+      fn_decl
+        .name source=0 span=328..336 text="pipeline"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=342..345 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              pipeline
+                .lhs
+                  pipeline
+                    .lhs
+                      binary_op
+                        .op add
+                        .left
+                          int_literal 1
+                        .right
+                          int_literal 2
+                    .rhs
+                      identifier source=0 span=357..359 text="id"
+                .rhs
+                  identifier source=0 span=363..365 text="id"
+    [9]
+      fn_decl
+        .name source=0 span=369..383 text="pipeline_chain"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=389..392 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              pipeline
+                .lhs
+                  pipeline
+                    .lhs
+                      int_literal 1
+                    .rhs
+                      binary_op
+                        .op add
+                        .left
+                          identifier source=0 span=400..402 text="id"
+                        .right
+                          int_literal 2
+                .rhs
+                  identifier source=0 span=410..412 text="id"
+    [10]
+      fn_decl
+        .name source=0 span=416..423 text="closure"
+        .generic_params []
+        .params []
+        .return_type
+          fn_type
+            .params
+              [0]
+                identifier source=0 span=432..435 text="i32"
+            .return_type
+              identifier source=0 span=440..443 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              closure
+                .params
+                  [0]
+                    param
+                      .name source=0 span=447..452 text="value"
+                      .ty none
+                .body
+                  binary_op
+                    .op add
+                    .left
+                      identifier source=0 span=454..459 text="value"
+                    .right
+                      int_literal 1
+                .env []
+    [11]
+      fn_decl
+        .name source=0 span=467..479 text="zero_closure"
+        .generic_params []
+        .params []
+        .return_type
+          fn_type
+            .params []
+            .return_type
+              identifier source=0 span=493..496 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              closure
+                .params []
+                .body
+                  int_literal 42
+                .env []
+    [12]
+      fn_decl
+        .name source=0 span=509..519 text="assignment"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=525..528 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=539..540 text="a"
+                  .ty null
+                  .init_expr
+                    int_literal 0
+              [1]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=553..554 text="b"
+                  .ty null
+                  .init_expr
+                    int_literal 1
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=567..568 text="c"
+                  .ty null
+                  .init_expr
+                    int_literal 2
+              [3]
+                expr_stmt
+                  .expr
+                    binary_op
+                      .op assign
+                      .left
+                        identifier source=0 span=577..578 text="a"
+                      .right
+                        binary_op
+                          .op add_assign
+                          .left
+                            identifier source=0 span=581..582 text="b"
+                          .right
+                            identifier source=0 span=586..587 text="c"
+              [4]
+                return_stmt
+                  .value
+                    identifier source=0 span=599..600 text="a"
+    [13]
+      fn_decl
+        .name source=0 span=607..613 text="ranges"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=614..620 text="values"
+              .ty
+                array_type
+                  .size
+                    int_literal 4
+                  .elem
+                    identifier source=0 span=625..628 text="i32"
+        .return_type
+          identifier source=0 span=633..636 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=647..652 text="total"
+                  .ty null
+                  .init_expr
+                    int_literal 0
+              [1]
+                for_each
+                  .label null
+                  .var_name source=0 span=665..670 text="value"
+                  .iterable
+                    index_access
+                      .object
+                        identifier source=0 span=674..680 text="values"
+                      .index
+                        range_expr
+                          .start
+                            int_literal 1
+                          .end
+                            int_literal 3
+                  .body
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              binary_op
+                                .op add_assign
+                                .left
+                                  identifier source=0 span=697..702 text="total"
+                                .right
+                                  identifier source=0 span=706..711 text="value"
+              [2]
+                return_stmt
+                  .value
+                    identifier source=0 span=729..734 text="total"
+    [14]
+      fn_decl
+        .name source=0 span=741..748 text="postfix"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=749..754 text="value"
+              .ty
+                identifier source=0 span=756..759 text="i32"
+        .return_type
+          identifier source=0 span=764..767 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              cast_expr
+                .operand
+                  paren_expr
+                    cast_expr
+                      .operand
+                        identifier source=0 span=771..776 text="value"
+                      .target
+                        identifier source=0 span=780..783 text="i64"
+                .target
+                  identifier source=0 span=788..791 text="i32"

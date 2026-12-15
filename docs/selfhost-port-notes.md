@@ -76,7 +76,7 @@ map. Rows marked *seed-only* stay in Zig by decision.
 | `lexer/token.zig` | `token.wfr` | packed span `{start, len, line, col}`; payload as a tagged enum; one keyword-lookup function (ordered `string_eq`, no map) |
 | `lexer/lexer.zig` | `lexer.wfr` | byte-oriented scanning; one `Diagnostic` model from the first pass |
 | `parser/ast.zig` | `ast.wfr` | `NodeKind` tags and packed spans on every node; checked u32 handles; flat scalar payloads and region-owned child lists; canonical dump uses an explicit traversal stack (ledger row 5) |
-| `parser/parser.zig`, `parser/decls.zig`, `parser/types.zig` | `parser.wfr` + `parser_core.wfr`, `parser_decls.wfr`, `parser_types.wfr`, `parser_stmts.wfr`, `parser_exprs.wfr` | one recursive-descent driver; precedence table in exactly one place; one recovery policy (sync-token sets) |
+| `parser/parser.zig`, `parser/decls.zig`, `parser/types.zig`, `parser/stmts.zig`, `parser/exprs.zig` | `parser.wfr` + `parser_core.wfr`, `parser_decls.wfr`, `parser_types.wfr`, `parser_stmts.wfr`, `parser_exprs.wfr` | one recursive-descent driver; precedence table in exactly one place; one recovery policy (sync-token sets) |
 | `semantic/module_graph.zig` | `module_graph.wfr` | import graph, load order, one-load-per-normalized-path |
 | `semantic/resolve.zig`, `semantic/scope.zig` | `resolve.wfr`, `scope.wfr` | decl resolution, shadowing, compiler-implicit `Option`/`Result` |
 | `semantic/types.zig` | `types.wfr` | type representation; u32-index newtype handles |
@@ -142,7 +142,7 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 |---|---|---|---|---|
 | 1 | `semantic/typecheck.zig` monolith (8,737 lines) | Four independent passes over a shared checker context: expression typing; call + ABI checking; match/pattern + exhaustiveness; cast matrix. wfc mirrors them as sibling `check_*.wfr` modules | `compiler/semantic/check/` | open |
 | 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | open |
-| 3 | `parser/parser.zig` single file (2,834 lines) | Parser split by grammar level — `decls`, `types`, `stmts`, `exprs` beside the one recursive-descent driver; precedence table in exactly one place; one recovery policy | `compiler/parser/` submodules | in progress |
+| 3 | `parser/parser.zig` single file (2,834 lines) | Parser split by grammar level — `decls`, `types`, `stmts`, `exprs` beside the one recursive-descent driver; precedence table in exactly one place; one recovery policy | `compiler/parser/` submodules | **closed** |
 | 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open |
 | 5 | Enum-backed handle pools (`@backingInt`/`@fromBackingInt` idioms) | Plain u32-index newtype structs with checked constructors | `types`/symbols on both sides | open |
 | 6 | Anonymous struct namespaces for helper fns | Module-level free functions or closures | throughout | open |
@@ -304,8 +304,30 @@ bindings, references, arrays/slices, nested generic arguments, and function
 types. The negative inputs pin extern-body/generic/main rejection, methods in
 structs, a missing function body, propagation in a type, and a missing field
 colon. The full manifest check also verifies that its ambient region releases
-all allocations. Statement and expression bodies outside this declaration-level
-slice are not claimed by this check.
+all allocations.
+
+The complete native parser's H2 check is run from the repository root:
+
+```text
+zig build parity
+zig build ore -- test compiler/wfr/parser_parity.wfr
+```
+
+It uses the full H1 manifest to parse every source module natively. All **108**
+available canonical AST sections match byte-for-byte; the remaining **3**
+lexer-error sections stop at tokenization as expected. The check covers
+statements, control flow, matches and guards, closures, pipelines, propagation,
+defer, unsafe and region blocks, comptime forms, postfix chains, aggregates,
+and casts. `tests/parity/parser/precedence.wfr` additionally pins the seed's
+operator-precedence and associativity ASTs as a focused golden. The complete
+manifest run verifies that its ambient region releases all allocations.
+
+The seed parser is split into `decls.zig`, `types.zig`, `stmts.zig`, and
+`exprs.zig` behind `parser.zig`; `exprs.zig` owns the only infix-precedence
+table. The Wolframite parser uses the same grammar-level split. Statement
+callers pass the block parser explicitly through expression and type functions,
+which permits block/expression recursion without import cycles, function
+pointers stored in parser state, or global state.
 
 Parser recovery has one policy, implemented in `parser_core.wfr` and used by
 both the driver and grammar modules:
@@ -464,3 +486,12 @@ from the full-pipeline corpus above.
 | `missing_body.wfr` | H2–H3 | EOF at a required function body |
 | `type_question.wfr` | H2–H3 | postfix propagation rejected in a parameter type |
 | `bad_field.wfr` | H2–H3 | missing field colon and aggregate recovery |
+
+### 5.7 Expression parser golden inputs
+
+`tests/parity/parser/precedence.wfr` is a focused H2 input checked by
+`compiler/wfr/parser_parity.wfr`. Its seed-generated records live in
+`expected/precedence/`; the semantic rejection is only the intentional absence
+of `main`. The golden covers every precedence family, left/right associativity,
+unary and postfix chains, cast chaining, pipelines, closures, ranges, and
+compound assignment.

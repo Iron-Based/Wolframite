@@ -1,0 +1,254 @@
+// Native statement/expression parser parity against the complete H2 corpus.
+
+import ast
+import parser
+import parser_core
+import lib::diagnostics
+import lib::fs
+import lib::list
+import lib::mem
+import lib::string_builder
+import lib::text
+
+fn eq_byte(a: u8, b: u8) -> bool {
+    return text.eq_u8(a, b)
+}
+
+fn append_text(out: &mut list.List[u8], value: String) -> bool {
+    let result = { string_builder.append(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn snapshot_section(snapshot: String, header: String, out: &mut String) -> bool {
+    let found = text.index_of(snapshot, header, eq_byte)
+    mut start: usize = 0
+    match found {
+        Some(index) => { start = index },
+        None => { return false },
+    }
+    let content_start = start + header.len as usize
+    let remaining = snapshot[content_start..snapshot.len as usize]
+    let next = text.index_of(remaining, "\nmodule ", eq_byte)
+    mut finish = snapshot.len as usize
+    match next {
+        Some(index) => { finish = content_start + index + 1 as usize },
+        None => {},
+    }
+    out.* = snapshot[start..finish]
+    return true
+}
+
+fn ast_snapshot_path(token_path: String, out: &mut list.List[u8]) -> bool {
+    { string_builder.clear(out) }
+    if token_path.len < 10 { return false }
+    let base = token_path.len as usize - 10 as usize
+    if !string_eq(token_path[base..token_path.len as usize], "tokens.txt") { return false }
+    if !append_text(out, token_path[0..base]) { return false }
+    return append_text(out, "ast.txt")
+}
+
+fn print_diagnostics(state: &parser_core.Parser) {
+    let items = parser_core.diagnostics_of(state)
+    mut index: usize = 0
+    while index < items.len {
+        let item = list.get(&items, index)
+        mut message: String = ""
+        { diagnostics.message_text(&item, &mut message) }
+        print(message)
+        index += 1 as usize
+    }
+}
+
+// 0 is failure, 1 is a native AST match, and 2 is an expected lexer failure.
+fn check_row(
+    source_path: String,
+    token_snapshot_path: String,
+    module_name: String,
+    actual: &mut list.List[u8],
+    header_buffer: &mut list.List[u8],
+    path_buffer: &mut list.List[u8],
+) -> u32 {
+    { string_builder.clear(actual) }
+    { string_builder.clear(header_buffer) }
+    if !append_text(header_buffer, "module " + module_name + "\n") { return 0 }
+    let header = mem.raw_slice[u8](header_buffer.data, header_buffer.len)
+    if !ast_snapshot_path(token_snapshot_path, path_buffer) {
+        print("parser parity: invalid H1 path " + token_snapshot_path)
+        return 0
+    }
+    let snapshot_path = mem.raw_slice[u8](path_buffer.data, path_buffer.len)
+
+    mut source: []u8 = mem.raw_slice[u8](0, 0)
+    let source_read = { fs.slurp_file(source_path, &mut source) }
+    if match source_read { Ok(_) => false, Err(_) => true } {
+        print("parser parity: cannot read " + source_path)
+        return 0
+    }
+    mut snapshot: []u8 = mem.raw_slice[u8](0, 0)
+    let snapshot_read = { fs.slurp_file(snapshot_path, &mut snapshot) }
+    if match snapshot_read { Ok(_) => false, Err(_) => true } {
+        print("parser parity: cannot read " + snapshot_path)
+        return 0
+    }
+    mut expected: String = ""
+    if !snapshot_section(snapshot, header, &mut expected) {
+        print("parser parity: missing section for " + source_path)
+        return 0
+    }
+    let canonical_start = header.len as usize
+    let canonical_end = expected.len as usize
+    let canonical = expected[canonical_start..canonical_end]
+    mut expected_lexer_error = false
+    if text.starts_with(canonical, "unavailable lexer-error ", eq_byte) {
+        expected_lexer_error = true
+    } else if !text.starts_with(canonical, "wfr-ast 1\n", eq_byte) {
+        print("parser parity: unknown snapshot body for " + source_path)
+        return 0
+    }
+
+    mut state = parser_core.Parser{
+        .source = source,
+        .tokens_data = 0,
+        .tokens_len = 0,
+        .tokens_capacity = 0,
+        .nodes_data = 0,
+        .nodes_len = 0,
+        .nodes_capacity = 0,
+        .diagnostics_data = 0,
+        .diagnostics_len = 0,
+        .diagnostics_capacity = 0,
+        .pos = 0 as usize,
+        .source_id = 0,
+        .in_type_ref = false,
+        .in_cast_target = false,
+    }
+    { parser_core.init(&mut state) }
+    mut module = ast.none()
+    let parsed = { parser.parse_module(&mut state, &mut module) }
+    if expected_lexer_error {
+        if parsed {
+            print("parser parity: expected lexer failure in " + source_path)
+            return 0
+        }
+        return 2
+    }
+    if !parsed {
+        print("parser parity: parser aborted for " + source_path)
+        { print_diagnostics(&state) }
+        return 0
+    }
+    if !append_text(actual, header) { return 0 }
+    if !parser.write_module(&state, module, actual) { return 0 }
+    let actual_bytes = mem.raw_slice[u8](actual.data, actual.len)
+    if !string_eq(actual_bytes, expected) {
+        print("parser parity: AST mismatch in " + source_path)
+        print("parser parity: expected section:")
+        print(expected)
+        print("parser parity: actual section:")
+        print(actual_bytes)
+        return 0
+    }
+    return 1
+}
+
+fn focus_case(case: String, module_name: String) {
+    region work {
+        let source_path = "examples/" + case + ".wfr"
+        let snapshot_path = "tests/parity/snapshots/windows_x86_64/examples/" + case + "/tokens.txt"
+        mut actual = string_builder.new()
+        mut header_buffer = string_builder.new()
+        mut path_buffer = string_builder.new()
+        let status = { check_row(source_path, snapshot_path, module_name, &mut actual, &mut header_buffer, &mut path_buffer) }
+        assert(status == 1)
+    }
+}
+
+test "native literal and expression AST parity" {
+    focus_case("casts", "casts.wfr")
+    focus_case("arrays", "arrays.wfr")
+    focus_case("slices", "slices.wfr")
+    focus_case("structs", "structs.wfr")
+}
+
+test "native statement and control-flow AST parity" {
+    focus_case("variables", "variables.wfr")
+    focus_case("control_flow", "control_flow.wfr")
+    focus_case("match", "match.wfr")
+    focus_case("pointers", "pointers.wfr")
+}
+
+test "native closure propagation region and comptime AST parity" {
+    focus_case("closures", "closures.wfr")
+    focus_case("error_propagation", "error_propagation.wfr")
+    focus_case("regions", "regions.wfr")
+    focus_case("pipeline", "pipeline.wfr")
+    focus_case("comptime_eval", "comptime_eval.wfr")
+    focus_case("unsafe", "unsafe.wfr")
+}
+
+test "operator precedence and associativity golden" {
+    region work {
+        mut actual = string_builder.new()
+        mut header_buffer = string_builder.new()
+        mut path_buffer = string_builder.new()
+        let status = { check_row(
+            "tests/parity/parser/precedence.wfr",
+            "tests/parity/parser/expected/precedence/tokens.txt",
+            "precedence.wfr",
+            &mut actual,
+            &mut header_buffer,
+            &mut path_buffer,
+        ) }
+        assert(status == 1)
+    }
+}
+
+test "native parser AST parity over the complete corpus" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut manifest: []u8 = mem.raw_slice[u8](0, 0)
+        let manifest_read = { fs.slurp_file("compiler/wfr/token_parity.manifest", &mut manifest) }
+        assert(match manifest_read { Ok(_) => true, Err(_) => false })
+
+        mut actual = string_builder.new()
+        mut header_buffer = string_builder.new()
+        mut path_buffer = string_builder.new()
+        let manifest_len = manifest.len as usize
+        mut cursor: usize = 0
+        mut count: usize = 0
+        mut native: usize = 0
+        mut unavailable: usize = 0
+        while cursor < manifest_len {
+            let line_start = cursor
+            while cursor < manifest_len && manifest[cursor] != '\n' { cursor += 1 as usize }
+            mut line_end = cursor
+            if line_end > line_start && manifest[line_end - 1 as usize] == '\r' { line_end -= 1 as usize }
+            if cursor < manifest_len { cursor += 1 as usize }
+            if line_end == line_start { continue }
+
+            mut first_separator = line_start
+            while first_separator < line_end && manifest[first_separator] != '|' { first_separator += 1 as usize }
+            assert(first_separator < line_end)
+            mut second_separator = first_separator + 1 as usize
+            while second_separator < line_end && manifest[second_separator] != '|' { second_separator += 1 as usize }
+            assert(second_separator < line_end)
+
+            let source_path = manifest[line_start..first_separator]
+            let snapshot_path = manifest[(first_separator + 1 as usize)..second_separator]
+            let module_name = manifest[(second_separator + 1 as usize)..line_end]
+            let status = { check_row(source_path, snapshot_path, module_name, &mut actual, &mut header_buffer, &mut path_buffer) }
+            if status == 0 {
+                assert(false)
+                return
+            }
+            if status == 1 { native += 1 as usize }
+            if status == 2 { unavailable += 1 as usize }
+            count += 1 as usize
+        }
+        assert(count == 111)
+        assert(native == 108)
+        assert(unavailable == 3)
+        print("parser parity: 108 native AST sections and 3 lexer failures passed")
+    }
+    assert(mem.allocation_count() == baseline)
+}
