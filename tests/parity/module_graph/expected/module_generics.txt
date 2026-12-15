@@ -1,0 +1,29 @@
+wfr-module-graph 1
+entry "module_generics.wfr"
+module 0 path="module_generics.wfr" source=0 state=done
+  module "left" -> 2 "module_generic_left.wfr"
+  function "main"
+  module "ops" -> 1 "module_generic_ops.wfr"
+  module "right" -> 3 "module_generic_right.wfr"
+module 1 path="module_generic_ops.wfr" source=1 state=done
+  enum "Choice"
+  struct "Pair"
+  function "choice_value"
+  function "choose"
+  function "identity"
+  function "make_pair"
+module 2 path="module_generic_left.wfr" source=2 state=done
+  struct "Token"
+  function "make_pair"
+  function "make_token"
+  module "ops" -> 1 "module_generic_ops.wfr"
+  function "twice"
+module 3 path="module_generic_right.wfr" source=3 state=done
+  struct "Token"
+  function "make_token"
+  module "ops" -> 1 "module_generic_ops.wfr"
+  function "pair_sum"
+  function "read_choice"
+  function "twice"
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

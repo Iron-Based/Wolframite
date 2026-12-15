@@ -12,6 +12,7 @@ import ast
 import lexer
 import token
 import parser
+import module_graph
 import lib::diagnostics
 import lib::fs
 import lib::intern

@@ -1,0 +1,7 @@
+examples/imports.wfr|tests/parity/module_graph/expected/imports.txt|imports.wfr
+examples/namespaces.wfr|tests/parity/module_graph/expected/namespaces.txt|namespaces.wfr
+examples/module_generics.wfr|tests/parity/module_graph/expected/module_generics.txt|module_generics.wfr
+examples/separate_objects.wfr|tests/parity/module_graph/expected/separate_objects.txt|separate_objects.wfr
+tests/parity/corpus/import_cycle.wfr|tests/parity/module_graph/expected/import_cycle.txt|import_cycle.wfr
+tests/parity/module_graph/import_ambiguity.wfr|tests/parity/module_graph/expected/import_ambiguity.txt|import_ambiguity.wfr
+tests/parity/module_graph/missing_import.wfr|tests/parity/module_graph/expected/missing_import.txt|missing_import.wfr

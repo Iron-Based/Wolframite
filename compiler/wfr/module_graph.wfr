@@ -1,0 +1,1055 @@
+// Recursive module loading, import namespaces, and canonical graph dumps.
+//
+// The whole graph lives in the caller's ambient region. AST nodes, source
+// buffers, diagnostics, module records, and namespace symbols therefore share
+// one lifetime. Paths and symbol names are interned once and all graph maps
+// use those stable u32 keys; no second string-key source is maintained.
+
+import ast
+import parser
+import parser_core
+import lib::diagnostics
+import lib::fs
+import lib::intern
+import lib::list
+import lib::map
+import lib::mem
+import lib::string_builder
+
+let no_module: u32 = 4294967295
+let no_entry_path: u32 = 4294967295
+
+struct ModuleIdx {
+    value: u32,
+}
+
+struct Module {
+    path: u32,
+    source_data: usize,
+    source_len: usize,
+    source_id: u32,
+    node: u32,
+    state: u8,
+    symbols_data: usize,
+    symbols_len: usize,
+    symbols_capacity: usize,
+}
+
+struct Symbol {
+    name: u32,
+    kind: u8,
+    target: u32,
+    decl_node: u32,
+}
+
+struct ModuleGraph {
+    modules_data: usize,
+    modules_len: usize,
+    modules_capacity: usize,
+    nodes_data: usize,
+    nodes_len: usize,
+    nodes_capacity: usize,
+    diagnostics_data: usize,
+    diagnostics_len: usize,
+    diagnostics_capacity: usize,
+    load_stack_data: usize,
+    load_stack_len: usize,
+    load_stack_capacity: usize,
+    strings_data: usize,
+    strings_len: usize,
+    strings_capacity: usize,
+    interner_states: usize,
+    interner_keys: usize,
+    interner_values: usize,
+    interner_capacity: usize,
+    interner_count: usize,
+    interner_tombstones: usize,
+    path_states: usize,
+    path_keys: usize,
+    path_values: usize,
+    path_capacity: usize,
+    path_count: usize,
+    path_tombstones: usize,
+    entry_module: u32,
+    entry_path: u32,
+    next_source_id: u32,
+}
+
+fn new() -> ModuleGraph {
+    return ModuleGraph{
+        .modules_data = 0,
+        .modules_len = 0,
+        .modules_capacity = 0,
+        .nodes_data = 0,
+        .nodes_len = 0,
+        .nodes_capacity = 0,
+        .diagnostics_data = 0,
+        .diagnostics_len = 0,
+        .diagnostics_capacity = 0,
+        .load_stack_data = 0,
+        .load_stack_len = 0,
+        .load_stack_capacity = 0,
+        .strings_data = 0,
+        .strings_len = 0,
+        .strings_capacity = 0,
+        .interner_states = 0,
+        .interner_keys = 0,
+        .interner_values = 0,
+        .interner_capacity = 0,
+        .interner_count = 0,
+        .interner_tombstones = 0,
+        .path_states = 0,
+        .path_keys = 0,
+        .path_values = 0,
+        .path_capacity = 0,
+        .path_count = 0,
+        .path_tombstones = 0,
+        .entry_module = no_module,
+        .entry_path = no_entry_path,
+        .next_source_id = 0,
+    }
+}
+
+fn checked_module_index(graph: &ModuleGraph, value: u32, out: &mut ModuleIdx) -> bool {
+    if value == no_module || value as usize >= graph.modules_len {
+        out.value = no_module
+        return false
+    }
+    out.value = value
+    return true
+}
+
+fn modules_of(graph: &ModuleGraph) -> list.List[Module] {
+    return list.List[Module]{ .data = graph.modules_data, .len = graph.modules_len, .capacity = graph.modules_capacity }
+}
+
+fn set_modules(graph: &mut ModuleGraph, items: list.List[Module]) {
+    graph.modules_data = items.data
+    graph.modules_len = items.len
+    graph.modules_capacity = items.capacity
+}
+
+fn nodes_of(graph: &ModuleGraph) -> list.List[ast.Node] {
+    return list.List[ast.Node]{ .data = graph.nodes_data, .len = graph.nodes_len, .capacity = graph.nodes_capacity }
+}
+
+fn set_nodes(graph: &mut ModuleGraph, items: list.List[ast.Node]) {
+    graph.nodes_data = items.data
+    graph.nodes_len = items.len
+    graph.nodes_capacity = items.capacity
+}
+
+fn diagnostics_of(graph: &ModuleGraph) -> list.List[diagnostics.Diagnostic] {
+    return list.List[diagnostics.Diagnostic]{ .data = graph.diagnostics_data, .len = graph.diagnostics_len, .capacity = graph.diagnostics_capacity }
+}
+
+fn set_diagnostics(graph: &mut ModuleGraph, items: list.List[diagnostics.Diagnostic]) {
+    graph.diagnostics_data = items.data
+    graph.diagnostics_len = items.len
+    graph.diagnostics_capacity = items.capacity
+}
+
+fn load_stack_of(graph: &ModuleGraph) -> list.List[u32] {
+    return list.List[u32]{ .data = graph.load_stack_data, .len = graph.load_stack_len, .capacity = graph.load_stack_capacity }
+}
+
+fn set_load_stack(graph: &mut ModuleGraph, items: list.List[u32]) {
+    graph.load_stack_data = items.data
+    graph.load_stack_len = items.len
+    graph.load_stack_capacity = items.capacity
+}
+
+fn strings_of(graph: &ModuleGraph) -> list.List[String] {
+    return list.List[String]{ .data = graph.strings_data, .len = graph.strings_len, .capacity = graph.strings_capacity }
+}
+
+fn set_strings(graph: &mut ModuleGraph, items: list.List[String]) {
+    graph.strings_data = items.data
+    graph.strings_len = items.len
+    graph.strings_capacity = items.capacity
+}
+
+fn interner_ids_of(graph: &ModuleGraph) -> map.Map[String, u32] {
+    return map.Map[String, u32]{
+        .states = graph.interner_states,
+        .keys = graph.interner_keys,
+        .values = graph.interner_values,
+        .capacity = graph.interner_capacity,
+        .count = graph.interner_count,
+        .tombstones = graph.interner_tombstones,
+    }
+}
+
+fn set_interner_ids(graph: &mut ModuleGraph, items: map.Map[String, u32]) {
+    graph.interner_states = items.states
+    graph.interner_keys = items.keys
+    graph.interner_values = items.values
+    graph.interner_capacity = items.capacity
+    graph.interner_count = items.count
+    graph.interner_tombstones = items.tombstones
+}
+
+fn path_map_of(graph: &ModuleGraph) -> map.Map[u64, u32] {
+    return map.Map[u64, u32]{
+        .states = graph.path_states,
+        .keys = graph.path_keys,
+        .values = graph.path_values,
+        .capacity = graph.path_capacity,
+        .count = graph.path_count,
+        .tombstones = graph.path_tombstones,
+    }
+}
+
+fn set_path_map(graph: &mut ModuleGraph, items: map.Map[u64, u32]) {
+    graph.path_states = items.states
+    graph.path_keys = items.keys
+    graph.path_values = items.values
+    graph.path_capacity = items.capacity
+    graph.path_count = items.count
+    graph.path_tombstones = items.tombstones
+}
+
+fn hash_u64(value: u64) -> u64 {
+    return map.hash_u64(value)
+}
+
+fn eq_u64(a: u64, b: u64) -> bool {
+    return map.eq_u64(a, b)
+}
+
+fn module_at(graph: &ModuleGraph, module_id: u32) -> Module {
+    let modules = modules_of(graph)
+    return list.read_at[Module](modules.data, module_id as usize)
+}
+
+fn set_module_at(graph: &mut ModuleGraph, module_id: u32, module: Module) {
+    mut modules = modules_of(&graph.*)
+    { list.set(&mut modules, module_id as usize, module) }
+    { set_modules(graph, modules) }
+}
+
+fn source_of(module: Module) -> String {
+    return mem.raw_slice[u8](module.source_data, module.source_len)
+}
+
+fn string_of_sid(graph: &ModuleGraph, sid: u32) -> String {
+    let strings = strings_of(graph)
+    return list.read_at[String](strings.data, sid as usize)
+}
+
+fn entry_path(graph: &ModuleGraph) -> String {
+    if graph.entry_path == no_entry_path { return "" }
+    return string_of_sid(graph, graph.entry_path)
+}
+
+fn intern_string(graph: &mut ModuleGraph, value: String, out: &mut u32) -> bool {
+    mut strings = strings_of(&graph.*)
+    mut ids = interner_ids_of(&graph.*)
+    let result = { intern.intern(&mut strings, &mut ids, value) }
+    { set_strings(graph, strings) }
+    { set_interner_ids(graph, ids) }
+    match result {
+        Ok(sid) => {
+            out.* = sid
+            return true
+        },
+        Err(_) => {
+            out.* = 0
+            return false
+        },
+    }
+}
+
+fn append_text(out: &mut list.List[u8], value: String) -> bool {
+    let result = { string_builder.append(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_byte(out: &mut list.List[u8], value: u8) -> bool {
+    let result = { string_builder.append_byte(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_number(out: &mut list.List[u8], value: u64) -> bool {
+    let result = { string_builder.append_u64(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_path_part(out: &mut list.List[u8], part: String) -> bool {
+    if out.len != 0 && list.read_at[u8](out.data, out.len - 1 as usize) != '/' {
+        if !append_byte(out, '/') { return false }
+    }
+    return append_text(out, part)
+}
+
+fn normalize_path(path: String) -> String {
+    mut parts = list.new[String]()
+    let rooted = path.len != 0 && (path[0] == '/' || path[0] == '\\')
+    let path_len = path.len as usize
+    mut cursor: usize = 0
+    while cursor < path_len {
+        while cursor < path_len && (path[cursor] == '/' || path[cursor] == '\\') { cursor += 1 as usize }
+        if cursor >= path_len { break }
+        let start = cursor
+        while cursor < path_len && path[cursor] != '/' && path[cursor] != '\\' { cursor += 1 as usize }
+        let part = path[start..cursor]
+        if string_eq(part, "") || string_eq(part, ".") { continue }
+        if string_eq(part, "..") {
+            if parts.len != 0 {
+                let previous = list.read_at[String](parts.data, parts.len - 1 as usize)
+                if !string_eq(previous, "..") {
+                    { let _ = list.pop(&mut parts) }
+                    continue
+                }
+            }
+            if rooted { continue }
+        }
+        let appended = { list.append(&mut parts, part) }
+        match appended { Ok(_) => {}, Err(_) => { return "" } }
+    }
+
+    mut out = string_builder.new()
+    if rooted {
+        if !append_byte(&mut out, '/') { return "" }
+    }
+    mut index: usize = 0
+    while index < parts.len {
+        let part = list.read_at[String](parts.data, index)
+        if !append_path_part(&mut out, part) { return "" }
+        index += 1 as usize
+    }
+    if out.len == 0 { return "" }
+    let address = mem.alloc(out.len)
+    if address == 0 { return "" }
+    if !mem.copy_bytes(address, out.data, out.len) { return "" }
+    return mem.raw_slice[u8](address, out.len)
+}
+
+fn dirname(path: String) -> String {
+    let path_len = path.len as usize
+    mut index = path_len
+    while index > 0 {
+        if path[index - 1 as usize] == '/' {
+            let finish = index - 1 as usize
+            if finish == 0 && path_len > 1 { return path[0..1] }
+            return path[0..finish]
+        }
+        index -= 1 as usize
+    }
+    return ""
+}
+
+fn basename(path: String) -> String {
+    let path_len = path.len as usize
+    mut index = path_len
+    while index > 0 {
+        if path[index - 1 as usize] == '/' { return path[index..path_len] }
+        index -= 1 as usize
+    }
+    return path
+}
+
+fn display_path(graph: &ModuleGraph, path: String) -> String {
+    let directory = dirname(entry_path(graph))
+    if directory.len == 0 { return path }
+    if string_eq(directory, "/") && path.len != 0 && path[0] == '/' { return path[1..path.len as usize] }
+    let dir_len = directory.len as usize
+    if path.len > directory.len && string_eq(path[0..dir_len], directory) && path[dir_len] == '/' {
+        return path[(dir_len + 1 as usize)..path.len as usize]
+    }
+    return path
+}
+
+fn node_span(node: ast.Node) -> diagnostics.Span {
+    return diagnostics.span(node.span_start, node.span_len, node.span_line, node.span_col)
+}
+
+fn graph_error(graph: &mut ModuleGraph, source_id: u32, location: diagnostics.Span, code: String, message: String) {
+    mut items = diagnostics_of(&graph.*)
+    { let _ = diagnostics.append_semantic_error(&mut items, source_id, code, location, message) }
+    { set_diagnostics(graph, items) }
+}
+
+fn error_at_node(graph: &mut ModuleGraph, module: Module, node: ast.Node, code: String, message: String) {
+    { graph_error(graph, module.source_id, node_span(node), code, message) }
+}
+
+fn file_error_name(error: fs.FileError) -> String {
+    return fs.error_name(error)
+}
+
+fn find_symbol(module: Module, name: u32, out: &mut Symbol) -> bool {
+    mut index: usize = 0
+    while index < module.symbols_len {
+        let symbol = list.read_at[Symbol](module.symbols_data, index)
+        if symbol.name == name {
+            out.* = symbol
+            return true
+        }
+        index += 1 as usize
+    }
+    return false
+}
+
+fn put_symbol(module: &mut Module, symbol: Symbol) -> bool {
+    mut existing = Symbol{ .name = 0, .kind = 0, .target = no_module, .decl_node = 0 }
+    if find_symbol(module.*, symbol.name, &mut existing) {
+        mut index: usize = 0
+        while index < module.symbols_len {
+            let current = list.read_at[Symbol](module.symbols_data, index)
+            if current.name == symbol.name {
+                list.write_at[Symbol](module.symbols_data, index, symbol)
+                return true
+            }
+            index += 1 as usize
+        }
+    }
+    mut symbols = list.List[Symbol]{ .data = module.symbols_data, .len = module.symbols_len, .capacity = module.symbols_capacity }
+    let symbol_addr = unsafe { (&symbol) as usize }
+    let appended = { list.append_raw[Symbol](&mut symbols, symbol_addr) }
+    module.symbols_data = symbols.data
+    module.symbols_len = symbols.len
+    module.symbols_capacity = symbols.capacity
+    return match appended { Ok(_) => true, Err(_) => false }
+}
+
+fn store_symbol(graph: &mut ModuleGraph, module_id: u32, symbol: Symbol) -> bool {
+    mut module = module_at(&graph.*, module_id)
+    let stored = { put_symbol(&mut module, symbol) }
+    if !stored { return false }
+    { set_module_at(graph, module_id, module) }
+    return true
+}
+
+fn collect_named_symbol(graph: &mut ModuleGraph, module_id: u32, node: ast.Node, node_id: ast.NodeIdx, kind: u8) -> bool {
+    let module = module_at(&graph.*, module_id)
+    let source = source_of(module)
+    let name_text = ast.source_slice(ast.ref0_of(&node), source)
+    mut name: u32 = 0
+    if !intern_string(graph, name_text, &mut name) { return false }
+    mut existing = Symbol{ .name = 0, .kind = 0, .target = no_module, .decl_node = 0 }
+    if find_symbol(module, name, &mut existing) {
+        if existing.kind == 4 {
+            error_at_node(graph, module, node, "ImportNameConflict", "declaration '" + name_text + "' conflicts with an imported module")
+            return true
+        }
+        if kind == 0 && existing.kind == 0 {
+            error_at_node(graph, module, node, "DuplicateFunction", "function '" + name_text + "' is already declared")
+            return true
+        }
+    }
+    let symbol = Symbol{ .name = name, .kind = kind, .target = no_module, .decl_node = node_id.value }
+    return store_symbol(graph, module_id, symbol)
+}
+
+fn import_name(graph: &ModuleGraph, nodes: &list.List[ast.Node], node: ast.Node, source: String) -> String {
+    if (node.flags & 1) != 0 {
+        let reference = ast.string_ref(node.ref0_start, node.ref0_end, node.ref0_source)
+        return ast.source_slice(reference, source)
+    }
+    let path = ast.list0_of(&node)
+    if path.len == 0 { return "" }
+    let last = list.read_at[ast.NodeIdx](path.data, path.len - 1 as usize)
+    mut part = ast.new_node(ast.null_literal_kind())
+    { ast.read_node(nodes, last, &mut part) }
+    let reference = ast.string_ref(part.ref0_start, part.ref0_end, part.ref0_source)
+    return ast.source_slice(reference, source)
+}
+
+fn collect_import_symbol(graph: &mut ModuleGraph, module_id: u32, node: ast.Node, node_id: ast.NodeIdx) -> bool {
+    let module = module_at(&graph.*, module_id)
+    let nodes = nodes_of(&graph.*)
+    let name_text = import_name(&graph.*, &nodes, node, source_of(module))
+    if name_text.len == 0 { return true }
+    mut name: u32 = 0
+    if !intern_string(graph, name_text, &mut name) { return false }
+    mut existing = Symbol{ .name = 0, .kind = 0, .target = no_module, .decl_node = 0 }
+    if find_symbol(module, name, &mut existing) {
+        if existing.kind == 4 {
+            error_at_node(graph, module, node, "DuplicateImport", "import name '" + name_text + "' is already declared; qualified access is ambiguous, so rename one import with 'as'")
+        } else {
+            error_at_node(graph, module, node, "DuplicateImport", "import name '" + name_text + "' is already declared")
+        }
+        return true
+    }
+    let symbol = Symbol{ .name = name, .kind = 4, .target = no_module, .decl_node = node_id.value }
+    return store_symbol(graph, module_id, symbol)
+}
+
+fn collect_module_symbols(graph: &mut ModuleGraph, module_id: u32) -> bool {
+    let module = module_at(&graph.*, module_id)
+    if module.node == 0 { return true }
+    let nodes = nodes_of(&graph.*)
+    mut root = ast.new_node(ast.null_literal_kind())
+    { ast.read_node(&nodes, ast.index(module.node), &mut root) }
+    let declarations = ast.list0_of(&root)
+    mut index: usize = 0
+    while index < declarations.len {
+        let declaration_id = list.read_at[ast.NodeIdx](declarations.data, index)
+        mut declaration = ast.new_node(ast.null_literal_kind())
+        { ast.read_node(&nodes, declaration_id, &mut declaration) }
+        if declaration.kind == ast.fn_decl_kind() as u8 {
+            if !collect_named_symbol(graph, module_id, declaration, declaration_id, 0) { return false }
+        } else if declaration.kind == ast.struct_decl_kind() as u8 {
+            if !collect_named_symbol(graph, module_id, declaration, declaration_id, 1) { return false }
+        } else if declaration.kind == ast.enum_decl_kind() as u8 {
+            if !collect_named_symbol(graph, module_id, declaration, declaration_id, 2) { return false }
+        } else if declaration.kind == ast.let_stmt_kind() as u8 {
+            if !collect_named_symbol(graph, module_id, declaration, declaration_id, 3) { return false }
+        } else if declaration.kind == ast.import_decl_kind() as u8 {
+            if !collect_import_symbol(graph, module_id, declaration, declaration_id) { return false }
+        }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn merge_parser_diagnostics(graph: &mut ModuleGraph, state: &parser_core.Parser, source_id: u32) -> bool {
+    let incoming = parser_core.diagnostics_of(state)
+    mut outgoing = diagnostics_of(&graph.*)
+    mut index: usize = 0
+    while index < incoming.len {
+        mut item = list.read_at[diagnostics.Diagnostic](incoming.data, index)
+        item.source_id = source_id
+        let item_addr = unsafe { (&item) as usize }
+        let appended = { list.append_raw[diagnostics.Diagnostic](&mut outgoing, item_addr) }
+        match appended {
+            Ok(_) => {},
+            Err(_) => {
+                { set_diagnostics(graph, outgoing) }
+                return false
+            },
+        }
+        index += 1 as usize
+    }
+    { set_diagnostics(graph, outgoing) }
+    return true
+}
+
+fn parse_into_graph(graph: &mut ModuleGraph, source: String, source_id: u32, out: &mut ast.NodeIdx) -> bool {
+    mut state = parser_core.Parser{
+        .source = source,
+        .tokens_data = 0,
+        .tokens_len = 0,
+        .tokens_capacity = 0,
+        .nodes_data = 0,
+        .nodes_len = 0,
+        .nodes_capacity = 0,
+        .diagnostics_data = 0,
+        .diagnostics_len = 0,
+        .diagnostics_capacity = 0,
+        .pos = 0 as usize,
+        .source_id = source_id,
+        .in_type_ref = false,
+        .in_cast_target = false,
+    }
+    { parser_core.init(&mut state) }
+    { parser_core.set_nodes(&mut state, nodes_of(&graph.*)) }
+    state.source_id = source_id
+    out.* = ast.none()
+    let parsed = { parser.parse_module(&mut state, out) }
+    { set_nodes(graph, parser_core.nodes_of(&state)) }
+    if !merge_parser_diagnostics(graph, &state, source_id) { return false }
+    return parsed
+}
+
+fn append_module(graph: &mut ModuleGraph, path: u32, source: String, source_id: u32, node: ast.NodeIdx, out: &mut u32) -> bool {
+    if graph.modules_len >= 4294967295 { return false }
+    let module = Module{
+        .path = path,
+        .source_data = 0,
+        .source_len = source.len as usize,
+        .source_id = source_id,
+        .node = node.value,
+        .state = 0,
+        .symbols_data = 0,
+        .symbols_len = 0,
+        .symbols_capacity = 0,
+    }
+    mut stored = module
+    mut descriptor = diagnostics.Text{ .data = 0, .len = 0 }
+    { diagnostics.text(source, &mut descriptor) }
+    stored.source_data = descriptor.data
+    mut modules = modules_of(&graph.*)
+    let module_addr = unsafe { (&stored) as usize }
+    let appended = { list.append_raw[Module](&mut modules, module_addr) }
+    { set_modules(graph, modules) }
+    match appended {
+        Ok(index) => {
+            let i: usize = index
+            out.* = i as u32
+            return true
+        },
+        Err(_) => {
+            out.* = no_module
+            return false
+        },
+    }
+}
+
+fn register_path(graph: &mut ModuleGraph, path: u32, module_id: u32) -> bool {
+    mut paths = path_map_of(&graph.*)
+    let result = { map.set(&mut paths, path as u64, module_id, hash_u64, eq_u64) }
+    { set_path_map(graph, paths) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn existing_path(graph: &ModuleGraph, path: u32, out: &mut u32) -> bool {
+    let paths = path_map_of(graph)
+    let found = { map.get(&paths, path as u64, hash_u64, eq_u64) }
+    match found {
+        Some(existing_id) => {
+            out.* = existing_id
+            return true
+        },
+        None => {
+            out.* = no_module
+            return false
+        },
+    }
+}
+
+fn push_module(graph: &mut ModuleGraph, module_id: u32) -> bool {
+    mut stack = load_stack_of(&graph.*)
+    let appended = { list.append(&mut stack, module_id) }
+    { set_load_stack(graph, stack) }
+    return match appended { Ok(_) => true, Err(_) => false }
+}
+
+fn pop_module(graph: &mut ModuleGraph) {
+    mut stack = load_stack_of(&graph.*)
+    { let _ = list.pop(&mut stack) }
+    { set_load_stack(graph, stack) }
+}
+
+fn report_cycle(graph: &mut ModuleGraph, target: u32, importer: u32, import_decl: ast.NodeIdx) {
+    mut message = string_builder.new()
+    { if !append_text(&mut message, "import cycle detected: ") { return } }
+    let stack = load_stack_of(&graph.*)
+    mut start: usize = 0
+    while start < stack.len && list.read_at[u32](stack.data, start) != target { start += 1 as usize }
+    mut index = start
+    while index < stack.len {
+        if index != start {
+            { if !append_text(&mut message, " -> ") { return } }
+        }
+        let stack_id = list.read_at[u32](stack.data, index)
+        let module = module_at(&graph.*, stack_id)
+        let path = string_of_sid(&graph.*, module.path)
+        let name = basename(path)
+        { if !append_text(&mut message, name) { return } }
+        index += 1 as usize
+    }
+    { if !append_text(&mut message, " -> ") { return } }
+    let target_module = module_at(&graph.*, target)
+    let target_path = string_of_sid(&graph.*, target_module.path)
+    let target_name = basename(target_path)
+    { if !append_text(&mut message, target_name) { return } }
+
+    let importer_module = module_at(&graph.*, importer)
+    let nodes = nodes_of(&graph.*)
+    mut declaration = ast.new_node(ast.null_literal_kind())
+    { ast.read_node(&nodes, import_decl, &mut declaration) }
+    let text = mem.raw_slice[u8](message.data, message.len)
+    error_at_node(graph, importer_module, declaration, "ImportCycle", text)
+}
+
+fn bind_import(graph: &mut ModuleGraph, importer: u32, import_decl: ast.NodeIdx, target: u32) {
+    let module = module_at(&graph.*, importer)
+    mut index: usize = 0
+    while index < module.symbols_len {
+        mut symbol = list.read_at[Symbol](module.symbols_data, index)
+        if symbol.kind == 4 && symbol.decl_node == import_decl.value {
+            symbol.target = target
+            list.write_at[Symbol](module.symbols_data, index, symbol)
+            return
+        }
+        index += 1 as usize
+    }
+}
+
+fn import_path(graph: &mut ModuleGraph, importer: Module, declaration: ast.Node, out: &mut String) -> bool {
+    let nodes = nodes_of(&graph.*)
+    let path = ast.list0_of(&declaration)
+    if path.len == 0 {
+        out.* = ""
+        return false
+    }
+    let source = source_of(importer)
+    let importer_path = string_of_sid(&graph.*, importer.path)
+    mut child = string_builder.new()
+    let directory = dirname(importer_path)
+    if directory.len != 0 {
+        if !append_text(&mut child, directory) { return false }
+    }
+    mut index: usize = 0
+    while index < path.len {
+        let part_id = list.read_at[ast.NodeIdx](path.data, index)
+        mut part_node = ast.new_node(ast.null_literal_kind())
+        { ast.read_node(&nodes, part_id, &mut part_node) }
+        mut part = ast.source_slice(ast.ref0_of(&part_node), source)
+        mut owned: String = ""
+        if index + 1 as usize == path.len {
+            owned = part + ".wfr"
+            part = owned
+        }
+        if !append_path_part(&mut child, part) { return false }
+        index += 1 as usize
+    }
+    let raw = mem.raw_slice[u8](child.data, child.len)
+    out.* = normalize_path(raw)
+    return true
+}
+
+fn load_module(graph: &mut ModuleGraph, requested_path: String, importer: u32, import_decl: ast.NodeIdx, out: &mut u32) -> bool {
+    let path = normalize_path(requested_path)
+    mut path_sid: u32 = 0
+    if !intern_string(graph, path, &mut path_sid) { return false }
+    if existing_path(&graph.*, path_sid, out) {
+        let existing = module_at(&graph.*, out.*)
+        if existing.state == 0 {
+            { report_cycle(graph, out.*, importer, import_decl) }
+        }
+        return true
+    }
+
+    mut source: []u8 = mem.raw_slice[u8](0, 0)
+    let read = { fs.slurp_file(path, &mut source) }
+    match read {
+        Ok(_) => {},
+        Err(error) => {
+            out.* = no_module
+            if importer != no_module {
+                let message = "cannot import '" + path + "': " + file_error_name(error)
+                let importer_module = module_at(&graph.*, importer)
+                let nodes = nodes_of(&graph.*)
+                mut declaration = ast.new_node(ast.null_literal_kind())
+                { ast.read_node(&nodes, import_decl, &mut declaration) }
+                error_at_node(graph, importer_module, declaration, "CannotImport", message)
+            } else {
+                let message = "cannot read entry '" + path + "': " + file_error_name(error)
+                { graph_error(graph, no_module, diagnostics.span(0, 0, 0, 0), "CannotReadEntry", message) }
+            }
+            return false
+        },
+    }
+
+    let source_id = graph.next_source_id
+    if source_id == 4294967295 { return false }
+    graph.next_source_id += 1
+    mut root = ast.none()
+    let parsed = { parse_into_graph(graph, source, source_id, &mut root) }
+    mut module_id: u32 = no_module
+    if !append_module(graph, path_sid, source, source_id, root, &mut module_id) { return false }
+    if !register_path(graph, path_sid, module_id) { return false }
+    out.* = module_id
+    if !parsed {
+        out.* = no_module
+        return false
+    }
+    if !collect_module_symbols(graph, module_id) { return false }
+    if !push_module(graph, module_id) { return false }
+
+    let current_diagnostics = diagnostics_of(&graph.*)
+    if !diagnostics.has_errors(&current_diagnostics) {
+        let module = module_at(&graph.*, module_id)
+        let nodes = nodes_of(&graph.*)
+        mut module_node = ast.new_node(ast.null_literal_kind())
+        { ast.read_node(&nodes, ast.index(module.node), &mut module_node) }
+        let declarations = ast.list0_of(&module_node)
+        mut index: usize = 0
+        while index < declarations.len {
+            let declaration_id = list.read_at[ast.NodeIdx](declarations.data, index)
+            mut declaration = ast.new_node(ast.null_literal_kind())
+            { ast.read_node(&nodes, declaration_id, &mut declaration) }
+            if declaration.kind == ast.import_decl_kind() as u8 {
+                mut child_path: String = ""
+                if import_path(graph, module, declaration, &mut child_path) {
+                    mut child: u32 = no_module
+                    let loaded = { load_module(graph, child_path, module_id, declaration_id, &mut child) }
+                    if loaded && child != no_module {
+                        { bind_import(graph, module_id, declaration_id, child) }
+                    }
+                }
+            }
+            index += 1 as usize
+        }
+    }
+
+    { pop_module(graph) }
+    mut finished = module_at(&graph.*, module_id)
+    finished.state = 1
+    { set_module_at(graph, module_id, finished) }
+    out.* = module_id
+    return true
+}
+
+fn load(graph: &mut ModuleGraph, requested_entry: String) -> bool {
+    if graph.modules_len != 0 { unreachable }
+    mut nodes = list.new[ast.Node]()
+    let initialized = { ast.init(&mut nodes) }
+    match initialized {
+        Ok(_) => {},
+        Err(_) => { return false },
+    }
+    { set_nodes(graph, nodes) }
+    let normalized = normalize_path(requested_entry)
+    mut path_sid: u32 = 0
+    if !intern_string(graph, normalized, &mut path_sid) { return false }
+    graph.entry_path = path_sid
+    mut entry: u32 = no_module
+    let loaded = { load_module(graph, normalized, no_module, ast.none(), &mut entry) }
+    graph.entry_module = entry
+    return loaded
+}
+
+fn string_less(a: String, b: String) -> bool {
+    let a_len = a.len as usize
+    let b_len = b.len as usize
+    let shared = if a_len < b_len { a_len } else { b_len }
+    mut index: usize = 0
+    while index < shared {
+        if a[index] != b[index] { return a[index] < b[index] }
+        index += 1 as usize
+    }
+    return a_len < b_len
+}
+
+fn symbol_less(graph: &ModuleGraph, a: Symbol, b: Symbol) -> bool {
+    let a_name = string_of_sid(graph, a.name)
+    let b_name = string_of_sid(graph, b.name)
+    if string_eq(a_name, b_name) { return a.kind < b.kind }
+    return string_less(a_name, b_name)
+}
+
+fn symbol_kind_name(kind: u8) -> String {
+    return match kind {
+        0 => "function",
+        1 => "struct",
+        2 => "enum",
+        3 => "global",
+        _ => "module",
+    }
+}
+
+fn write_quoted(out: &mut list.List[u8], value: String) -> bool {
+    let written = { ast.write_quoted(out, value) }
+    return match written { Ok(_) => true, Err(_) => false }
+}
+
+fn write_symbols(graph: &ModuleGraph, module: Module, out: &mut list.List[u8]) -> bool {
+    mut order = list.new[u32]()
+    mut index: usize = 0
+    while index < module.symbols_len {
+        let appended = { list.append(&mut order, index as u32) }
+        match appended { Ok(_) => {}, Err(_) => { return false } }
+        index += 1 as usize
+    }
+    mut i: usize = 0
+    while i < order.len {
+        mut j: usize = 0
+        while j + 1 as usize < order.len - i {
+            let left_index = list.read_at[u32](order.data, j)
+            let right_index = list.read_at[u32](order.data, j + 1 as usize)
+            let left = list.read_at[Symbol](module.symbols_data, left_index as usize)
+            let right = list.read_at[Symbol](module.symbols_data, right_index as usize)
+            if symbol_less(graph, right, left) {
+                list.write_at[u32](order.data, j, right_index)
+                list.write_at[u32](order.data, j + 1 as usize, left_index)
+            }
+            j += 1 as usize
+        }
+        i += 1 as usize
+    }
+
+    index = 0
+    while index < order.len {
+        let symbol_index = list.read_at[u32](order.data, index)
+        let symbol = list.read_at[Symbol](module.symbols_data, symbol_index as usize)
+        if !append_text(out, "  " + symbol_kind_name(symbol.kind) + " ") { return false }
+        if !write_quoted(out, string_of_sid(graph, symbol.name)) { return false }
+        if symbol.kind == 4 {
+            if symbol.target == no_module {
+                if !append_text(out, " -> unbound") { return false }
+            } else {
+                if !append_text(out, " -> ") { return false }
+                if !append_number(out, symbol.target as u64) { return false }
+                if !append_byte(out, ' ') { return false }
+                let target = module_at(graph, symbol.target)
+                let target_path = display_path(graph, string_of_sid(graph, target.path))
+                if !write_quoted(out, target_path) { return false }
+            }
+        }
+        if !append_byte(out, '\n') { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn path_for_source(graph: &ModuleGraph, source_id: u32) -> String {
+    if source_id != no_module {
+        let modules = modules_of(graph)
+        mut index: usize = 0
+        while index < modules.len {
+            let module = list.read_at[Module](modules.data, index)
+            if module.source_id == source_id {
+                return display_path(graph, string_of_sid(graph, module.path))
+            }
+            index += 1 as usize
+        }
+    }
+    return display_path(graph, entry_path(graph))
+}
+
+fn write_diagnostics(graph: &ModuleGraph, out: &mut list.List[u8]) -> bool {
+    let items = diagnostics_of(graph)
+    mut errors: u64 = 0
+    mut warnings: u64 = 0
+    mut notes: u64 = 0
+    mut infos: u64 = 0
+    mut index: usize = 0
+    while index < items.len {
+        let item = list.read_at[diagnostics.Diagnostic](items.data, index)
+        if item.severity == 0 { errors += 1 }
+        if item.severity == 1 { warnings += 1 }
+        if item.severity == 2 { notes += 1 }
+        if item.severity == 3 { infos += 1 }
+        index += 1 as usize
+    }
+    if !append_text(out, if errors == 0 { "accepted errors=" } else { "rejected errors=" }) { return false }
+    if !append_number(out, errors) { return false }
+    if !append_text(out, " warnings=") { return false }
+    if !append_number(out, warnings) { return false }
+    if !append_text(out, " notes=") { return false }
+    if !append_number(out, notes) { return false }
+    if !append_text(out, " infos=") { return false }
+    if !append_number(out, infos) { return false }
+    if !append_byte(out, '\n') { return false }
+
+    index = 0
+    while index < items.len {
+        let item = list.read_at[diagnostics.Diagnostic](items.data, index)
+        let severity = if item.severity == 0 { "error" } else if item.severity == 1 { "warning" } else if item.severity == 2 { "note" } else { "info" }
+        let phase = if item.phase == 0 { "lexer" } else if item.phase == 1 { "parser" } else if item.phase == 2 { "semantic" } else { "codegen" }
+        if !append_text(out, severity + " " + phase + " ") { return false }
+        if !append_text(out, path_for_source(graph, item.source_id)) { return false }
+        if !append_byte(out, ':') { return false }
+        if !append_number(out, item.span_line as u64) { return false }
+        if !append_byte(out, ':') { return false }
+        if !append_number(out, item.span_col as u64) { return false }
+        if !append_byte(out, '\n') { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn write_graph(graph: &ModuleGraph, out: &mut list.List[u8]) -> bool {
+    if !append_text(out, "wfr-module-graph 1\nentry ") { return false }
+    if !write_quoted(out, display_path(graph, entry_path(graph))) { return false }
+    if !append_byte(out, '\n') { return false }
+    let modules = modules_of(graph)
+    mut index: usize = 0
+    while index < modules.len {
+        let module = list.read_at[Module](modules.data, index)
+        if !append_text(out, "module ") { return false }
+        if !append_number(out, index as u64) { return false }
+        if !append_text(out, " path=") { return false }
+        if !write_quoted(out, display_path(graph, string_of_sid(graph, module.path))) { return false }
+        if !append_text(out, " source=") { return false }
+        if !append_number(out, module.source_id as u64) { return false }
+        if !append_text(out, if module.state == 0 { " state=visiting\n" } else { " state=done\n" }) { return false }
+        if !write_symbols(graph, module, out) { return false }
+        index += 1 as usize
+    }
+    if !append_text(out, "diagnostics\n") { return false }
+    return write_diagnostics(graph, out)
+}
+
+test "path normalization and display names are lexical and deterministic" {
+    region work {
+        { assert(string_eq(normalize_path("examples\\namespaces\\..\\import_math.wfr"), "examples/import_math.wfr")) }
+        { assert(string_eq(normalize_path("./examples//imports.wfr"), "examples/imports.wfr")) }
+        { assert(string_eq(normalize_path("../examples/./imports.wfr"), "../examples/imports.wfr")) }
+        { assert(string_eq(normalize_path("/root/../imports.wfr"), "/imports.wfr")) }
+        { assert(string_eq(dirname("/imports.wfr"), "/")) }
+        { assert(string_eq(dirname("examples/namespaces/math.wfr"), "examples/namespaces")) }
+        { assert(string_eq(basename("examples/namespaces/math.wfr"), "math.wfr")) }
+    }
+}
+
+test "diamond imports load once and share interned namespace keys" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut graph = new()
+        { assert(load(&mut graph, "examples/separate_objects.wfr")) }
+        assert(graph.modules_len == 5)
+        let entry = { module_at(&graph, 0) }
+        let left = { module_at(&graph, 1) }
+        mut entry_core = Symbol{ .name = 0, .kind = 0, .target = no_module, .decl_node = 0 }
+        mut core_name: u32 = 0
+        { assert(intern_string(&mut graph, "core", &mut core_name)) }
+        { assert(find_symbol(entry, core_name, &mut entry_core)) }
+        assert(entry_core.target == 2)
+        mut left_core = Symbol{ .name = 0, .kind = 0, .target = no_module, .decl_node = 0 }
+        { assert(find_symbol(left, core_name, &mut left_core)) }
+        assert(left_core.name == entry_core.name)
+        assert(left_core.target == entry_core.target)
+        mut checked = ModuleIdx{ .value = no_module }
+        { assert(checked_module_index(&graph, 4, &mut checked)) }
+        assert(checked.value == 4)
+        { assert(!checked_module_index(&graph, 5, &mut checked)) }
+        let graph_diagnostics = diagnostics_of(&graph)
+        assert(!diagnostics.has_errors(&graph_diagnostics))
+    }
+    assert(mem.allocation_count() == baseline)
+}
+
+test "cycle and ambiguity diagnostics retain their importing source locations" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut cycle = new()
+        { let _ = load(&mut cycle, "tests/parity/corpus/import_cycle.wfr") }
+        let cycle_diagnostics = diagnostics_of(&cycle)
+        assert(cycle_diagnostics.len == 1)
+        let cycle_error = list.read_at[diagnostics.Diagnostic](cycle_diagnostics.data, 0 as usize)
+        assert(cycle_error.source_id == 1)
+        assert(cycle_error.span_line == 1)
+        assert(cycle_error.span_col == 8)
+        mut cycle_message: String = ""
+        { diagnostics.message_text(&cycle_error, &mut cycle_message) }
+        assert(string_eq(cycle_message, "import cycle detected: import_cycle.wfr -> import_cycle_other.wfr -> import_cycle.wfr"))
+        assert(cycle.modules_len == 2)
+
+        mut ambiguity = new()
+        { let _ = load(&mut ambiguity, "tests/parity/module_graph/import_ambiguity.wfr") }
+        let ambiguity_diagnostics = diagnostics_of(&ambiguity)
+        assert(ambiguity_diagnostics.len == 1)
+        let ambiguity_error = list.read_at[diagnostics.Diagnostic](ambiguity_diagnostics.data, 0 as usize)
+        assert(ambiguity_error.source_id == 0)
+        assert(ambiguity_error.span_line == 2)
+        assert(ambiguity_error.span_col == 8)
+        assert(ambiguity.modules_len == 1)
+    }
+    assert(mem.allocation_count() == baseline)
+}
+
+test "missing imports leave an unbound alias and one located error" {
+    region work {
+        mut graph = new()
+        { let _ = load(&mut graph, "tests/parity/module_graph/missing_import.wfr") }
+        assert(graph.modules_len == 1)
+        {
+            let items = diagnostics_of(&graph)
+            assert(items.len == 1)
+            let item = list.read_at[diagnostics.Diagnostic](items.data, 0 as usize)
+            assert(item.span_line == 1)
+            assert(item.span_col == 8)
+        }
+        let entry = { module_at(&graph, 0) }
+        mut name: u32 = 0
+        { assert(intern_string(&mut graph, "absent", &mut name)) }
+        mut symbol = Symbol{ .name = 0, .kind = 0, .target = 0, .decl_node = 0 }
+        { assert(find_symbol(entry, name, &mut symbol)) }
+        assert(symbol.target == no_module)
+    }
+}

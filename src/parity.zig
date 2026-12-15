@@ -152,6 +152,9 @@ fn runMain(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     if (args.len > 0 and std.mem.eql(u8, args[0], "snapshot")) {
         return runSnapshotCommand(gpa, io, args[1..]);
     }
+    if (args.len > 0 and std.mem.eql(u8, args[0], "module-graph")) {
+        return runModuleGraphCommand(gpa, io, args[1..]);
+    }
 
     var options: Options = .{ .target = hostTarget() };
     var i: usize = 0;
@@ -180,6 +183,28 @@ fn runMain(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     }
 
     return runHarness(gpa, io, options);
+}
+
+fn runModuleGraphCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
+    if (args.len != 2) return usageError(io, "module-graph requires a source path and output file");
+    const first = try produceModuleGraphDump(gpa, io, args[0]);
+    const second = try produceModuleGraphDump(gpa, io, args[0]);
+    try expectEqualBytes(first, second, error.ModuleGraphDumpNotDeterministic);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[1], .data = first });
+    return 0;
+}
+
+fn produceModuleGraphDump(gpa: Allocator, io: Io, source_path: []const u8) ![]const u8 {
+    const parent = std.fs.path.dirname(source_path) orelse ".";
+    const entry_path = std.fs.path.basename(source_path);
+    var directory = try std.Io.Dir.cwd().openDir(io, parent, .{});
+    defer directory.close(io);
+
+    var diagnostics = diag.Diagnostics.init(gpa);
+    diagnostics.owns_messages = true;
+    var graph = module_graph_mod.ModuleGraph.init(gpa, &diagnostics);
+    try graph.load(io, directory, entry_path);
+    return writeModuleGraph(gpa, &graph, &diagnostics, entry_path);
 }
 
 fn runSnapshotCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
@@ -624,6 +649,102 @@ fn dumpFrontend(gpa: Allocator, graph: *const module_graph_mod.ModuleGraph, entr
     };
 }
 
+const ModuleGraphSymbol = struct {
+    name: []const u8,
+    kind: []const u8,
+    target: ?u32 = null,
+    target_path: []const u8 = "",
+};
+
+fn moduleGraphSymbolKind(kind: compiler.scope.SymbolKind) []const u8 {
+    return switch (kind) {
+        .local => "local",
+        .param => "param",
+        .global => "global",
+        .function => "function",
+        .struct_type => "struct",
+        .enum_type => "enum",
+        .generic_param => "generic_param",
+        .module => "module",
+        .prelude_fn => "prelude",
+    };
+}
+
+fn writeNormalizedQuoted(gpa: Allocator, writer: *std.Io.Writer, path: []const u8) !void {
+    const normalized = try gpa.dupe(u8, path);
+    for (normalized) |*byte| {
+        if (byte.* == '\\') byte.* = '/';
+    }
+    try compiler.canonical_ast.writeQuoted(writer, normalized);
+}
+
+fn writeModuleGraph(
+    gpa: Allocator,
+    graph: *const module_graph_mod.ModuleGraph,
+    diagnostics: *const diag.Diagnostics,
+    entry_path: []const u8,
+) ![]const u8 {
+    var buffer: std.ArrayList(u8) = .empty;
+    var allocating: std.Io.Writer.Allocating = .fromArrayList(gpa, &buffer);
+    const writer = &allocating.writer;
+    try writer.writeAll("wfr-module-graph 1\nentry ");
+    try writeNormalizedQuoted(gpa, writer, entry_path);
+    try writer.writeByte('\n');
+
+    for (graph.modules.items, 0..) |module, module_index| {
+        try writer.print("module {d} path=", .{module_index});
+        try writeNormalizedQuoted(gpa, writer, module.path);
+        try writer.print(" source={d} state={s}\n", .{ module.source_id, @tagName(module.state) });
+
+        var symbols: std.ArrayList(ModuleGraphSymbol) = .empty;
+        const scope = graph.scopes.scopes.items[module.scope];
+        var iterator = scope.symbols.iterator();
+        while (iterator.next()) |entry| {
+            const symbol = entry.value_ptr.*;
+            if (symbol.kind == .prelude_fn or symbol.name.source_id == ast.prelude_source_id) continue;
+            var record: ModuleGraphSymbol = .{
+                .name = symbol.displayName(module.source),
+                .kind = moduleGraphSymbolKind(symbol.kind),
+            };
+            if (symbol.kind == .module) {
+                if (symbol.module_scope) |target_scope| {
+                    for (graph.modules.items, 0..) |target, target_index| {
+                        if (target.scope != target_scope) continue;
+                        record.target = @intCast(target_index);
+                        record.target_path = target.path;
+                        break;
+                    }
+                }
+            }
+            try symbols.append(gpa, record);
+        }
+        std.sort.heap(ModuleGraphSymbol, symbols.items, {}, struct {
+            fn lessThan(_: void, left: ModuleGraphSymbol, right: ModuleGraphSymbol) bool {
+                const order = std.mem.order(u8, left.name, right.name);
+                if (order == .lt) return true;
+                if (order == .gt) return false;
+                return std.mem.lessThan(u8, left.kind, right.kind);
+            }
+        }.lessThan);
+        for (symbols.items) |symbol| {
+            try writer.print("  {s} ", .{symbol.kind});
+            try compiler.canonical_ast.writeQuoted(writer, symbol.name);
+            if (symbol.target) |target| {
+                try writer.print(" -> {d} ", .{target});
+                try writeNormalizedQuoted(gpa, writer, symbol.target_path);
+            } else if (std.mem.eql(u8, symbol.kind, "module")) {
+                try writer.writeAll(" -> unbound");
+            }
+            try writer.writeByte('\n');
+        }
+    }
+
+    try writer.writeAll("diagnostics\n");
+    const diagnostic_text = try writeDiagnostics(gpa, diagnostics, entry_path, !diagnostics.hasErrors());
+    try writer.writeAll(diagnostic_text);
+    return allocating.toOwnedSlice();
+}
+
 fn writeDiagnostics(gpa: Allocator, diagnostics: *const diag.Diagnostics, entry_path: []const u8, accepted: bool) ![]const u8 {
     var buffer: std.ArrayList(u8) = .empty;
     var allocating: std.Io.Writer.Allocating = .fromArrayList(gpa, &buffer);
@@ -850,6 +971,7 @@ fn printHelp(io: Io) void {
     printOut(io,
         \\Usage:
         \\  zig build parity [-- --update] [--compiler <path|seed>] [--target <triple>] [--only <filter>]
+        \\  zig build parity -- module-graph <source> <output-file>
         \\  <compiler> snapshot <source> <output-dir> [--target <triple>] [--run|--no-run]
         \\                  [--stdin <path>] [--expect accept|reject]
         \\

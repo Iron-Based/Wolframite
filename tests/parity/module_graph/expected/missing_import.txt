@@ -1,0 +1,8 @@
+wfr-module-graph 1
+entry "missing_import.wfr"
+module 0 path="missing_import.wfr" source=0 state=done
+  module "absent" -> unbound
+  function "main"
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic missing_import.wfr:1:8

@@ -1,0 +1,12 @@
+wfr-module-graph 1
+entry "imports.wfr"
+module 0 path="imports.wfr" source=0 state=done
+  function "main"
+  module "math" -> 1 "import_math.wfr"
+module 1 path="import_math.wfr" source=1 state=done
+  module "import_ops" -> 2 "import_ops.wfr"
+  function "twice_sum"
+module 2 path="import_ops.wfr" source=2 state=done
+  function "add"
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

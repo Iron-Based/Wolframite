@@ -26,6 +26,15 @@ fn code_to_error(code: i64) -> FileError {
     return Io
 }
 
+fn error_name(error: FileError) -> String {
+    return match error as u8 {
+        1 => "FileNotFound",
+        2 => "AccessDenied",
+        3 => "FileTooBig",
+        _ => "InputOutput",
+    }
+}
+
 // Read path into buf (capacity buf.len); Ok(n) is the number of bytes read.
 // A file larger than buf fills it but reports Err(TooLarge) — grow and retry.
 fn read_file(path: String, buf: []u8) -> Result[usize, FileError] {

@@ -1,0 +1,16 @@
+wfr-module-graph 1
+entry "namespaces.wfr"
+module 0 path="namespaces.wfr" source=0 state=done
+  function "main"
+  module "math" -> 1 "namespaces/math.wfr"
+  module "strings" -> 3 "namespaces/text.wfr"
+module 1 path="namespaces/math.wfr" source=1 state=done
+  module "ops" -> 2 "namespaces/ops.wfr"
+  function "twice_sum"
+module 2 path="namespaces/ops.wfr" source=2 state=done
+  function "add"
+module 3 path="namespaces/text.wfr" source=3 state=done
+  function "adjustment"
+  function "message"
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -1,0 +1,11 @@
+wfr-module-graph 1
+entry "import_cycle.wfr"
+module 0 path="import_cycle.wfr" source=0 state=done
+  module "import_cycle_other" -> 1 "import_cycle_other.wfr"
+  function "main"
+module 1 path="import_cycle_other.wfr" source=1 state=done
+  module "import_cycle" -> 0 "import_cycle.wfr"
+  function "value"
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic import_cycle_other.wfr:1:8

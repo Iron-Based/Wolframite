@@ -1,0 +1,28 @@
+wfr-module-graph 1
+entry "separate_objects.wfr"
+module 0 path="separate_objects.wfr" source=0 state=done
+  module "core" -> 2 "separate_core.wfr"
+  module "left" -> 1 "separate_left.wfr"
+  function "main"
+  module "right" -> 3 "separate_right.wfr"
+  module "util" -> 4 "separate_util.wfr"
+module 1 path="separate_left.wfr" source=1 state=done
+  function "compute"
+  module "core" -> 2 "separate_core.wfr"
+  function "label"
+  global "str_0"
+module 2 path="separate_core.wfr" source=2 state=done
+  global "base"
+  function "base_value"
+  function "identity"
+  function "triple"
+module 3 path="separate_right.wfr" source=3 state=done
+  function "compute"
+  module "core" -> 2 "separate_core.wfr"
+  function "label"
+module 4 path="separate_util.wfr" source=4 state=done
+  module "core" -> 2 "separate_core.wfr"
+  function "expected"
+  function "summary"
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -375,6 +375,31 @@ operations. Handles and type-representation payloads are also scalar `u32`
 values. This keeps all persistent parser state region-owned without depending
 on nested-aggregate field assignment.
 
+The native module graph's dedicated parity check is run from the repository
+root:
+
+```text
+zig build ore -- test compiler/wfr/module_graph_parity.wfr
+```
+
+`compiler/wfr/module_graph_parity.manifest` selects seven entries: the import
+chain, nested namespaces, cross-module generics, the diamond-shaped
+separate-objects graph, an import cycle, duplicate unaliased final components,
+and a missing import. Every `wfr-module-graph 1` record matches the seed
+byte-for-byte on two independent loads. Records contain normalized entry and
+module paths, deterministic load order and source ids, per-module symbol lists
+sorted by name and kind, resolved namespace targets (or `unbound`), and the
+accept/reject count and source location of every diagnostic. Compiler-provided
+prelude symbols and internal AST/scope handles are deliberately excluded.
+
+The seed producer writes one focused record with
+`zig build parity -- module-graph <source> <output-file>`; it also loads twice
+and requires identical bytes before writing. The Wolframite loader shares one
+region-owned AST node pool, diagnostics stream, and string interner across the
+graph. Interned u32 strings are the only path and symbol keys, load-stack states
+detect cycles at the importing declaration, and the manifest run verifies that
+its ambient region releases all allocations.
+
 ### 4.2 Explicit baseline divergences
 
 The following current behaviors are recorded, not hidden by the green harness:
@@ -538,3 +563,16 @@ single-module parser checks, independent of semantic analysis and linking.
 The dense-prefix termination input is embedded in `parser_parity.wfr` and mirrors
 the seed parser's no-crash regression source. It is a termination/progress check,
 not a snapshot case.
+
+### 5.9 Module-graph inputs
+
+`compiler/wfr/module_graph_parity.manifest` maps each entry to a seed-generated
+record under `tests/parity/module_graph/expected/`. The positive entries are
+`examples/imports.wfr`, `examples/namespaces.wfr`,
+`examples/module_generics.wfr`, and `examples/separate_objects.wfr`, together
+with their recursive imports. The negative entries are the existing
+`tests/parity/corpus/import_cycle.wfr` cycle and the focused
+`tests/parity/module_graph/import_ambiguity.wfr` and `missing_import.wfr`
+inputs. `left/util.wfr` and `right/util.wfr` support the ambiguity case. These
+records cover graph structure, per-module symbols and aliases, and diagnostic
+acceptance and locations; they do not replace the ordinary H1–H7 snapshots.
