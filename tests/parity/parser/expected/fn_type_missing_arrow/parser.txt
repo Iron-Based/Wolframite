@@ -1,0 +1,12 @@
+rejected errors=11 warnings=0 notes=0 infos=0
+error parser fn_type_missing_arrow.wfr:1:17
+error parser fn_type_missing_arrow.wfr:1:17
+error parser fn_type_missing_arrow.wfr:1:17
+error parser fn_type_missing_arrow.wfr:1:17
+error parser fn_type_missing_arrow.wfr:1:20
+error parser fn_type_missing_arrow.wfr:1:22
+error parser fn_type_missing_arrow.wfr:1:25
+error parser fn_type_missing_arrow.wfr:1:29
+error parser fn_type_missing_arrow.wfr:2:5
+error parser fn_type_missing_arrow.wfr:2:12
+error parser fn_type_missing_arrow.wfr:3:1

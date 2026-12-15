@@ -1,0 +1,6 @@
+class Counter {
+    prop count: i32 {
+        get => this.count
+        set(v) { this.count = v }
+    }
+}

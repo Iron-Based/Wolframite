@@ -1,0 +1,5 @@
+wfr-ast-corpus 1
+module extern_bad_shorthand.wfr
+wfr-ast 1
+module
+  .decls []

@@ -931,7 +931,7 @@ fn process_node(nodes: &list.List[Node], source: String, idx: NodeIdx, depth: us
         },
         ReturnStmt => {
             { let _ = write_node_start(out, depth, "return_stmt\n")? }
-            { let _ = push_node_field(tasks, depth + 1 as usize, ".value", index(stored.child0), true)? }
+            { let _ = push_node_field(tasks, depth + 1 as usize, ".value", index(stored.child0), (stored.flags & 1) == 0)? }
         },
         BreakStmt => {
             { let _ = write_node_start(out, depth, "break_stmt\n")? }
@@ -1329,6 +1329,27 @@ fn parse_node_field(reader: &mut Reader, nodes: &mut list.List[Node], depth: usi
     return parse_node(reader, nodes, depth + 1 as usize, out)
 }
 
+fn parse_optional_node_field(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, name: String, out: &mut NodeIdx, present: &mut bool) -> bool {
+    mut content: String = ""
+    if !line_content(&reader.*, depth, &mut content) { return false }
+    if string_eq(content, name + " null") {
+        { advance_line(reader) }
+        out.* = none()
+        present.* = false
+        return true
+    }
+    if string_eq(content, name + " none") {
+        { advance_line(reader) }
+        out.* = none()
+        present.* = true
+        return true
+    }
+    present.* = true
+    if !string_eq(content, name) { return false }
+    { advance_line(reader) }
+    return parse_node(reader, nodes, depth + 1 as usize, out)
+}
+
 fn parse_string_field(reader: &mut Reader, depth: usize, name: String, out: &mut StringRef) -> bool {
     mut content: String = ""
     if !line_content(&reader.*, depth, &mut content) { return false }
@@ -1638,9 +1659,11 @@ fn parse_let_stmt_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: 
 
 fn parse_return_stmt_node(reader: &mut Reader, nodes: &mut list.List[Node], depth: usize, out: &mut NodeIdx) -> bool {
     mut value = none()
-    let field_0_ok = { parse_node_field(reader, nodes, depth + 1 as usize, ".value", &mut value) }
+    mut value_present = false
+    let field_0_ok = { parse_optional_node_field(reader, nodes, depth + 1 as usize, ".value", &mut value, &mut value_present) }
     if !field_0_ok { return false }
     mut item = new_node(ReturnStmt)
+    if value_present { item.flags = item.flags | 1 }
     { child_to_node(&mut item, 0, value) }
     return emit_node(nodes, unsafe { (&item) as usize }, out)
 }
@@ -2212,6 +2235,24 @@ test "resolved function references have a canonical spelling" {
         assert(round_tripped)
         let actual = { string_builder.to_string(&out) }
         assert(string_eq(actual, canonical))
+    }
+}
+
+test "return values distinguish null and none" {
+    region work {
+        let absent = "wfr-ast 1\nreturn_stmt\n  .value null\n"
+        mut absent_out = string_builder.new()
+        let absent_round_trip = { round_trip("", absent, &mut absent_out) }
+        assert(absent_round_trip)
+        let absent_actual = { string_builder.to_string(&absent_out) }
+        assert(string_eq(absent_actual, absent))
+
+        let missing = "wfr-ast 1\nreturn_stmt\n  .value none\n"
+        mut missing_out = string_builder.new()
+        let missing_round_trip = { round_trip("", missing, &mut missing_out) }
+        assert(missing_round_trip)
+        let missing_actual = { string_builder.to_string(&missing_out) }
+        assert(string_eq(missing_actual, missing))
     }
 }
 

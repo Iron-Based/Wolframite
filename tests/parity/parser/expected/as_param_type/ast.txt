@@ -1,0 +1,5 @@
+wfr-ast-corpus 1
+module as_param_type.wfr
+wfr-ast 1
+module
+  .decls []

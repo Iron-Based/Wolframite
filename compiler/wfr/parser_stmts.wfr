@@ -74,6 +74,7 @@ fn parse_stmt(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
             if !parser_exprs.parse_expr(parser, block_entry, 0, &mut value) { return false }
         }
         mut node = parser_core.node_for(ast.return_stmt_kind(), item)
+        if !ast.is_none(value) { node.flags = node.flags | 1 }
         { ast.child_to_node(&mut node, 0, value) }
         return parser_core.emit(parser, unsafe { (&node) as usize }, out)
     }

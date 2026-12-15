@@ -1,0 +1,10 @@
+// Comments are trivia, never AST nodes.
+fn /* before-name */ main(/* no parameters */) -> i32 { // body
+    let /* before-name */ value /* before-colon */ : /* before-type */ i32 = 40 /* before-operator */ + 2 // after-statement
+    /* outer comment
+       /* nested comment */
+       still outer comment
+    */
+    return /* before-value */ value
+}
+// trailing trivia

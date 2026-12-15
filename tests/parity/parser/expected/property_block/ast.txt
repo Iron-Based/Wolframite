@@ -1,0 +1,5 @@
+wfr-ast-corpus 1
+module property_block.wfr
+wfr-ast 1
+module
+  .decls []

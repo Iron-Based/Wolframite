@@ -1,0 +1,4 @@
+rejected errors=3 warnings=0 notes=0 infos=0
+error parser array_recovery.wfr:2:21
+error parser array_recovery.wfr:2:21
+error parser array_recovery.wfr:2:22

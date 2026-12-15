@@ -1,0 +1,3 @@
+fn describe(s: &impl Shape) -> i32 {
+    return s.speak()
+}

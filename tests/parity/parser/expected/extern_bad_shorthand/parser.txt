@@ -1,0 +1,3 @@
+rejected errors=2 warnings=0 notes=0 infos=0
+error parser extern_bad_shorthand.wfr:1:15
+error parser extern_bad_shorthand.wfr:1:18

@@ -1,0 +1,27 @@
+wfr-ast-corpus 1
+module generic_close_mismatch.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..4 text="f"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=5..6 text="r"
+              .ty
+                generic_app
+                  .base
+                    identifier source=0 span=8..12 text="Pair"
+                  .args
+                    [0]
+                      identifier source=0 span=13..16 text="i32"
+                    [1]
+                      identifier source=0 span=18..21 text="f64"
+        .return_type null
+        .is_extern false
+        .body
+          block
+            .stmts []

@@ -1,0 +1,6 @@
+rejected errors=5 warnings=0 notes=0 infos=0
+error parser generic_eof.wfr:1:18
+error parser generic_eof.wfr:1:18
+error parser generic_eof.wfr:1:18
+error parser generic_eof.wfr:1:18
+error parser generic_eof.wfr:1:18

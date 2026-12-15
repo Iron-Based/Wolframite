@@ -1,0 +1,5 @@
+wfr-ast-corpus 1
+module generic_eof.wfr
+wfr-ast 1
+module
+  .decls []

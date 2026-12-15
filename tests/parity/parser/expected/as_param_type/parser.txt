@@ -1,0 +1,8 @@
+rejected errors=7 warnings=0 notes=0 infos=0
+error parser as_param_type.wfr:1:13
+error parser as_param_type.wfr:1:16
+error parser as_param_type.wfr:1:16
+error parser as_param_type.wfr:1:16
+error parser as_param_type.wfr:1:18
+error parser as_param_type.wfr:1:20
+error parser as_param_type.wfr:1:22

@@ -1,0 +1,18 @@
+rejected errors=17 warnings=0 notes=0 infos=0
+error parser impl_pointer.wfr:1:13
+error parser impl_pointer.wfr:1:13
+error parser impl_pointer.wfr:1:13
+error parser impl_pointer.wfr:1:13
+error parser impl_pointer.wfr:1:14
+error parser impl_pointer.wfr:1:19
+error parser impl_pointer.wfr:1:28
+error parser impl_pointer.wfr:1:30
+error parser impl_pointer.wfr:1:33
+error parser impl_pointer.wfr:1:40
+error parser impl_pointer.wfr:1:42
+error parser impl_pointer.wfr:1:49
+error parser impl_pointer.wfr:1:50
+error parser impl_pointer.wfr:1:51
+error parser impl_pointer.wfr:1:56
+error parser impl_pointer.wfr:1:57
+error parser impl_pointer.wfr:1:59

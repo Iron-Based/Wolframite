@@ -1,0 +1,3 @@
+interface Speakable {
+    fn speak(self: &Self) -> String
+}

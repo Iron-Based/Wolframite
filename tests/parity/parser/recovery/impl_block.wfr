@@ -1,0 +1,5 @@
+impl Vec2 {
+    fn zero() -> Vec2 {
+        return Vec2{ .x = 0.0, .y = 0.0 }
+    }
+}

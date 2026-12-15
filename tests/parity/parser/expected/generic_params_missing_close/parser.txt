@@ -1,0 +1,3 @@
+rejected errors=2 warnings=0 notes=0 infos=0
+error parser generic_params_missing_close.wfr:1:7
+error parser generic_params_missing_close.wfr:1:7

@@ -1,0 +1,27 @@
+rejected errors=26 warnings=0 notes=0 infos=0
+error parser property_block.wfr:1:1
+error parser property_block.wfr:1:7
+error parser property_block.wfr:1:15
+error parser property_block.wfr:2:5
+error parser property_block.wfr:2:10
+error parser property_block.wfr:2:15
+error parser property_block.wfr:2:17
+error parser property_block.wfr:2:21
+error parser property_block.wfr:3:9
+error parser property_block.wfr:3:13
+error parser property_block.wfr:3:16
+error parser property_block.wfr:3:20
+error parser property_block.wfr:3:21
+error parser property_block.wfr:4:9
+error parser property_block.wfr:4:12
+error parser property_block.wfr:4:13
+error parser property_block.wfr:4:14
+error parser property_block.wfr:4:16
+error parser property_block.wfr:4:18
+error parser property_block.wfr:4:22
+error parser property_block.wfr:4:23
+error parser property_block.wfr:4:29
+error parser property_block.wfr:4:31
+error parser property_block.wfr:4:33
+error parser property_block.wfr:5:5
+error parser property_block.wfr:6:1

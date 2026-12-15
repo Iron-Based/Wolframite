@@ -1,0 +1,16 @@
+wfr-ast-corpus 1
+module missing_return_type.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..4 text="f"
+        .generic_params []
+        .params []
+        .return_type null
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              int_literal 1

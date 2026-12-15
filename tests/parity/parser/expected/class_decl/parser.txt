@@ -1,0 +1,8 @@
+rejected errors=7 warnings=0 notes=0 infos=0
+error parser class_decl.wfr:1:1
+error parser class_decl.wfr:1:7
+error parser class_decl.wfr:1:14
+error parser class_decl.wfr:2:5
+error parser class_decl.wfr:2:9
+error parser class_decl.wfr:2:11
+error parser class_decl.wfr:3:1

@@ -1,0 +1,1 @@
+fn speak(s: *impl Speakable) -> String { return s.speak() }

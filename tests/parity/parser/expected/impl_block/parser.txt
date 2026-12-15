@@ -1,0 +1,5 @@
+rejected errors=4 warnings=0 notes=0 infos=0
+error parser impl_block.wfr:1:1
+error parser impl_block.wfr:1:6
+error parser impl_block.wfr:1:11
+error parser impl_block.wfr:5:1

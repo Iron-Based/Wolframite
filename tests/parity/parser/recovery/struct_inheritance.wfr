@@ -1,0 +1,3 @@
+struct Dog(Animal) {
+    name: String
+}

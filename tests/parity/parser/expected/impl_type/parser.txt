@@ -1,0 +1,15 @@
+rejected errors=14 warnings=0 notes=0 infos=0
+error parser impl_type.wfr:1:22
+error parser impl_type.wfr:1:22
+error parser impl_type.wfr:1:22
+error parser impl_type.wfr:1:27
+error parser impl_type.wfr:1:29
+error parser impl_type.wfr:1:32
+error parser impl_type.wfr:1:36
+error parser impl_type.wfr:2:5
+error parser impl_type.wfr:2:12
+error parser impl_type.wfr:2:13
+error parser impl_type.wfr:2:14
+error parser impl_type.wfr:2:19
+error parser impl_type.wfr:2:20
+error parser impl_type.wfr:3:1

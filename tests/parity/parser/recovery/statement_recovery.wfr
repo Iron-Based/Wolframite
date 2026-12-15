@@ -1,0 +1,6 @@
+fn main() {
+    let before = 1
+    let broken =
+    let after = 2
+    return after
+}

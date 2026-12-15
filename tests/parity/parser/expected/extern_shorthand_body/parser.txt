@@ -1,0 +1,2 @@
+rejected errors=1 warnings=0 notes=0 infos=0
+error parser extern_shorthand_body.wfr:1:24

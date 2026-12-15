@@ -1,0 +1,9 @@
+rejected errors=8 warnings=0 notes=0 infos=0
+error parser struct_inheritance.wfr:1:11
+error parser struct_inheritance.wfr:1:12
+error parser struct_inheritance.wfr:1:18
+error parser struct_inheritance.wfr:1:20
+error parser struct_inheritance.wfr:2:5
+error parser struct_inheritance.wfr:2:9
+error parser struct_inheritance.wfr:2:11
+error parser struct_inheritance.wfr:3:1

@@ -1,4 +1,4 @@
-// Native statement/expression parser parity against the complete H2 corpus.
+// Native parser parity for valid, malformed, trivia, and truncated inputs.
 
 import ast
 import parser
@@ -16,6 +16,11 @@ fn eq_byte(a: u8, b: u8) -> bool {
 
 fn append_text(out: &mut list.List[u8], value: String) -> bool {
     let result = { string_builder.append(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_number(out: &mut list.List[u8], value: u64) -> bool {
+    let result = { string_builder.append_u64(out, value) }
     return match result { Ok(_) => true, Err(_) => false }
 }
 
@@ -151,6 +156,131 @@ fn check_row(
     return 1
 }
 
+fn write_parser_snapshot(state: &parser_core.Parser, module_name: String, out: &mut list.List[u8]) -> bool {
+    let items = parser_core.diagnostics_of(state)
+    mut errors: u64 = 0
+    mut warnings: u64 = 0
+    mut notes: u64 = 0
+    mut infos: u64 = 0
+    mut index: usize = 0
+    while index < items.len {
+        let item = list.get(&items, index)
+        if item.severity == 0 { errors += 1 }
+        if item.severity == 1 { warnings += 1 }
+        if item.severity == 2 { notes += 1 }
+        if item.severity == 3 { infos += 1 }
+        index += 1 as usize
+    }
+    if !append_text(out, if errors == 0 { "accepted errors=" } else { "rejected errors=" }) { return false }
+    if !append_number(out, errors) { return false }
+    if !append_text(out, " warnings=") { return false }
+    if !append_number(out, warnings) { return false }
+    if !append_text(out, " notes=") { return false }
+    if !append_number(out, notes) { return false }
+    if !append_text(out, " infos=") { return false }
+    if !append_number(out, infos) { return false }
+    if !append_text(out, "\n") { return false }
+
+    index = 0
+    while index < items.len {
+        let item = list.get(&items, index)
+        let severity = if item.severity == 0 { "error" } else if item.severity == 1 { "warning" } else if item.severity == 2 { "note" } else { "info" }
+        let phase = if item.phase == 0 { "lexer" } else if item.phase == 1 { "parser" } else if item.phase == 2 { "semantic" } else { "codegen" }
+        if !append_text(out, severity + " " + phase + " " + module_name + ":") { return false }
+        if !append_number(out, item.span_line as u64) { return false }
+        if !append_text(out, ":") { return false }
+        if !append_number(out, item.span_col as u64) { return false }
+        if !append_text(out, "\n") { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn check_recovery_case(source_path: String, snapshot_dir: String, module_name: String) -> bool {
+    mut source: []u8 = mem.raw_slice[u8](0, 0)
+    let source_read = { fs.slurp_file(source_path, &mut source) }
+    if match source_read { Ok(_) => false, Err(_) => true } {
+        print("parser recovery parity: cannot read " + source_path)
+        return false
+    }
+    let ast_path = snapshot_dir + "/ast.txt"
+    mut expected_ast: []u8 = mem.raw_slice[u8](0, 0)
+    let ast_read = { fs.slurp_file(ast_path, &mut expected_ast) }
+    if match ast_read { Ok(_) => false, Err(_) => true } {
+        print("parser recovery parity: cannot read " + ast_path)
+        return false
+    }
+    let parser_path = snapshot_dir + "/parser.txt"
+    mut expected_parser: []u8 = mem.raw_slice[u8](0, 0)
+    let parser_read = { fs.slurp_file(parser_path, &mut expected_parser) }
+    if match parser_read { Ok(_) => false, Err(_) => true } {
+        print("parser recovery parity: cannot read " + parser_path)
+        return false
+    }
+
+    mut header_buffer = string_builder.new()
+    if !append_text(&mut header_buffer, "module " + module_name + "\n") { return false }
+    let header = mem.raw_slice[u8](header_buffer.data, header_buffer.len)
+    mut expected_section: String = ""
+    if !snapshot_section(expected_ast, header, &mut expected_section) {
+        print("parser recovery parity: missing AST section for " + module_name)
+        return false
+    }
+
+    mut state = parser_core.Parser{
+        .source = source,
+        .tokens_data = 0,
+        .tokens_len = 0,
+        .tokens_capacity = 0,
+        .nodes_data = 0,
+        .nodes_len = 0,
+        .nodes_capacity = 0,
+        .diagnostics_data = 0,
+        .diagnostics_len = 0,
+        .diagnostics_capacity = 0,
+        .pos = 0 as usize,
+        .source_id = 0,
+        .in_type_ref = false,
+        .in_cast_target = false,
+    }
+    { parser_core.init(&mut state) }
+    mut module = ast.none()
+    let parsed = { parser.parse_module(&mut state, &mut module) }
+    if !parsed {
+        print("parser recovery parity: parser aborted for " + source_path)
+        { print_diagnostics(&state) }
+        return false
+    }
+
+    mut actual_ast = string_builder.new()
+    let header_written = { append_text(&mut actual_ast, header) }
+    if !header_written { return false }
+    let ast_written = { parser.write_module(&state, module, &mut actual_ast) }
+    if !ast_written { return false }
+    let actual_ast_bytes = mem.raw_slice[u8](actual_ast.data, actual_ast.len)
+    if !string_eq(actual_ast_bytes, expected_section) {
+        print("parser recovery parity: AST mismatch in " + source_path)
+        print("parser recovery parity: expected section:")
+        print(expected_section)
+        print("parser recovery parity: actual section:")
+        print(actual_ast_bytes)
+        return false
+    }
+
+    mut actual_parser = string_builder.new()
+    if !write_parser_snapshot(&state, module_name, &mut actual_parser) { return false }
+    let actual_parser_bytes = mem.raw_slice[u8](actual_parser.data, actual_parser.len)
+    if !string_eq(actual_parser_bytes, expected_parser) {
+        print("parser recovery parity: diagnostic mismatch in " + source_path)
+        print("parser recovery parity: expected diagnostics:")
+        print(expected_parser)
+        print("parser recovery parity: actual diagnostics:")
+        print(actual_parser_bytes)
+        return false
+    }
+    return true
+}
+
 fn focus_case(case: String, module_name: String) {
     region work {
         let source_path = "examples/" + case + ".wfr"
@@ -249,6 +379,77 @@ test "native parser AST parity over the complete corpus" {
         assert(native == 108)
         assert(unavailable == 3)
         print("parser parity: 108 native AST sections and 3 lexer failures passed")
+    }
+    assert(mem.allocation_count() == baseline)
+}
+
+test "malformed inputs match seed AST and diagnostic recovery" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut manifest: []u8 = mem.raw_slice[u8](0, 0)
+        let manifest_read = { fs.slurp_file("compiler/wfr/parser_recovery_parity.manifest", &mut manifest) }
+        assert(match manifest_read { Ok(_) => true, Err(_) => false })
+
+        let manifest_len = manifest.len as usize
+        mut cursor: usize = 0
+        mut count: usize = 0
+        mut failures: usize = 0
+        while cursor < manifest_len {
+            let line_start = cursor
+            while cursor < manifest_len && manifest[cursor] != '\n' { cursor += 1 as usize }
+            mut line_end = cursor
+            if line_end > line_start && manifest[line_end - 1 as usize] == '\r' { line_end -= 1 as usize }
+            if cursor < manifest_len { cursor += 1 as usize }
+            if line_end == line_start { continue }
+
+            mut first_separator = line_start
+            while first_separator < line_end && manifest[first_separator] != '|' { first_separator += 1 as usize }
+            assert(first_separator < line_end)
+            mut second_separator = first_separator + 1 as usize
+            while second_separator < line_end && manifest[second_separator] != '|' { second_separator += 1 as usize }
+            assert(second_separator < line_end)
+
+            let source_path = manifest[line_start..first_separator]
+            let snapshot_dir = manifest[(first_separator + 1 as usize)..second_separator]
+            let module_name = manifest[(second_separator + 1 as usize)..line_end]
+            if !check_recovery_case(source_path, snapshot_dir, module_name) { failures += 1 as usize }
+            count += 1 as usize
+        }
+        assert(count == 31)
+        assert(failures == 0)
+        print("parser recovery parity: 31 AST and diagnostic sections passed")
+    }
+    assert(mem.allocation_count() == baseline)
+}
+
+test "every dense program prefix terminates without passing the token stream" {
+    let source = "struct Pair[A, B] { first: A\n    second: B }\nfn unwrap(r: Result[Pair[i32, f64], String]) -> i32 = match r? { Ok(p) => p.first, Err(_) => 0 }\nfn main() {\n    let xs: Vec[i32] = Vec[i32]{ 1, 2 }\n    for v in xs |> iter { g(v)? }\n    while next()? { |v| v? }\n}"
+    let baseline = mem.allocation_count()
+    region work {
+        mut prefix_len: usize = 0
+        while prefix_len <= source.len as usize {
+            mut state = parser_core.Parser{
+                .source = source[0..prefix_len],
+                .tokens_data = 0,
+                .tokens_len = 0,
+                .tokens_capacity = 0,
+                .nodes_data = 0,
+                .nodes_len = 0,
+                .nodes_capacity = 0,
+                .diagnostics_data = 0,
+                .diagnostics_len = 0,
+                .diagnostics_capacity = 0,
+                .pos = 0 as usize,
+                .source_id = 0,
+                .in_type_ref = false,
+                .in_cast_target = false,
+            }
+            { parser_core.init(&mut state) }
+            mut module = ast.none()
+            let parsed = { parser.parse_module(&mut state, &mut module) }
+            if parsed { assert(state.pos <= state.tokens_len) }
+            prefix_len += 1 as usize
+        }
     }
     assert(mem.allocation_count() == baseline)
 }

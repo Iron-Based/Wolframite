@@ -1,0 +1,1 @@
+extern fn get() -> i32 = 1

@@ -44,13 +44,14 @@ fn parse_generic_params(parser: &mut parser_core.Parser, out: &mut list.List[ast
         { parser_core.skip_separators(parser) }
     }
     mut close = open
-    return parser_core.expect(parser, token.rbracket_tag(), &mut close)
+    { let _ = parser_core.expect(parser, token.rbracket_tag(), &mut close) }
+    return true
 }
 
 fn parse_param_list(parser: &mut parser_core.Parser, out: &mut list.List[ast.NodeIdx]) -> bool {
     out.* = ast.empty_nodes()
     mut open = parser_core.eof_token()
-    if !parser_core.expect(parser, token.lparen_tag(), &mut open) { return false }
+    if !parser_core.expect(parser, token.lparen_tag(), &mut open) { return true }
     let saved_type_ref = parser.in_type_ref
     parser.in_type_ref = true
 
@@ -59,10 +60,7 @@ fn parse_param_list(parser: &mut parser_core.Parser, out: &mut list.List[ast.Nod
         if parser_core.check(&parser.*, token.rparen_tag()) { break }
         if out.len > 0 {
             mut comma = open
-            if !parser_core.expect(parser, token.comma_tag(), &mut comma) {
-                parser.in_type_ref = saved_type_ref
-                return false
-            }
+            if !parser_core.expect(parser, token.comma_tag(), &mut comma) { break }
             { parser_core.skip_separators(parser) }
             if parser_core.check(&parser.*, token.rparen_tag()) { break }
         }
@@ -92,9 +90,9 @@ fn parse_param_list(parser: &mut parser_core.Parser, out: &mut list.List[ast.Nod
         { parser_core.skip_separators(parser) }
     }
     mut close = open
-    let ok = parser_core.expect(parser, token.rparen_tag(), &mut close)
+    { let _ = parser_core.expect(parser, token.rparen_tag(), &mut close) }
     parser.in_type_ref = saved_type_ref
-    return ok
+    return true
 }
 
 fn parse_fn_decl(parser: &mut parser_core.Parser, is_extern: bool, out: &mut ast.NodeIdx) -> bool {
@@ -119,7 +117,7 @@ fn parse_fn_decl(parser: &mut parser_core.Parser, is_extern: bool, out: &mut ast
     mut arrow = name
     if parser_core.expect_peek(parser, token.arrow_tag(), &mut arrow) {
         { parser_core.skip_separators(parser) }
-        if !parser_types.parse_type(parser, block_entry, &mut return_type) { return false }
+        { let _ = parser_types.parse_type(parser, block_entry, &mut return_type) }
         { parser_core.skip_separators(parser) }
     }
     { parser_core.skip_separators(parser) }
@@ -134,7 +132,8 @@ fn parse_fn_decl(parser: &mut parser_core.Parser, is_extern: bool, out: &mut ast
         if parser_core.check(&parser.*, token.eq_tag()) {
             parser_core.error_here(parser, "ExternBody", "extern function '" + token.lexeme(&name, parser.source) + "' cannot have a body")
             { let _ = parser_core.advance(parser) }
-            parser_core.recover_statement(parser)
+            mut discarded = ast.none()
+            { let _ = parser_exprs.parse_expr(parser, block_entry, 0, &mut discarded) }
             return false
         }
         body = ast.none()
@@ -143,8 +142,9 @@ fn parse_fn_decl(parser: &mut parser_core.Parser, is_extern: bool, out: &mut ast
     } else if parser_core.check(&parser.*, token.eq_tag()) {
         { let _ = parser_core.advance(parser) }
         mut expr = ast.none()
-        if !parser_exprs.parse_expr(parser, block_entry, 0, &mut expr) { return false }
+        { let _ = parser_exprs.parse_expr(parser, block_entry, 0, &mut expr) }
         mut return_node = parser_core.node_for(ast.return_stmt_kind(), name)
+        return_node.flags = return_node.flags | 1
         { ast.child_to_node(&mut return_node, 0, expr) }
         if !parser_core.emit(parser, unsafe { (&return_node) as usize }, &mut body) { return false }
     } else {

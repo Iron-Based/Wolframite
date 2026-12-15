@@ -322,6 +322,26 @@ and casts. `tests/parity/parser/precedence.wfr` additionally pins the seed's
 operator-precedence and associativity ASTs as a focused golden. The complete
 manifest run verifies that its ambient region releases all allocations.
 
+The same `parser_parity.wfr` check also runs the recovery manifest in
+`compiler/wfr/parser_recovery_parity.manifest`. Its **31** cases compare both the
+recovered canonical AST and a parser-only H3 record (`parser.txt`) against the
+seed: acceptance, severity counts, diagnostic order, and source locations all
+match byte-for-byte. Thirty cases cover malformed declarations, types,
+expressions, statements, and delimited lists, including cascades of up to 26
+diagnostics. The accepted `trivia.wfr` case places line comments and nested
+multiline block comments throughout a valid program; comments never become AST
+nodes, and the dump requires no formatter participation. Every byte prefix of
+the seed's dense regression program is also parsed to prove termination and
+bounded token-stream progress. The complete recovery manifest verifies that its
+ambient region releases all allocations.
+
+Focused recovery snapshots use `parser.txt` rather than `semantic.txt`. The
+record has the same accepted/rejected, severity-count, and location syntax, but
+contains only lexer/parser diagnostics; no semantic pass can obscure the parser
+comparison. Recovered ASTs retain the seed's distinction between an absent
+optional value (`null`) and a present `NodeIdx.none` left by failed expression
+parsing (`none`), including shorthand return bodies.
+
 The seed parser is split into `decls.zig`, `types.zig`, `stmts.zig`, and
 `exprs.zig` behind `parser.zig`; `exprs.zig` owns the only infix-precedence
 table. The Wolframite parser uses the same grammar-level split. Statement
@@ -340,7 +360,10 @@ both the driver and grammar modules:
   function-type parameters, generic arguments, aggregate bodies, and enum
   payload lists recover to their own closing delimiter or EOF. Recovery leaves
   that delimiter for the caller, which performs the ordinary expectation and
-  emits the same trailing diagnostic as the seed when it is absent.
+  emits the same trailing diagnostic as the seed when it is absent. Missing
+  delimiters do not discard partially parsed parameters or force an early
+  declaration exit: the remaining expectations and any function-body recovery
+  still run, preserving both the partial AST and the seed's diagnostic count.
 - **Statement synchronization:** recovery stops at a newline, semicolon,
   closing brace, or EOF and likewise leaves the synchronization token for its
   caller. EOF is a permanent sentinel even after recovery consumes it, so every
@@ -495,3 +518,23 @@ from the full-pipeline corpus above.
 of `main`. The golden covers every precedence family, left/right associativity,
 unary and postfix chains, cast chaining, pipelines, closures, ranges, and
 compound assignment.
+
+### 5.8 Parser recovery and trivia inputs
+
+`tests/parity/parser/recovery/` contains the focused H2–H3 inputs selected by
+`compiler/wfr/parser_recovery_parity.manifest`. Seed-generated `ast.txt` and
+`parser.txt` records live in `tests/parity/parser/expected/<case>/`. These are
+single-module parser checks, independent of semantic analysis and linking.
+
+| Recovery area | Inputs | Levels |
+|---|---|---|
+| Rejected declarations | `extern_bad_shorthand.wfr`, `extern_shorthand_body.wfr`, `interface_decl.wfr`, `impl_block.wfr`, `class_decl.wfr`, `property_block.wfr`, `struct_inheritance.wfr` | H2–H3 |
+| Function and type recovery | `fn_type_missing_arrow.wfr`, `bare_fn_type.wfr`, `missing_param_list.wfr`, `missing_return_type.wfr`, `missing_shorthand_body.wfr`, `generic_params_missing_close.wfr`, `impl_type.wfr`, `impl_pointer.wfr` | H2–H3 |
+| Generic and index delimiters | `empty_brackets.wfr`, `generic_close_mismatch.wfr`, `generic_eof.wfr` | H2–H3 |
+| Propagation and cast restrictions | `double_question.wfr`, `question_field_type.wfr`, `question_fn_return_type.wfr`, `question_let_type.wfr`, `question_return_type.wfr`, `as_let_type.wfr`, `as_param_type.wfr` | H2–H3 |
+| Statement and expression recovery | `array_recovery.wfr`, `call_recovery.wfr`, `match_recovery.wfr`, `statement_recovery.wfr`, `unsafe_value.wfr` | H2–H3 |
+| Comment/trivia independence | `trivia.wfr` (accepted) | H2–H3 |
+
+The dense-prefix termination input is embedded in `parser_parity.wfr` and mirrors
+the seed parser's no-crash regression source. It is a termination/progress check,
+not a snapshot case.
