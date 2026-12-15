@@ -1,0 +1,14 @@
+wfr-ast-corpus 1
+module extern_main.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=10..14 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=20..23 text="i32"
+        .is_extern true
+        .body none

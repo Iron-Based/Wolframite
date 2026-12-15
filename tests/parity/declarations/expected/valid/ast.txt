@@ -1,0 +1,245 @@
+wfr-ast-corpus 1
+module valid.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=7..11 text="math"
+        .alias null
+    [1]
+      import_decl
+        .path
+          [0]
+            identifier source=0 span=19..21 text="os"
+          [1]
+            identifier source=0 span=23..27 text="path"
+        .alias source=0 span=31..32 text="p"
+    [2]
+      struct_decl
+        .name source=0 span=41..45 text="Pair"
+        .generic_params
+          [0]
+            identifier source=0 span=46..47 text="T"
+          [1]
+            identifier source=0 span=49..50 text="U"
+        .fields
+          [0]
+            field
+              .name source=0 span=58..63 text="first"
+              .ty plain
+                payload
+                  identifier source=0 span=65..66 text="T"
+          [1]
+            field
+              .name source=0 span=71..77 text="second"
+              .ty plain
+                payload
+                  identifier source=0 span=79..80 text="U"
+          [2]
+            field
+              .name source=0 span=85..93 text="callback"
+              .ty plain
+                payload
+                  fn_type
+                    .params
+                      [0]
+                        identifier source=0 span=98..101 text="i32"
+                      [1]
+                        identifier source=0 span=103..106 text="i32"
+                    .return_type
+                      identifier source=0 span=111..114 text="i32"
+          [3]
+            field
+              .name source=0 span=119..125 text="shared"
+              .ty reference
+                payload
+                  generic_app
+                    .base
+                      identifier source=0 span=128..134 text="Result"
+                    .args
+                      [0]
+                        identifier source=0 span=135..138 text="i32"
+                      [1]
+                        identifier source=0 span=140..146 text="String"
+          [4]
+            field
+              .name source=0 span=152..161 text="exclusive"
+              .ty mut_reference
+                payload
+                  generic_app
+                    .base
+                      identifier source=0 span=168..172 text="Pair"
+                    .args
+                      [0]
+                        identifier source=0 span=173..176 text="i32"
+                      [1]
+                        identifier source=0 span=178..181 text="f64"
+          [5]
+            field
+              .name source=0 span=187..193 text="values"
+              .ty plain
+                payload
+                  array_type
+                    .size
+                      int_literal 4
+                    .elem
+                      identifier source=0 span=198..201 text="i32"
+          [6]
+            field
+              .name source=0 span=206..211 text="slice"
+              .ty plain
+                payload
+                  array_type
+                    .size none
+                    .elem
+                      identifier source=0 span=215..217 text="u8"
+    [3]
+      enum_decl
+        .name source=0 span=226..231 text="Maybe"
+        .generic_params
+          [0]
+            identifier source=0 span=232..233 text="T"
+        .variants
+          [0]
+            enum_variant
+              .name source=0 span=241..245 text="Some"
+              .fields
+                [0]
+                  identifier source=0 span=246..247 text="T"
+          [1]
+            enum_variant
+              .name source=0 span=253..263 text="PairResult"
+              .fields
+                [0]
+                  generic_app
+                    .base
+                      identifier source=0 span=264..270 text="Result"
+                    .args
+                      [0]
+                        identifier source=0 span=271..274 text="i32"
+                      [1]
+                        identifier source=0 span=276..282 text="String"
+          [2]
+            enum_variant
+              .name source=0 span=289..293 text="None"
+              .fields []
+    [4]
+      fn_decl
+        .name source=0 span=307..325 text="wfr_std_string_len"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=326..331 text="value"
+              .ty
+                identifier source=0 span=333..339 text="String"
+        .return_type
+          identifier source=0 span=344..347 text="i64"
+        .is_extern true
+        .body none
+    [5]
+      fn_decl
+        .name source=0 span=352..360 text="identity"
+        .generic_params
+          [0]
+            identifier source=0 span=361..362 text="T"
+        .params
+          [0]
+            param
+              .name source=0 span=364..369 text="value"
+              .ty
+                identifier source=0 span=371..372 text="T"
+        .return_type
+          identifier source=0 span=377..378 text="T"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              identifier source=0 span=381..386 text="value"
+    [6]
+      fn_decl
+        .name source=0 span=390..395 text="empty"
+        .generic_params []
+        .params []
+        .return_type null
+        .is_extern false
+        .body
+          block
+            .stmts []
+    [7]
+      fn_decl
+        .name source=0 span=404..410 text="answer"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=416..419 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              int_literal 42
+    [8]
+      test_decl
+        .name source=0 span=431..438 text="\"empty\""
+        .body
+          block
+            .stmts []
+    [9]
+      test_decl
+        .name null
+        .body
+          block
+            .stmts []
+    [10]
+      let_stmt
+        .mutable false
+        .name source=0 span=455..461 text="global"
+        .ty
+          identifier source=0 span=463..466 text="i32"
+        .init_expr
+          int_literal 42
+module math.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..11 text="identity"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=12..17 text="value"
+              .ty
+                identifier source=0 span=19..22 text="i32"
+        .return_type
+          identifier source=0 span=27..30 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              identifier source=0 span=33..38 text="value"
+module os/path.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=3..11 text="identity"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=12..17 text="value"
+              .ty
+                identifier source=0 span=19..22 text="i32"
+        .return_type
+          identifier source=0 span=27..30 text="i32"
+        .is_extern false
+        .body
+          return_stmt
+            .value
+              identifier source=0 span=33..38 text="value"

@@ -1,0 +1,41 @@
+// Single module driver for the recursive-descent parser. Grammar-level modules
+// never advance after a failed declaration: this loop consumes one token before
+// retrying, which guarantees progress while preserving declaration boundaries.
+
+import ast
+import parser_core
+import parser_decls
+import token
+import lib::list
+
+fn parse_module(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
+    if !parser_core.tokenize(parser) { return false }
+    mut declarations = ast.empty_nodes()
+
+    while !parser_core.check(&parser.*, token.eof_tag()) {
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.eof_tag()) { break }
+
+        mut declaration = ast.none()
+        if parser_decls.parse_decl(parser, &mut declaration) {
+            if !parser_core.append_node(&mut declarations, declaration) {
+                parser_core.error_here(parser, "OutOfMemory", "could not append module declaration")
+                return false
+            }
+        } else {
+            { let _ = parser_core.advance(parser) }
+        }
+        { parser_core.skip_separators(parser) }
+    }
+
+    let eof = parser_core.peek(&parser.*)
+    mut node = parser_core.node_for(ast.module_kind(), eof)
+    { ast.list_to_node(&mut node, 0, declarations) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn write_module(parser: &parser_core.Parser, module: ast.NodeIdx, out: &mut list.List[u8]) -> bool {
+    let nodes = parser_core.nodes_of(parser)
+    let written = { ast.write_module(&nodes, parser.source, module, out) }
+    return match written { Ok(_) => true, Err(_) => false }
+}

@@ -11,6 +11,7 @@
 import ast
 import lexer
 import token
+import parser
 import lib::diagnostics
 import lib::fs
 import lib::intern

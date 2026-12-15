@@ -1,0 +1,29 @@
+import math
+import os::path as p
+
+struct Pair[T, U] {
+    first: T
+    second: U
+    callback: fn(i32, i32) -> i32
+    shared: &Result[i32, String]
+    exclusive: &mut Pair[i32, f64]
+    values: [4]i32
+    slice: []u8
+}
+
+enum Maybe[T] {
+    Some(T)
+    PairResult(Result[i32, String])
+    None
+}
+
+extern fn wfr_std_string_len(value: String) -> i64
+
+fn identity[T](value: T) -> T = value
+fn empty() {}
+fn answer() -> i32 = 42
+
+test "empty" {}
+test {}
+
+let global: i32 = 42

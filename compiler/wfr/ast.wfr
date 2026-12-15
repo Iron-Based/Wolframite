@@ -39,6 +39,9 @@ enum BinaryOp {
 
 enum UnaryOp { Neg, Not, BitNot, Ref, MutRef }
 
+fn ref_op() -> UnaryOp { return Ref }
+fn mut_ref_op() -> UnaryOp { return MutRef }
+
 enum NodeKind {
     IntLiteral,
     FloatLiteral,
@@ -96,6 +99,30 @@ enum NodeKind {
     MatchArm,
     StructInitField,
 }
+
+fn int_literal_kind() -> NodeKind { return IntLiteral }
+fn identifier_kind() -> NodeKind { return Identifier }
+fn unary_operation_kind() -> NodeKind { return UnaryOperation }
+fn deref_kind() -> NodeKind { return Deref }
+fn field_access_kind() -> NodeKind { return FieldAccess }
+fn index_access_kind() -> NodeKind { return IndexAccess }
+fn array_type_kind() -> NodeKind { return ArrayType }
+fn generic_app_kind() -> NodeKind { return GenericApp }
+fn paren_expr_kind() -> NodeKind { return ParenExpr }
+fn fn_type_kind() -> NodeKind { return FnType }
+fn let_stmt_kind() -> NodeKind { return LetStmt }
+fn return_stmt_kind() -> NodeKind { return ReturnStmt }
+fn fn_decl_kind() -> NodeKind { return FnDecl }
+fn test_decl_kind() -> NodeKind { return TestDecl }
+fn struct_decl_kind() -> NodeKind { return StructDecl }
+fn enum_decl_kind() -> NodeKind { return EnumDecl }
+fn import_decl_kind() -> NodeKind { return ImportDecl }
+fn block_kind() -> NodeKind { return Block }
+fn module_kind() -> NodeKind { return Module }
+fn param_kind() -> NodeKind { return Param }
+fn field_kind() -> NodeKind { return Field }
+fn enum_variant_kind() -> NodeKind { return EnumVariant }
+fn null_literal_kind() -> NodeKind { return NullLiteral }
 
 struct Node {
     kind: u8,

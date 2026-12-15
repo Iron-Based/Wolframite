@@ -31,8 +31,9 @@ parallel port tree.
   - `main.wfr` — the driver entry (reads the entry source, follows imports,
     runs the passes, drives the backend boundary and linking).
   - pass modules as sibling files: `token.wfr`/`lexer.wfr`, `ast.wfr` plus
-    the parser split (`parser.wfr` driver, `parser_decls.wfr`,
-    `parser_types.wfr`, `parser_stmts.wfr`, `parser_exprs.wfr`),
+    the parser split (`parser.wfr` driver, `parser_core.wfr` shared state,
+    `parser_decls.wfr`, `parser_types.wfr`, `parser_stmts.wfr`,
+    `parser_exprs.wfr`),
     `module_graph.wfr`, `types.wfr`, `resolve.wfr`, `scope.wfr`,
     `check_*.wfr`, `generics.wfr`, `definite_init.wfr`, `move_check.wfr`,
     `comptime_eval.wfr`, `lower*.wfr`, `emit_ir.wfr`, and the backend/linker
@@ -75,7 +76,7 @@ map. Rows marked *seed-only* stay in Zig by decision.
 | `lexer/token.zig` | `token.wfr` | packed span `{start, len, line, col}`; payload as a tagged enum; one keyword-lookup function (ordered `string_eq`, no map) |
 | `lexer/lexer.zig` | `lexer.wfr` | byte-oriented scanning; one `Diagnostic` model from the first pass |
 | `parser/ast.zig` | `ast.wfr` | `NodeKind` tags and packed spans on every node; checked u32 handles; flat scalar payloads and region-owned child lists; canonical dump uses an explicit traversal stack (ledger row 5) |
-| `parser/parser.zig` | `parser.wfr` + `parser_decls.wfr`, `parser_types.wfr`, `parser_stmts.wfr`, `parser_exprs.wfr` | one recursive-descent driver; precedence table in exactly one place; one recovery policy (sync-token sets) |
+| `parser/parser.zig`, `parser/decls.zig`, `parser/types.zig` | `parser.wfr` + `parser_core.wfr`, `parser_decls.wfr`, `parser_types.wfr`, `parser_stmts.wfr`, `parser_exprs.wfr` | one recursive-descent driver; precedence table in exactly one place; one recovery policy (sync-token sets) |
 | `semantic/module_graph.zig` | `module_graph.wfr` | import graph, load order, one-load-per-normalized-path |
 | `semantic/resolve.zig`, `semantic/scope.zig` | `resolve.wfr`, `scope.wfr` | decl resolution, shadowing, compiler-implicit `Option`/`Result` |
 | `semantic/types.zig` | `types.wfr` | type representation; u32-index newtype handles |
@@ -141,7 +142,7 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 |---|---|---|---|---|
 | 1 | `semantic/typecheck.zig` monolith (8,737 lines) | Four independent passes over a shared checker context: expression typing; call + ABI checking; match/pattern + exhaustiveness; cast matrix. wfc mirrors them as sibling `check_*.wfr` modules | `compiler/semantic/check/` | open |
 | 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | open |
-| 3 | `parser/parser.zig` single file (2,834 lines) | Parser split by grammar level — `decls`, `types`, `stmts`, `exprs` beside the one recursive-descent driver; precedence table in exactly one place; one recovery policy | `compiler/parser/` submodules | open |
+| 3 | `parser/parser.zig` single file (2,834 lines) | Parser split by grammar level — `decls`, `types`, `stmts`, `exprs` beside the one recursive-descent driver; precedence table in exactly one place; one recovery policy | `compiler/parser/` submodules | in progress |
 | 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open |
 | 5 | Enum-backed handle pools (`@backingInt`/`@fromBackingInt` idioms) | Plain u32-index newtype structs with checked constructors | `types`/symbols on both sides | open |
 | 6 | Anonymous struct namespaces for helper fns | Module-level free functions or closures | throughout | open |
@@ -286,6 +287,49 @@ aggregate expressions cannot exhaust the host call stack. Reconstruction also
 uses per-node-family frames, and the corpus check verifies that its ambient
 region releases all allocations.
 
+The native declaration/type parser's dedicated H2/H3 check is run from the
+repository root:
+
+```text
+zig build ore -- test compiler/wfr/parser_decl_parity.wfr
+```
+
+`compiler/wfr/parser_decl_parity.manifest` selects ten module sections from
+`tests/parity/declarations/`: the main valid declaration/type program, its two
+imports, and seven malformed declarations. Every native AST dump and
+`semantic.txt` record matches the seed-generated expected bytes exactly. The
+valid input covers named and aliased imports, generic functions and aggregates,
+extern signatures, empty function/test bodies, shorthand bodies, module
+bindings, references, arrays/slices, nested generic arguments, and function
+types. The negative inputs pin extern-body/generic/main rejection, methods in
+structs, a missing function body, propagation in a type, and a missing field
+colon. The full manifest check also verifies that its ambient region releases
+all allocations. Statement and expression bodies outside this declaration-level
+slice are not claimed by this check.
+
+Parser recovery has one policy, implemented in `parser_core.wfr` and used by
+both the driver and grammar modules:
+
+- **Module synchronization:** after a failed declaration, the single driver in
+  `parser.wfr` consumes one token before retrying. Grammar modules never perform
+  this advance themselves, so every failure makes progress without skipping an
+  additional token on success paths.
+- **Delimiter synchronization:** generic parameters, function parameters,
+  function-type parameters, generic arguments, aggregate bodies, and enum
+  payload lists recover to their own closing delimiter or EOF. Recovery leaves
+  that delimiter for the caller, which performs the ordinary expectation and
+  emits the same trailing diagnostic as the seed when it is absent.
+- **Statement synchronization:** recovery stops at a newline, semicolon,
+  closing brace, or EOF and likewise leaves the synchronization token for its
+  caller. EOF is a permanent sentinel even after recovery consumes it, so every
+  loop terminates.
+
+Parser-owned token, node, and diagnostic buffers use flat scalar descriptors in
+`parser_core.Parser`; typed accessors reconstruct `List` views only for local
+operations. Handles and type-representation payloads are also scalar `u32`
+values. This keeps all persistent parser state region-owned without depending
+on nested-aggregate field assignment.
+
 ### 4.2 Explicit baseline divergences
 
 The following current behaviors are recorded, not hidden by the green harness:
@@ -402,3 +446,21 @@ deterministically. `non_exhaustive_match.wfr` is deliberately an accepted H1–H
 case: exhaustiveness failure is a runtime trap in the current seed, not a
 compile-time rejection. `import_cycle_other.wfr` is support, not a separate
 corpus entry.
+
+### 5.6 Declaration/type parser inputs
+
+`tests/parity/declarations/` is the focused native-parser corpus checked by
+`compiler/wfr/parser_decl_parity.wfr`; its seed-generated AST and diagnostic
+records live in `expected/<case>/`. These inputs use H2–H3 only and are separate
+from the full-pipeline corpus above.
+
+| Input | Levels | Notes |
+|---|---|---|
+| `valid.wfr` | H2–H3 | all declaration forms and supported type constructors; imports `math.wfr` and `os/path.wfr`, whose canonical AST sections are checked independently |
+| `extern_main.wfr` | H2–H3 | extern `main` rejection |
+| `extern_body.wfr` | H2–H3 | extern body rejection |
+| `extern_generic.wfr` | H2–H3 | extern generic-parameter rejection |
+| `struct_method.wfr` | H2–H3 | method-in-struct recovery and following-brace diagnostic |
+| `missing_body.wfr` | H2–H3 | EOF at a required function body |
+| `type_question.wfr` | H2–H3 | postfix propagation rejected in a parameter type |
+| `bad_field.wfr` | H2–H3 | missing field colon and aggregate recovery |

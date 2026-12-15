@@ -1,0 +1,10 @@
+wfr-ast-corpus 1
+module bad_field.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      struct_decl
+        .name source=0 span=7..8 text="S"
+        .generic_params []
+        .fields []

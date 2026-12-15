@@ -1,0 +1,5 @@
+wfr-ast-corpus 1
+module missing_body.wfr
+wfr-ast 1
+module
+  .decls []

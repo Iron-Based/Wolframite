@@ -1,0 +1,241 @@
+// Native declaration/type parser parity against seed-generated H2/H3 records.
+
+import ast
+import parser
+import parser_core
+import lib::diagnostics
+import lib::fs
+import lib::list
+import lib::mem
+import lib::string_builder
+import lib::text
+
+fn eq_byte(a: u8, b: u8) -> bool {
+    return text.eq_u8(a, b)
+}
+
+fn append_text(out: &mut list.List[u8], value: String) -> bool {
+    let result = { string_builder.append(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_number(out: &mut list.List[u8], value: u64) -> bool {
+    let result = { string_builder.append_u64(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn snapshot_section(snapshot: String, header: String, out: &mut String) -> bool {
+    let found = text.index_of(snapshot, header, eq_byte)
+    mut start: usize = 0
+    match found {
+        Some(index) => { start = index },
+        None => { return false },
+    }
+    let content_start = start + header.len as usize
+    let remaining = snapshot[content_start..snapshot.len as usize]
+    let next = text.index_of(remaining, "\nmodule ", eq_byte)
+    mut finish = snapshot.len as usize
+    match next {
+        Some(index) => { finish = content_start + index + 1 as usize },
+        None => {},
+    }
+    out.* = snapshot[start..finish]
+    return true
+}
+
+fn write_semantics(parser: &parser_core.Parser, module_name: String, out: &mut list.List[u8]) -> bool {
+    let diagnostics_out = parser_core.diagnostics_of(parser)
+    mut errors: u64 = 0
+    mut warnings: u64 = 0
+    mut notes: u64 = 0
+    mut infos: u64 = 0
+    mut i: usize = 0
+    while i < diagnostics_out.len {
+        let item = list.get(&diagnostics_out, i)
+        if item.severity == 0 { errors += 1 }
+        if item.severity == 1 { warnings += 1 }
+        if item.severity == 2 { notes += 1 }
+        if item.severity == 3 { infos += 1 }
+        i += 1 as usize
+    }
+    if !append_text(out, if errors == 0 { "accepted errors=" } else { "rejected errors=" }) { return false }
+    if !append_number(out, errors) { return false }
+    if !append_text(out, " warnings=") { return false }
+    if !append_number(out, warnings) { return false }
+    if !append_text(out, " notes=") { return false }
+    if !append_number(out, notes) { return false }
+    if !append_text(out, " infos=") { return false }
+    if !append_number(out, infos) { return false }
+    if !append_text(out, "\n") { return false }
+
+    i = 0
+    while i < diagnostics_out.len {
+        let item = list.get(&diagnostics_out, i)
+        let severity = if item.severity == 0 { "error" } else if item.severity == 1 { "warning" } else if item.severity == 2 { "note" } else { "info" }
+        let phase = if item.phase == 0 { "lexer" } else if item.phase == 1 { "parser" } else if item.phase == 2 { "semantic" } else { "codegen" }
+        if !append_text(out, severity + " " + phase + " " + module_name + ":") { return false }
+        if !append_number(out, item.span_line as u64) { return false }
+        if !append_text(out, ":") { return false }
+        if !append_number(out, item.span_col as u64) { return false }
+        if !append_text(out, "\n") { return false }
+        i += 1 as usize
+    }
+    return true
+}
+
+fn check_case(source_path: String, snapshot_dir: String, module_name: String) -> bool {
+    mut source: []u8 = mem.raw_slice[u8](0, 0)
+    let source_read = { fs.slurp_file(source_path, &mut source) }
+    if match source_read { Ok(_) => false, Err(_) => true } {
+        print("parser decl parity: cannot read " + source_path)
+        return false
+    }
+    let ast_path = snapshot_dir + "/ast.txt"
+    mut expected_ast: []u8 = mem.raw_slice[u8](0, 0)
+    let ast_read = { fs.slurp_file(ast_path, &mut expected_ast) }
+    if match ast_read { Ok(_) => false, Err(_) => true } {
+        print("parser decl parity: cannot read " + ast_path)
+        return false
+    }
+    let semantic_path = snapshot_dir + "/semantic.txt"
+    mut expected_semantic: []u8 = mem.raw_slice[u8](0, 0)
+    let semantic_read = { fs.slurp_file(semantic_path, &mut expected_semantic) }
+    if match semantic_read { Ok(_) => false, Err(_) => true } {
+        print("parser decl parity: cannot read " + semantic_path)
+        return false
+    }
+
+    mut header_buffer = string_builder.new()
+    if !append_text(&mut header_buffer, "module " + module_name + "\n") { return false }
+    let header = mem.raw_slice[u8](header_buffer.data, header_buffer.len)
+    mut expected_section: String = ""
+    if !snapshot_section(expected_ast, header, &mut expected_section) {
+        print("parser decl parity: missing AST section for " + module_name)
+        return false
+    }
+
+    mut state = parser_core.Parser{
+        .source = source,
+        .tokens_data = 0,
+        .tokens_len = 0,
+        .tokens_capacity = 0,
+        .nodes_data = 0,
+        .nodes_len = 0,
+        .nodes_capacity = 0,
+        .diagnostics_data = 0,
+        .diagnostics_len = 0,
+        .diagnostics_capacity = 0,
+        .pos = 0 as usize,
+        .source_id = 0,
+        .in_type_ref = false,
+        .in_cast_target = false,
+    }
+    { parser_core.init(&mut state) }
+    mut module = ast.none()
+    let parsed = { parser.parse_module(&mut state, &mut module) }
+    if !parsed {
+        print("parser decl parity: parser aborted for " + source_path)
+        mut aborted_semantics = string_builder.new()
+        { let _ = write_semantics(&state, module_name, &mut aborted_semantics) }
+        print(mem.raw_slice[u8](aborted_semantics.data, aborted_semantics.len))
+        let diagnostics_out = parser_core.diagnostics_of(&state)
+        mut diagnostic_index: usize = 0
+        while diagnostic_index < diagnostics_out.len {
+            let item = list.get(&diagnostics_out, diagnostic_index)
+            mut message: String = ""
+            { diagnostics.message_text(&item, &mut message) }
+            print(message)
+            diagnostic_index += 1 as usize
+        }
+        return false
+    }
+    mut actual_ast = string_builder.new()
+    let header_written = { append_text(&mut actual_ast, header) }
+    if !header_written { return false }
+    let ast_written = { parser.write_module(&state, module, &mut actual_ast) }
+    if !ast_written { return false }
+    let actual_ast_bytes = mem.raw_slice[u8](actual_ast.data, actual_ast.len)
+    if !string_eq(actual_ast_bytes, expected_section) {
+        print("parser decl parity: AST mismatch in " + source_path)
+        print("parser decl parity: expected section:")
+        print(expected_section)
+        print("parser decl parity: actual section:")
+        print(actual_ast_bytes)
+        return false
+    }
+
+    mut actual_semantic = string_builder.new()
+    if !write_semantics(&state, module_name, &mut actual_semantic) { return false }
+    let actual_semantic_bytes = mem.raw_slice[u8](actual_semantic.data, actual_semantic.len)
+    if !string_eq(actual_semantic_bytes, expected_semantic) {
+        print("parser decl parity: diagnostic mismatch in " + source_path)
+        print("parser decl parity: expected diagnostics:")
+        print(expected_semantic)
+        print("parser decl parity: actual diagnostics:")
+        print(actual_semantic_bytes)
+        return false
+    }
+    return true
+}
+
+fn focus_case(case: String) {
+    focus_case_at("tests/parity/declarations/" + case + ".wfr", "tests/parity/declarations/expected/" + case, case + ".wfr")
+}
+
+fn focus_case_at(source_path: String, snapshot_dir: String, module_name: String) {
+    region work {
+        assert(check_case(source_path, snapshot_dir, module_name))
+    }
+}
+
+test "declaration and type AST parity" {
+    focus_case("valid")
+    focus_case_at("tests/parity/declarations/math.wfr", "tests/parity/declarations/expected/valid", "math.wfr")
+    focus_case_at("tests/parity/declarations/os/path.wfr", "tests/parity/declarations/expected/valid", "os/path.wfr")
+}
+
+test "malformed declarations match diagnostic counts and locations" {
+    focus_case("extern_main")
+    focus_case("extern_body")
+    focus_case("extern_generic")
+    focus_case("struct_method")
+    focus_case("missing_body")
+    focus_case("type_question")
+    focus_case("bad_field")
+}
+
+test "declaration parity corpus releases all region allocations" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut manifest: []u8 = mem.raw_slice[u8](0, 0)
+        let manifest_read = { fs.slurp_file("compiler/wfr/parser_decl_parity.manifest", &mut manifest) }
+        assert(match manifest_read { Ok(_) => true, Err(_) => false })
+        let manifest_len = manifest.len as usize
+        mut cursor: usize = 0
+        mut count: usize = 0
+        while cursor < manifest_len {
+            let line_start = cursor
+            while cursor < manifest_len && manifest[cursor] != '\n' { cursor += 1 as usize }
+            mut line_end = cursor
+            if line_end > line_start && manifest[line_end - 1 as usize] == '\r' { line_end -= 1 as usize }
+            if cursor < manifest_len { cursor += 1 as usize }
+            if line_end == line_start { continue }
+
+            mut first_separator = line_start
+            while first_separator < line_end && manifest[first_separator] != '|' { first_separator += 1 as usize }
+            assert(first_separator < line_end)
+            mut second_separator = first_separator + 1 as usize
+            while second_separator < line_end && manifest[second_separator] != '|' { second_separator += 1 as usize }
+            assert(second_separator < line_end)
+
+            let source_path = manifest[line_start..first_separator]
+            let snapshot_dir = manifest[(first_separator + 1 as usize)..second_separator]
+            let module_name = manifest[(second_separator + 1 as usize)..line_end]
+            assert(check_case(source_path, snapshot_dir, module_name))
+            count += 1 as usize
+        }
+        assert(count == 10)
+        print("parser decl parity: 10 AST and diagnostic sections passed")
+    }
+    assert(mem.allocation_count() == baseline)
+}

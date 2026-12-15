@@ -1,0 +1,10 @@
+tests/parity/declarations/valid.wfr|tests/parity/declarations/expected/valid|valid.wfr
+tests/parity/declarations/math.wfr|tests/parity/declarations/expected/valid|math.wfr
+tests/parity/declarations/os/path.wfr|tests/parity/declarations/expected/valid|os/path.wfr
+tests/parity/declarations/extern_main.wfr|tests/parity/declarations/expected/extern_main|extern_main.wfr
+tests/parity/declarations/extern_body.wfr|tests/parity/declarations/expected/extern_body|extern_body.wfr
+tests/parity/declarations/extern_generic.wfr|tests/parity/declarations/expected/extern_generic|extern_generic.wfr
+tests/parity/declarations/struct_method.wfr|tests/parity/declarations/expected/struct_method|struct_method.wfr
+tests/parity/declarations/missing_body.wfr|tests/parity/declarations/expected/missing_body|missing_body.wfr
+tests/parity/declarations/type_question.wfr|tests/parity/declarations/expected/type_question|type_question.wfr
+tests/parity/declarations/bad_field.wfr|tests/parity/declarations/expected/bad_field|bad_field.wfr

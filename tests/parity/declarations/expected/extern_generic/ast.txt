@@ -1,0 +1,21 @@
+wfr-ast-corpus 1
+module extern_generic.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=10..18 text="identity"
+        .generic_params
+          [0]
+            identifier source=0 span=19..20 text="T"
+        .params
+          [0]
+            param
+              .name source=0 span=22..27 text="value"
+              .ty
+                identifier source=0 span=29..30 text="T"
+        .return_type
+          identifier source=0 span=35..36 text="T"
+        .is_extern true
+        .body none

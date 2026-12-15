@@ -1,0 +1,419 @@
+// Declaration-level recursive descent: functions, externs, structs, enums,
+// tests, imports, and module bindings. Delimited-list failures synchronize on
+// the list's closing token; module progress is owned by parser.wfr.
+
+import ast
+import parser_core
+import parser_types
+import token
+import lib::list
+
+fn parse_generic_params(parser: &mut parser_core.Parser, out: &mut list.List[ast.NodeIdx]) -> bool {
+    out.* = ast.empty_nodes()
+    if !parser_core.check(&parser.*, token.lbracket_tag()) { return true }
+    mut open = parser_core.eof_token()
+    if !parser_core.expect(parser, token.lbracket_tag(), &mut open) { return false }
+
+    while true {
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.rbracket_tag()) { break }
+        if out.len > 0 {
+            mut comma = open
+            if !parser_core.expect(parser, token.comma_tag(), &mut comma) { break }
+            { parser_core.skip_separators(parser) }
+        }
+        mut name = open
+        if !parser_core.expect(parser, token.identifier_tag(), &mut name) {
+            parser_core.recover_to(parser, token.rbracket_tag())
+            break
+        }
+        mut node = parser_core.node_for(ast.identifier_kind(), name)
+        { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, name)) }
+        mut child = ast.none()
+        if !parser_core.emit(parser, unsafe { (&node) as usize }, &mut child) { return false }
+        if !parser_core.append_node(out, child) {
+            parser_core.error_here(parser, "OutOfMemory", "could not append generic parameter")
+            return false
+        }
+        { parser_core.skip_separators(parser) }
+    }
+    mut close = open
+    return parser_core.expect(parser, token.rbracket_tag(), &mut close)
+}
+
+fn parse_param_list(parser: &mut parser_core.Parser, out: &mut list.List[ast.NodeIdx]) -> bool {
+    out.* = ast.empty_nodes()
+    mut open = parser_core.eof_token()
+    if !parser_core.expect(parser, token.lparen_tag(), &mut open) { return false }
+    let saved_type_ref = parser.in_type_ref
+    parser.in_type_ref = true
+
+    while true {
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.rparen_tag()) { break }
+        if out.len > 0 {
+            mut comma = open
+            if !parser_core.expect(parser, token.comma_tag(), &mut comma) {
+                parser.in_type_ref = saved_type_ref
+                return false
+            }
+            { parser_core.skip_separators(parser) }
+            if parser_core.check(&parser.*, token.rparen_tag()) { break }
+        }
+        mut name = open
+        if !parser_core.expect(parser, token.identifier_tag(), &mut name) {
+            parser_core.recover_to(parser, token.rparen_tag())
+            break
+        }
+        mut colon = open
+        { let _ = parser_core.expect(parser, token.colon_tag(), &mut colon) }
+        mut ty = ast.none()
+        { let _ = parser_types.parse_type_expr(parser, 0, &mut ty) }
+
+        mut node = parser_core.node_for(ast.param_kind(), name)
+        { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, name)) }
+        { ast.child_to_node(&mut node, 0, ty) }
+        mut param = ast.none()
+        if !parser_core.emit(parser, unsafe { (&node) as usize }, &mut param) {
+            parser.in_type_ref = saved_type_ref
+            return false
+        }
+        if !parser_core.append_node(out, param) {
+            parser_core.error_here(parser, "OutOfMemory", "could not append parameter")
+            parser.in_type_ref = saved_type_ref
+            return false
+        }
+        { parser_core.skip_separators(parser) }
+    }
+    mut close = open
+    let ok = parser_core.expect(parser, token.rparen_tag(), &mut close)
+    parser.in_type_ref = saved_type_ref
+    return ok
+}
+
+fn parse_fn_decl(parser: &mut parser_core.Parser, is_extern: bool, out: &mut ast.NodeIdx) -> bool {
+    mut name = parser_core.eof_token()
+    let name_ok = { parser_core.expect(parser, token.identifier_tag(), &mut name) }
+    if !name_ok { return false }
+
+    mut generic_params = ast.empty_nodes()
+    let generic_ok = { parse_generic_params(parser, &mut generic_params) }
+    if !generic_ok { generic_params = ast.empty_nodes() }
+    if is_extern && generic_params.len > 0 {
+        parser_core.error_at(parser, name, "ExternGeneric", "extern function '" + token.lexeme(&name, parser.source) + "' cannot have generic parameters")
+    }
+    if is_extern && string_eq(token.lexeme(&name, parser.source), "main") {
+        parser_core.error_at(parser, name, "ExternMain", "'main' cannot be an extern function")
+    }
+
+    mut params = ast.empty_nodes()
+    if !parse_param_list(parser, &mut params) { return false }
+    mut return_type = ast.none()
+    { parser_core.skip_separators(parser) }
+    mut arrow = name
+    if parser_core.expect_peek(parser, token.arrow_tag(), &mut arrow) {
+        { parser_core.skip_separators(parser) }
+        if !parser_types.parse_type(parser, &mut return_type) { return false }
+        { parser_core.skip_separators(parser) }
+    }
+    { parser_core.skip_separators(parser) }
+
+    mut body = ast.none()
+    if is_extern {
+        if parser_core.check(&parser.*, token.lbrace_tag()) {
+            parser_core.error_here(parser, "ExternBody", "extern function '" + token.lexeme(&name, parser.source) + "' cannot have a body")
+            { let _ = parser_core.parse_block(parser, &mut body) }
+            return false
+        }
+        if parser_core.check(&parser.*, token.eq_tag()) {
+            parser_core.error_here(parser, "ExternBody", "extern function '" + token.lexeme(&name, parser.source) + "' cannot have a body")
+            { let _ = parser_core.advance(parser) }
+            parser_core.recover_statement(parser)
+            return false
+        }
+        body = ast.none()
+    } else if parser_core.check(&parser.*, token.lbrace_tag()) {
+        if !parser_core.parse_block(parser, &mut body) { return false }
+    } else if parser_core.check(&parser.*, token.eq_tag()) {
+        { let _ = parser_core.advance(parser) }
+        mut expr = ast.none()
+        if !parser_types.parse_type_expr(parser, 0, &mut expr) { return false }
+        mut return_node = parser_core.node_for(ast.return_stmt_kind(), name)
+        { ast.child_to_node(&mut return_node, 0, expr) }
+        if !parser_core.emit(parser, unsafe { (&return_node) as usize }, &mut body) { return false }
+    } else {
+        parser_core.error_here(parser, "ExpectedFunctionBody", "expected '{' or '=' for function body")
+        return false
+    }
+
+    mut node = parser_core.node_for(ast.fn_decl_kind(), name)
+    { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, name)) }
+    { ast.list_to_node(&mut node, 0, generic_params) }
+    { ast.list_to_node(&mut node, 1, params) }
+    { ast.child_to_node(&mut node, 0, return_type) }
+    { ast.child_to_node(&mut node, 1, body) }
+    if is_extern { node.flags = node.flags | 1 }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_test_decl(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
+    mut name = parser_core.eof_token()
+    mut has_name = false
+    { parser_core.skip_separators(parser) }
+    if parser_core.check(&parser.*, token.string_literal_tag()) {
+        name = parser_core.advance(parser)
+        has_name = true
+        { parser_core.skip_separators(parser) }
+    }
+    mut body = ast.none()
+    if !parser_core.check(&parser.*, token.lbrace_tag()) {
+        parser_core.error_here(parser, "ExpectedTestBody", "expected '{' for test body")
+        return false
+    }
+    if !parser_core.parse_block(parser, &mut body) { return false }
+
+    mut node = parser_core.node_for(ast.test_decl_kind(), name)
+    if has_name {
+        { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, name)) }
+        node.flags = node.flags | 1
+    }
+    { ast.child_to_node(&mut node, 0, body) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_field(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
+    mut name = parser_core.eof_token()
+    let name_ok = { parser_core.expect_field_name(parser, &mut name) }
+    if !name_ok { return false }
+    mut colon = name
+    if !parser_core.expect(parser, token.colon_tag(), &mut colon) { return false }
+    mut ty = parser_types.TypeRepr{ .kind = 0, .payload = 0 }
+    let type_ok = { parser_types.parse_type_repr(parser, &mut ty) }
+    if !type_ok { return false }
+
+    mut node = parser_core.node_for(ast.field_kind(), name)
+    { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, name)) }
+    node.type_repr = ty.kind
+    { ast.child_to_node(&mut node, 0, ast.index(ty.payload)) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_struct_decl(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
+    mut name = parser_core.eof_token()
+    let name_ok = { parser_core.expect(parser, token.identifier_tag(), &mut name) }
+    if !name_ok { return false }
+    mut generic_params = ast.empty_nodes()
+    let generic_ok = { parse_generic_params(parser, &mut generic_params) }
+    if !generic_ok { generic_params = ast.empty_nodes() }
+    mut open = name
+    if !parser_core.expect(parser, token.lbrace_tag(), &mut open) { return false }
+
+    mut fields = ast.empty_nodes()
+    while true {
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.rbrace_tag()) { break }
+        if parser_core.check(&parser.*, token.fn_kw_tag()) {
+            parser_core.error_here(parser, "StructMethod", "structs hold data only; declare a free function over the type instead")
+            parser_core.recover_to(parser, token.rbrace_tag())
+            break
+        }
+        mut field = ast.none()
+        if !parse_field(parser, &mut field) {
+            parser_core.recover_to(parser, token.rbrace_tag())
+            break
+        }
+        if !parser_core.append_node(&mut fields, field) {
+            parser_core.error_here(parser, "OutOfMemory", "could not append struct field")
+            return false
+        }
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.comma_tag()) { { let _ = parser_core.advance(parser) } }
+    }
+    mut close = open
+    { let _ = parser_core.expect(parser, token.rbrace_tag(), &mut close) }
+
+    mut node = parser_core.node_for(ast.struct_decl_kind(), name)
+    { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, name)) }
+    { ast.list_to_node(&mut node, 0, generic_params) }
+    { ast.list_to_node(&mut node, 1, fields) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_enum_decl(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
+    mut name = parser_core.eof_token()
+    let name_ok = { parser_core.expect(parser, token.identifier_tag(), &mut name) }
+    if !name_ok { return false }
+    mut generic_params = ast.empty_nodes()
+    let generic_ok = { parse_generic_params(parser, &mut generic_params) }
+    if !generic_ok { generic_params = ast.empty_nodes() }
+    mut open = name
+    if !parser_core.expect(parser, token.lbrace_tag(), &mut open) { return false }
+
+    mut variants = ast.empty_nodes()
+    while true {
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.rbrace_tag()) { break }
+        if parser_core.check(&parser.*, token.comma_tag()) {
+            { let _ = parser_core.advance(parser) }
+            { parser_core.skip_separators(parser) }
+            if parser_core.check(&parser.*, token.rbrace_tag()) { break }
+        }
+        mut variant_name = name
+        if !parser_core.expect(parser, token.identifier_tag(), &mut variant_name) {
+            parser_core.recover_to(parser, token.rbrace_tag())
+            break
+        }
+
+        mut fields = ast.empty_nodes()
+        if parser_core.check(&parser.*, token.lparen_tag()) {
+            { let _ = parser_core.advance(parser) }
+            while true {
+                { parser_core.skip_separators(parser) }
+                if parser_core.check(&parser.*, token.rparen_tag()) { break }
+                if fields.len > 0 {
+                    mut comma = name
+                    if !parser_core.expect(parser, token.comma_tag(), &mut comma) { break }
+                    { parser_core.skip_separators(parser) }
+                    if parser_core.check(&parser.*, token.rparen_tag()) { break }
+                }
+                mut field = ast.none()
+                if !parser_types.parse_type_expr(parser, 0, &mut field) { break }
+                if !parser_core.append_node(&mut fields, field) {
+                    parser_core.error_here(parser, "OutOfMemory", "could not append enum payload type")
+                    return false
+                }
+                { parser_core.skip_separators(parser) }
+            }
+            mut close = name
+            { let _ = parser_core.expect(parser, token.rparen_tag(), &mut close) }
+        }
+
+        mut variant_node = parser_core.node_for(ast.enum_variant_kind(), variant_name)
+        { ast.ref_to_node(&mut variant_node, 0, parser_core.make_ref(&parser.*, variant_name)) }
+        { ast.list_to_node(&mut variant_node, 0, fields) }
+        mut variant = ast.none()
+        if !parser_core.emit(parser, unsafe { (&variant_node) as usize }, &mut variant) { return false }
+        if !parser_core.append_node(&mut variants, variant) {
+            parser_core.error_here(parser, "OutOfMemory", "could not append enum variant")
+            return false
+        }
+        { parser_core.skip_separators(parser) }
+        if parser_core.check(&parser.*, token.comma_tag()) { { let _ = parser_core.advance(parser) } }
+    }
+    mut close = open
+    { let _ = parser_core.expect(parser, token.rbrace_tag(), &mut close) }
+
+    mut node = parser_core.node_for(ast.enum_decl_kind(), name)
+    { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, name)) }
+    { ast.list_to_node(&mut node, 0, generic_params) }
+    { ast.list_to_node(&mut node, 1, variants) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_import_decl(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
+    mut path = ast.empty_nodes()
+    mut first = parser_core.eof_token()
+    if !parser_core.expect(parser, token.identifier_tag(), &mut first) { return false }
+
+    mut part = first
+    while true {
+        mut node = parser_core.node_for(ast.identifier_kind(), part)
+        { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, part)) }
+        mut child = ast.none()
+        if !parser_core.emit(parser, unsafe { (&node) as usize }, &mut child) { return false }
+        if !parser_core.append_node(&mut path, child) {
+            parser_core.error_here(parser, "OutOfMemory", "could not append import path")
+            return false
+        }
+        if !parser_core.check(&parser.*, token.colon_tag()) || parser_core.peek_next(&parser.*).tag != token.colon_tag() as u8 { break }
+        { let _ = parser_core.advance(parser) }
+        { let _ = parser_core.advance(parser) }
+        if !parser_core.expect(parser, token.identifier_tag(), &mut part) { break }
+    }
+
+    mut alias = parser_core.eof_token()
+    mut has_alias = false
+    { parser_core.skip_separators(parser) }
+    if parser_core.check(&parser.*, token.as_kw_tag()) {
+        { let _ = parser_core.advance(parser) }
+        if parser_core.expect(parser, token.identifier_tag(), &mut alias) { has_alias = true }
+    }
+    mut node = parser_core.node_for(ast.import_decl_kind(), first)
+    { ast.list_to_node(&mut node, 0, path) }
+    if has_alias {
+        { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, alias)) }
+        node.flags = node.flags | 1
+    }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_module_binding(parser: &mut parser_core.Parser, mutable: bool, out: &mut ast.NodeIdx) -> bool {
+    { let _ = parser_core.advance(parser) }
+    mut name = parser_core.eof_token()
+    let name_ok = { parser_core.expect_name(parser, &mut name) }
+    if !name_ok { return false }
+    mut ty = ast.none()
+    mut init_expr = ast.none()
+    { parser_core.skip_separators(parser) }
+    mut colon = name
+    if parser_core.expect_peek(parser, token.colon_tag(), &mut colon) {
+        mut repr = parser_types.TypeRepr{ .kind = 0, .payload = 0 }
+        let type_ok = { parser_types.parse_type_repr(parser, &mut repr) }
+        if !type_ok { return false }
+        ty = ast.index(repr.payload)
+        if repr.kind != 0 {
+            mut ref_node = parser_core.node_for(ast.unary_operation_kind(), name)
+            ref_node.op = if repr.kind == 1 { ast.ref_op() as u8 } else { ast.mut_ref_op() as u8 }
+            { ast.child_to_node(&mut ref_node, 0, ast.index(repr.payload)) }
+            let ref_emitted = { parser_core.emit(parser, unsafe { (&ref_node) as usize }, &mut ty) }
+            if !ref_emitted { return false }
+        }
+        { parser_core.skip_separators(parser) }
+    }
+    mut eq = name
+    if parser_core.expect_peek(parser, token.eq_tag(), &mut eq) {
+        let init_ok = { parser_types.parse_type_expr(parser, 0, &mut init_expr) }
+        if !init_ok { return false }
+    }
+    mut node = parser_core.node_for(ast.let_stmt_kind(), name)
+    if mutable { node.flags = node.flags | 1 }
+    { ast.ref_to_node(&mut node, 0, parser_core.make_ref(&parser.*, name)) }
+    { ast.child_to_node(&mut node, 0, ty) }
+    { ast.child_to_node(&mut node, 1, init_expr) }
+    return parser_core.emit(parser, unsafe { (&node) as usize }, out)
+}
+
+fn parse_decl(parser: &mut parser_core.Parser, out: &mut ast.NodeIdx) -> bool {
+    let item = parser_core.peek(&parser.*)
+    if item.tag == token.fn_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return parse_fn_decl(parser, false, out)
+    }
+    if item.tag == token.extern_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        mut keyword = item
+        if !parser_core.expect(parser, token.fn_kw_tag(), &mut keyword) { return false }
+        return parse_fn_decl(parser, true, out)
+    }
+    if item.tag == token.struct_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return parse_struct_decl(parser, out)
+    }
+    if item.tag == token.enum_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return parse_enum_decl(parser, out)
+    }
+    if item.tag == token.test_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return parse_test_decl(parser, out)
+    }
+    if item.tag == token.import_kw_tag() as u8 {
+        { let _ = parser_core.advance(parser) }
+        return parse_import_decl(parser, out)
+    }
+    if item.tag == token.let_kw_tag() as u8 { return parse_module_binding(parser, false, out) }
+    if item.tag == token.mut_kw_tag() as u8 { return parse_module_binding(parser, true, out) }
+
+    parser_core.error_at(parser, item, "ExpectedDeclaration", "expected declaration (fn, extern fn, struct, enum, import, comptime, let, mut)")
+    return false
+}

@@ -187,6 +187,15 @@ fn append_lexer_error(
     return append(items, Error, Lexer, code, location, message)
 }
 
+fn append_parser_error(
+    items: &mut list.List[Diagnostic],
+    code: String,
+    location: Span,
+    message: String,
+) -> Result[usize, list.AllocError] {
+    return append(items, Error, Parser, code, location, message)
+}
+
 fn read(items: &list.List[Diagnostic], index: usize, out: &mut Diagnostic) {
     list.read_into(items, index, out)
 }

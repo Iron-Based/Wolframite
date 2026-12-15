@@ -14,30 +14,32 @@ const StringRef = ast.StringRef;
 const BinaryOp = ast.BinaryOp;
 const UnaryOp = ast.UnaryOp;
 
-const Precedence = enum(u8) {
-    none = 0,
-    pipeline,
-    range,
-    assignment,
-    logical_or,
-    logical_and,
-    bitwise_or,
-    bitwise_xor,
-    bitwise_and,
-    equality,
-    comparison,
-    shift,
-    term,
-    factor,
-    prefix,
-    postfix,
-
-    fn toInt(p: Precedence) u8 {
-        return @backingInt(p);
-    }
-};
+const decl_parser = @import("decls.zig");
+const types = @import("types.zig");
 
 pub const Parser = struct {
+    pub const Precedence = enum(u8) {
+        none = 0,
+        pipeline,
+        range,
+        assignment,
+        logical_or,
+        logical_and,
+        bitwise_or,
+        bitwise_xor,
+        bitwise_and,
+        equality,
+        comparison,
+        shift,
+        term,
+        factor,
+        prefix,
+        postfix,
+
+        pub fn toInt(p: Precedence) u8 {
+            return @backingInt(p);
+        }
+    };
     tokens: []const Token,
     pos: usize,
     source: []const u8,
@@ -90,12 +92,12 @@ pub const Parser = struct {
     /// the end is an `eof` too: a routine that consumed the sentinel (or the
     /// error recovery that consumed it) must see `eof` again instead of
     /// indexing out of bounds.
-    fn peek(self: *const Parser) Token {
+    pub fn peek(self: *const Parser) Token {
         if (self.pos >= self.tokens.len) return self.tokens[self.tokens.len - 1];
         return self.tokens[self.pos];
     }
 
-    fn peekNext(self: *const Parser) Token {
+    pub fn peekNext(self: *const Parser) Token {
         if (self.pos + 1 < self.tokens.len) {
             return self.tokens[self.pos + 1];
         }
@@ -118,7 +120,7 @@ pub const Parser = struct {
         return self.tokens[self.tokens.len - 1];
     }
 
-    fn advance(self: *Parser) Token {
+    pub fn advance(self: *Parser) Token {
         const tok = self.peek();
         if (self.pos < self.tokens.len) {
             self.pos += 1;
@@ -126,12 +128,12 @@ pub const Parser = struct {
         return tok;
     }
 
-    fn check(self: *const Parser, tag: TokenTag) bool {
+    pub fn check(self: *const Parser, tag: TokenTag) bool {
         if (self.pos >= self.tokens.len) return tag == .eof;
         return self.tokens[self.pos].tag == tag;
     }
 
-    fn expect(self: *Parser, tag: TokenTag) ?Token {
+    pub fn expect(self: *Parser, tag: TokenTag) ?Token {
         if (self.check(tag)) {
             return self.advance();
         }
@@ -140,7 +142,7 @@ pub const Parser = struct {
         return null;
     }
 
-    fn expectPeek(self: *Parser, tag: TokenTag) ?Token {
+    pub fn expectPeek(self: *Parser, tag: TokenTag) ?Token {
         if (self.check(tag)) {
             return self.advance();
         }
@@ -161,7 +163,7 @@ pub const Parser = struct {
     /// Keyword-spelled fields (`.test = true`, `test: bool`) appear in
     /// smeltfile tasks; in field position a keyword token
     /// can only be a name.
-    fn expectFieldName(self: *Parser) ?Token {
+    pub fn expectFieldName(self: *Parser) ?Token {
         if (self.check(.identifier)) {
             return self.advance();
         }
@@ -175,7 +177,7 @@ pub const Parser = struct {
         }
     }
 
-    fn skipNewlinesAndSemicolons(self: *Parser) void {
+    pub fn skipNewlinesAndSemicolons(self: *Parser) void {
         while (self.pos < self.tokens.len) {
             const tok = self.peek();
             if (tok.tag == .newline or tok.tag == .semicolon) {
@@ -186,17 +188,17 @@ pub const Parser = struct {
         }
     }
 
-    fn makeStringRef(self: *const Parser, tok: Token) StringRef {
+    pub fn makeStringRef(self: *const Parser, tok: Token) StringRef {
         return .{ .start = tok.start, .end = tok.end, .source_id = self.source_id };
     }
 
-    fn appendNode(self: *Parser, node: Node) NodeIdx {
+    pub fn appendNode(self: *Parser, node: Node) NodeIdx {
         return self.arena.append(node) catch |err| {
             std.debug.panic("OOM in parser: {s}", .{@errorName(err)});
         };
     }
 
-    fn errorTok(self: *Parser, tok: Token, comptime fmt: []const u8, args: anytype) void {
+    pub fn errorTok(self: *Parser, tok: Token, comptime fmt: []const u8, args: anytype) void {
         const msg = std.fmt.allocPrint(self.allocator, fmt, args) catch |err| {
             std.debug.panic("OOM in parser error: {s}", .{@errorName(err)});
         };
@@ -205,63 +207,8 @@ pub const Parser = struct {
         self.diagnostics.add(.@"error", .parser, msg, loc) catch {};
     }
 
-    fn errorHere(self: *Parser, comptime fmt: []const u8, args: anytype) void {
+    pub fn errorHere(self: *Parser, comptime fmt: []const u8, args: anytype) void {
         self.errorTok(self.peek(), fmt, args);
-    }
-
-    fn parseGenericParams(self: *Parser) ?NodeList {
-        if (!self.check(.lbracket)) return NodeList{ .indices = &.{} };
-        _ = self.advance();
-        var params = std.ArrayList(NodeIdx).empty;
-        defer params.deinit(self.allocator);
-
-        while (true) {
-            self.skipNewlinesAndSemicolons();
-            if (self.check(.rbracket)) break;
-            if (params.items.len != 0) {
-                if (self.expect(.comma) == null) break;
-                self.skipNewlinesAndSemicolons();
-            }
-            const tok = self.expect(.identifier) orelse {
-                while (!self.check(.rbracket) and !self.check(.eof)) _ = self.advance();
-                break;
-            };
-            params.append(self.allocator, self.appendNode(.{ .identifier = self.makeStringRef(tok) })) catch unreachable;
-            self.skipNewlinesAndSemicolons();
-        }
-        _ = self.expect(.rbracket);
-        return self.arena.allocNodeList(params.items) catch null orelse NodeList{ .indices = &.{} };
-    }
-
-    fn parseParamList(self: *Parser) ?NodeList {
-        if (self.expect(.lparen) == null) return NodeList{ .indices = &.{} };
-        var params = std.ArrayList(NodeIdx).empty;
-        defer params.deinit(self.allocator);
-
-        // Parameter annotations are type references (`docs/syntax.md` §4.2).
-        const saved_type_ref = self.in_type_ref;
-        self.in_type_ref = true;
-        defer self.in_type_ref = saved_type_ref;
-
-        while (true) {
-            self.skipNewlinesAndSemicolons();
-            if (self.check(.rparen)) break;
-            if (params.items.len > 0) {
-                if (self.expect(.comma) == null) break;
-                self.skipNewlinesAndSemicolons();
-                if (self.check(.rparen)) break;
-            }
-            const name_tok = self.expect(.identifier) orelse {
-                self.recoverTo(.rparen);
-                break;
-            };
-            _ = self.expect(.colon);
-            const ty = self.parseExpr(Precedence.none.toInt()) orelse NodeIdx.none;
-            params.append(self.allocator, self.appendNode(.{ .param = .{ .name = self.makeStringRef(name_tok), .ty = ty } })) catch unreachable;
-            self.skipNewlinesAndSemicolons();
-        }
-        _ = self.expect(.rparen);
-        return self.arena.allocNodeList(params.items) catch null orelse NodeList{ .indices = &.{} };
     }
 
     pub fn parseModule(self: *Parser) NodeIdx {
@@ -285,335 +232,19 @@ pub const Parser = struct {
     }
 
     fn parseDecl(self: *Parser) ?NodeIdx {
-        const tok = self.peek();
-        switch (tok.tag) {
-            .fn_kw => {
-                _ = self.advance();
-                return self.parseFnDecl(false);
-            },
-            .extern_kw => {
-                _ = self.advance();
-                if (self.expect(.fn_kw) == null) return null;
-                return self.parseFnDecl(true);
-            },
-            .comptime_kw => {
-                return self.parseComptime();
-            },
-            .struct_kw => {
-                _ = self.advance();
-                return self.parseStructDecl();
-            },
-            .enum_kw => {
-                _ = self.advance();
-                return self.parseEnumDecl();
-            },
-            .test_kw => {
-                _ = self.advance();
-                return self.parseTestDecl();
-            },
-            .import_kw => {
-                _ = self.advance();
-                return self.parseImportDecl();
-            },
-            .let_kw, .mut_kw => {
-                return self.parseLetStmt();
-            },
-            else => {
-                self.errorHere("expected declaration (fn, extern fn, struct, enum, import, comptime, let, mut)", .{});
-                return null;
-            },
-        }
+        return decl_parser.parseDecl(self);
     }
 
-    fn parseFnDecl(self: *Parser, is_extern: bool) ?NodeIdx {
-        const name_tok = self.expect(.identifier) orelse return null;
-
-        const generic_params = self.parseGenericParams() orelse NodeList{ .indices = &.{} };
-        if (is_extern and generic_params.indices.len > 0) {
-            self.errorTok(name_tok, "extern function '{s}' cannot have generic parameters", .{self.makeStringRef(name_tok).slice(self.source)});
-        }
-        if (is_extern and std.mem.eql(u8, self.makeStringRef(name_tok).slice(self.source), "main")) {
-            self.errorTok(name_tok, "'main' cannot be an extern function", .{});
-        }
-        const params = self.parseParamList() orelse return null;
-
-        var return_type: ?NodeIdx = null;
-        self.skipNewlinesAndSemicolons();
-        if (self.expectPeek(.arrow)) |_| {
-            self.skipNewlinesAndSemicolons();
-            const saved_type_ref = self.in_type_ref;
-            self.in_type_ref = true;
-            defer self.in_type_ref = saved_type_ref;
-            return_type = self.parseExpr(Precedence.prefix.toInt());
-            self.skipNewlinesAndSemicolons();
-        }
-
-        self.skipNewlinesAndSemicolons();
-
-        const body: NodeIdx = if (is_extern) blk: {
-            if (self.check(.lbrace)) {
-                self.errorHere("extern function '{s}' cannot have a body", .{self.makeStringRef(name_tok).slice(self.source)});
-                _ = self.parseBlock();
-                return null;
-            }
-            if (self.check(.eq)) {
-                self.errorHere("extern function '{s}' cannot have a body", .{self.makeStringRef(name_tok).slice(self.source)});
-                _ = self.advance();
-                _ = self.parseExpr(Precedence.none.toInt());
-                return null;
-            }
-            break :blk NodeIdx.none;
-        } else if (self.check(.lbrace))
-            self.parseBlock() orelse return null
-        else if (self.check(.eq)) blk: {
-            _ = self.advance();
-            const expr = self.parseExpr(Precedence.none.toInt()) orelse NodeIdx.none;
-            // Wrap the shorthand expression in an implicit `return` so the
-            // semantic and lowering passes treat it as a statement.
-            break :blk self.appendNode(.{ .return_stmt = .{ .value = expr } });
-        } else {
-            self.errorHere("expected '{{' or '=' for function body", .{});
-            return null;
-        };
-
-        return self.appendNode(.{ .fn_decl = .{
-            .name = self.makeStringRef(name_tok),
-            .generic_params = generic_params,
-            .params = params,
-            .return_type = return_type,
-            .is_extern = is_extern,
-            .body = body,
-        } });
-    }
-
-    fn parseTestDecl(self: *Parser) ?NodeIdx {
-        var name: ?StringRef = null;
-        self.skipNewlinesAndSemicolons();
-        if (self.check(.string_literal)) {
-            const tok = self.advance();
-            name = self.makeStringRef(tok);
-            self.skipNewlinesAndSemicolons();
-        }
-
-        const body: NodeIdx = if (self.check(.lbrace))
-            self.parseBlock() orelse return null
-        else {
-            self.errorHere("expected '{{' for test body", .{});
-            return null;
-        };
-
-        return self.appendNode(.{ .test_decl = .{
-            .name = name,
-            .body = body,
-        } });
-    }
-
-    fn parseStructDecl(self: *Parser) ?NodeIdx {
-        const name_tok = self.expect(.identifier) orelse return null;
-        const generic_params = self.parseGenericParams() orelse NodeList{ .indices = &.{} };
-
-        if (self.expect(.lbrace) == null) return null;
-
-        var fields = std.ArrayList(NodeIdx).empty;
-        defer fields.deinit(self.allocator);
-
-        while (true) {
-            self.skipNewlinesAndSemicolons();
-            if (self.check(.rbrace)) break;
-
-            if (self.check(.fn_kw)) {
-                self.errorHere("structs hold data only; declare a free function over the type instead", .{});
-                self.recoverTo(.rbrace);
-                break;
-            }
-
-            const field = self.parseField() orelse {
-                self.recoverTo(.rbrace);
-                break;
-            };
-            fields.append(self.allocator, field) catch unreachable;
-
-            // Fields may be separated by commas; the separator is optional.
-            self.skipNewlinesAndSemicolons();
-            if (self.check(.comma)) _ = self.advance();
-        }
-
-        _ = self.expect(.rbrace);
-        return self.appendNode(.{ .struct_decl = .{
-            .name = self.makeStringRef(name_tok),
-            .generic_params = generic_params,
-            .fields = self.arena.allocNodeList(fields.items) catch NodeList{ .indices = &.{} },
-        } });
-    }
-
-    fn parseEnumDecl(self: *Parser) ?NodeIdx {
-        const name_tok = self.expect(.identifier) orelse return null;
-        const generic_params = self.parseGenericParams() orelse NodeList{ .indices = &.{} };
-
-        if (self.expect(.lbrace) == null) return null;
-
-        var variants = std.ArrayList(NodeIdx).empty;
-        defer variants.deinit(self.allocator);
-
-        while (true) {
-            self.skipNewlinesAndSemicolons();
-            if (self.check(.rbrace)) break;
-
-            // Variants may be separated by commas; the separator is optional.
-            if (self.check(.comma)) {
-                _ = self.advance();
-                self.skipNewlinesAndSemicolons();
-                if (self.check(.rbrace)) break;
-            }
-
-            const var_name = self.expect(.identifier) orelse {
-                self.recoverTo(.rbrace);
-                break;
-            };
-
-            var variant_fields = std.ArrayList(NodeIdx).empty;
-            defer variant_fields.deinit(self.allocator);
-
-            if (self.check(.lparen)) {
-                _ = self.advance();
-                while (true) {
-                    self.skipNewlinesAndSemicolons();
-                    if (self.check(.rparen)) break;
-                    if (variant_fields.items.len > 0) {
-                        if (self.expect(.comma) == null) break;
-                        self.skipNewlinesAndSemicolons();
-                        if (self.check(.rparen)) break;
-                    }
-                    const fld = self.parseExpr(Precedence.none.toInt()) orelse break;
-                    variant_fields.append(self.allocator, fld) catch unreachable;
-                    self.skipNewlinesAndSemicolons();
-                }
-                _ = self.expect(.rparen);
-            }
-
-            const field_list = self.arena.allocNodeList(variant_fields.items) catch NodeList{ .indices = &.{} };
-            variants.append(self.allocator, self.appendNode(.{ .enum_variant = .{
-                .name = self.makeStringRef(var_name),
-                .fields = field_list,
-            } })) catch unreachable;
-
-            self.skipNewlinesAndSemicolons();
-            if (self.check(.comma)) _ = self.advance();
-        }
-
-        _ = self.expect(.rbrace);
-        return self.appendNode(.{ .enum_decl = .{
-            .name = self.makeStringRef(name_tok),
-            .generic_params = generic_params,
-            .variants = self.arena.allocNodeList(variants.items) catch NodeList{ .indices = &.{} },
-        } });
-    }
-
-    fn parseImportDecl(self: *Parser) ?NodeIdx {
-        var path_parts = std.ArrayList(NodeIdx).empty;
-        defer path_parts.deinit(self.allocator);
-
-        const first = self.expect(.identifier) orelse return null;
-        path_parts.append(self.allocator, self.appendNode(.{ .identifier = self.makeStringRef(first) })) catch unreachable;
-
-        while (self.check(.colon) and self.peekNext().tag == .colon) {
-            _ = self.advance();
-            _ = self.advance();
-            const part = self.expect(.identifier) orelse break;
-            path_parts.append(self.allocator, self.appendNode(.{ .identifier = self.makeStringRef(part) })) catch unreachable;
-        }
-
-        var alias: ?StringRef = null;
-        self.skipNewlinesAndSemicolons();
-        if (self.expectPeek(.as_kw)) |_| {
-            if (self.expect(.identifier)) |tok| {
-                alias = self.makeStringRef(tok);
-            }
-        }
-
-        return self.appendNode(.{ .import_decl = .{
-            .path = self.arena.allocNodeList(path_parts.items) catch NodeList{ .indices = &.{} },
-            .alias = alias,
-        } });
-    }
-
-    /// `fn` '(' <type_list> ')' '->' <type> — a first-class fn type
-    /// (`docs/syntax.md` §4.10). The same node serves type position (`x:
-    /// fn(i32) -> i32`) and expression position, where it denotes a comptime
-    /// type value rather than a runtime function (`docs/semantics.md` R4b).
     fn parseFnType(self: *Parser) ?NodeIdx {
-        _ = self.expect(.fn_kw) orelse return null;
-        if (self.expect(.lparen) == null) return null;
-
-        var params = std.ArrayList(NodeIdx).empty;
-        defer params.deinit(self.allocator);
-
-        while (true) {
-            self.skipNewlinesAndSemicolons();
-            if (self.check(.rparen)) break;
-            if (params.items.len > 0) {
-                if (self.expect(.comma) == null) break;
-                self.skipNewlinesAndSemicolons();
-                if (self.check(.rparen)) break;
-            }
-            const param_ty = self.parseExpr(Precedence.prefix.toInt()) orelse {
-                self.recoverTo(.rparen);
-                break;
-            };
-            params.append(self.allocator, param_ty) catch unreachable;
-            self.skipNewlinesAndSemicolons();
-        }
-        _ = self.expect(.rparen);
-
-        // The return type binds tighter than the `,` that closes an enclosing
-        // list, so `fn(A, B) -> R` never swallows the next argument.
-        if (self.expect(.arrow) == null) return null;
-        const return_type = self.parseExpr(Precedence.prefix.toInt()) orelse return null;
-
-        return self.appendNode(.{ .fn_type = .{
-            .params = self.arena.allocNodeList(params.items) catch NodeList{ .indices = &.{} },
-            .return_type = return_type,
-        } });
+        return types.parseFnType(self);
     }
 
-    /// `T`, `&T`, `&mut T`, `T[A, B]`, ... A generic application stays a
-    /// `generic_app` node inside `plain`/`reference`, so every type position
-    /// carries the same node and no type representation is duplicated here.
     fn parseTypeRepr(self: *Parser) ?TypeRepr {
-        const saved_type_ref = self.in_type_ref;
-        self.in_type_ref = true;
-        defer self.in_type_ref = saved_type_ref;
-
-        const expr = self.parseExpr(Precedence.prefix.toInt()) orelse return null;
-        const node = self.arena.get(expr);
-        if (node.* == .unary_op) {
-            switch (node.unary_op.op) {
-                .ref => return .{ .reference = node.unary_op.operand },
-                .mut_ref => return .{ .mut_reference = node.unary_op.operand },
-                else => {},
-            }
-        }
-        return .{ .plain = expr };
+        return types.parseTypeRepr(self);
     }
 
-    /// The target type of an `as` cast (`docs/syntax.md` §4.8): the same type
-    /// grammar as any type reference, parsed so the chain stays on the outer
-    /// expression — the target ends before a following `as` token.
     fn parseCastTarget(self: *Parser) ?NodeIdx {
-        const saved_type_ref = self.in_type_ref;
-        const saved_cast_target = self.in_cast_target;
-        self.in_type_ref = true;
-        self.in_cast_target = true;
-        defer self.in_type_ref = saved_type_ref;
-        defer self.in_cast_target = saved_cast_target;
-        return self.parseExpr(Precedence.prefix.toInt());
-    }
-
-    fn parseField(self: *Parser) ?NodeIdx {
-        const name_tok = self.expectFieldName() orelse return null;
-        if (self.expect(.colon) == null) return null;
-        const ty = self.parseTypeRepr() orelse return null;
-        return self.appendNode(.{ .field = .{ .name = self.makeStringRef(name_tok), .ty = ty } });
+        return types.parseCastTarget(self);
     }
 
     fn parseStmt(self: *Parser) ?NodeIdx {
@@ -690,7 +321,7 @@ pub const Parser = struct {
         }
     }
 
-    fn parseLetStmt(self: *Parser) ?NodeIdx {
+    pub fn parseLetStmt(self: *Parser) ?NodeIdx {
         const mutable = if (self.check(.mut_kw)) blk: {
             _ = self.advance();
             break :blk true;
@@ -867,7 +498,7 @@ pub const Parser = struct {
         } });
     }
 
-    fn parseBlock(self: *Parser) ?NodeIdx {
+    pub fn parseBlock(self: *Parser) ?NodeIdx {
         if (self.expect(.lbrace) == null) return null;
 
         var stmts = std.ArrayList(NodeIdx).empty;
@@ -891,7 +522,7 @@ pub const Parser = struct {
         } });
     }
 
-    fn parseExpr(self: *Parser, min_prec: u8) ?NodeIdx {
+    pub fn parseExpr(self: *Parser, min_prec: u8) ?NodeIdx {
         var left = self.parsePrefix() orelse return null;
 
         while (true) {
@@ -1091,31 +722,7 @@ pub const Parser = struct {
     }
 
     fn parseBracketPrefix(self: *Parser) ?NodeIdx {
-        _ = self.expect(.lbracket) orelse return null;
-
-        if (self.in_type_ref) {
-            const size = if (self.check(.rbracket)) NodeIdx.none else self.parseExpr(Precedence.none.toInt()) orelse return null;
-            _ = self.expect(.rbracket) orelse return null;
-            const elem = self.parseExpr(Precedence.prefix.toInt()) orelse return null;
-            return self.appendNode(.{ .array_type = .{ .size = size, .elem = elem } });
-        }
-
-        var elements = std.ArrayList(NodeIdx).empty;
-        defer elements.deinit(self.allocator);
-        while (true) {
-            self.skipNewlinesAndSemicolons();
-            if (self.check(.rbracket)) break;
-            if (elements.items.len > 0) {
-                if (self.expect(.comma) == null) break;
-                self.skipNewlinesAndSemicolons();
-                if (self.check(.rbracket)) break;
-            }
-            const element = self.parseExpr(Precedence.none.toInt()) orelse break;
-            elements.append(self.allocator, element) catch unreachable;
-            self.skipNewlinesAndSemicolons();
-        }
-        _ = self.expect(.rbracket);
-        return self.appendNode(.{ .array_literal = self.arena.allocNodeList(elements.items) catch NodeList{ .indices = &.{} } });
+        return types.parseBracketPrefix(self);
     }
 
     fn parseInfix(self: *Parser, left: NodeIdx, tok: Token, prec: u8) NodeIdx {
@@ -1298,7 +905,7 @@ pub const Parser = struct {
         } });
     }
 
-    fn parseComptime(self: *Parser) ?NodeIdx {
+    pub fn parseComptime(self: *Parser) ?NodeIdx {
         _ = self.expect(.comptime_kw) orelse return null;
         if (self.check(.lbrace)) {
             const body = self.parseBlock() orelse return null;
@@ -1420,7 +1027,7 @@ pub const Parser = struct {
         };
     }
 
-    fn recoverTo(self: *Parser, tag: TokenTag) void {
+    pub fn recoverTo(self: *Parser, tag: TokenTag) void {
         while (self.pos < self.tokens.len) {
             const tok = self.peek();
             if (tok.tag == tag or tok.tag == .eof) return;

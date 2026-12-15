@@ -1,0 +1,275 @@
+// Shared recursive-descent parser state and token primitives.
+//
+// The parser owns region-backed tokens, nodes, and diagnostics. Synchronization
+// is centralized here: declaration lists stop at EOF, delimited lists stop at
+// their closing token or EOF, and statement recovery stops at a line boundary,
+// closing brace, or EOF. Every recovery routine leaves the synchronization
+// token for its caller and therefore always makes progress at the caller.
+
+import ast
+import lexer
+import token
+import lib::diagnostics
+import lib::list
+import lib::parse
+
+struct Parser {
+    source: String,
+    tokens_data: usize,
+    tokens_len: usize,
+    tokens_capacity: usize,
+    nodes_data: usize,
+    nodes_len: usize,
+    nodes_capacity: usize,
+    diagnostics_data: usize,
+    diagnostics_len: usize,
+    diagnostics_capacity: usize,
+    pos: usize,
+    source_id: u32,
+    in_type_ref: bool,
+    in_cast_target: bool,
+}
+
+fn tokens_of(parser: &Parser) -> list.List[token.Token] {
+    return list.List[token.Token]{ .data = parser.tokens_data, .len = parser.tokens_len, .capacity = parser.tokens_capacity }
+}
+
+fn set_tokens(parser: &mut Parser, items: list.List[token.Token]) {
+    parser.tokens_data = items.data
+    parser.tokens_len = items.len
+    parser.tokens_capacity = items.capacity
+}
+
+fn nodes_of(parser: &Parser) -> list.List[ast.Node] {
+    return list.List[ast.Node]{ .data = parser.nodes_data, .len = parser.nodes_len, .capacity = parser.nodes_capacity }
+}
+
+fn set_nodes(parser: &mut Parser, items: list.List[ast.Node]) {
+    parser.nodes_data = items.data
+    parser.nodes_len = items.len
+    parser.nodes_capacity = items.capacity
+}
+
+fn diagnostics_of(parser: &Parser) -> list.List[diagnostics.Diagnostic] {
+    return list.List[diagnostics.Diagnostic]{ .data = parser.diagnostics_data, .len = parser.diagnostics_len, .capacity = parser.diagnostics_capacity }
+}
+
+fn set_diagnostics(parser: &mut Parser, items: list.List[diagnostics.Diagnostic]) {
+    parser.diagnostics_data = items.data
+    parser.diagnostics_len = items.len
+    parser.diagnostics_capacity = items.capacity
+}
+
+fn init(parser: &mut Parser) {
+    parser.tokens_data = 0
+    parser.tokens_len = 0
+    parser.tokens_capacity = 0
+    parser.nodes_data = 0
+    parser.nodes_len = 0
+    parser.nodes_capacity = 0
+    parser.diagnostics_data = 0
+    parser.diagnostics_len = 0
+    parser.diagnostics_capacity = 0
+    parser.pos = 0 as usize
+    parser.source_id = 0
+    parser.in_type_ref = false
+    parser.in_cast_target = false
+    mut nodes = list.new[ast.Node]()
+    let initialized = { ast.init(&mut nodes) }
+    { set_nodes(parser, nodes) }
+    match initialized {
+        Ok(_) => {},
+        Err(_) => {
+            let location = diagnostics.span(0, 0, 1, 1)
+            mut diagnostics_out = diagnostics.new()
+            { let _ = diagnostics.append_parser_error(&mut diagnostics_out, "OutOfMemory", location, "could not initialize AST storage") }
+            { set_diagnostics(parser, diagnostics_out) }
+        },
+    }
+}
+
+fn eof_token() -> token.Token {
+    return token.Token{ .tag = token.eof_tag() as u8, .start = 0, .len = 0, .line = 1, .col = 1, .payload = 0 }
+}
+
+fn peek(parser: &Parser) -> token.Token {
+    let tokens = tokens_of(parser)
+    if tokens.len == 0 { return eof_token() }
+    if parser.pos >= tokens.len {
+        return list.read_at[token.Token](tokens.data, tokens.len - 1 as usize)
+    }
+    return list.read_at[token.Token](tokens.data, parser.pos)
+}
+
+fn peek_next(parser: &Parser) -> token.Token {
+    let tokens = tokens_of(parser)
+    if tokens.len == 0 { return eof_token() }
+    if parser.pos + 1 as usize < tokens.len {
+        return list.read_at[token.Token](tokens.data, parser.pos + 1 as usize)
+    }
+    return list.read_at[token.Token](tokens.data, tokens.len - 1 as usize)
+}
+
+fn advance(parser: &mut Parser) -> token.Token {
+    let item = peek(&parser.*)
+    if parser.pos < parser.tokens_len { parser.pos += 1 as usize }
+    return item
+}
+
+fn check(parser: &Parser, tag: token.TokenTag) -> bool {
+    let item = peek(parser)
+    return item.tag == tag as u8
+}
+
+fn skip_separators(parser: &mut Parser) {
+    while check(&parser.*, token.newline_tag()) || check(&parser.*, token.semicolon_tag()) {
+        { let _ = advance(parser) }
+    }
+}
+
+fn make_ref(parser: &Parser, item: token.Token) -> ast.StringRef {
+    return ast.string_ref(item.start, item.start + item.len, parser.source_id)
+}
+
+fn node_for(kind: ast.NodeKind, item: token.Token) -> ast.Node {
+    mut node = ast.new_node(kind)
+    node.span_start = item.start
+    node.span_len = item.len
+    node.span_line = item.line
+    node.span_col = item.col
+    return node
+}
+
+fn error_at(parser: &mut Parser, item: token.Token, code: String, message: String) {
+    let location = diagnostics.span(item.start, item.len, item.line, item.col)
+    mut diagnostics_out = diagnostics_of(&parser.*)
+    { let _ = diagnostics.append_parser_error(&mut diagnostics_out, code, location, message) }
+    { set_diagnostics(parser, diagnostics_out) }
+}
+
+fn error_here(parser: &mut Parser, code: String, message: String) {
+    let item = peek(&parser.*)
+    error_at(parser, item, code, message)
+}
+
+fn expect(parser: &mut Parser, tag: token.TokenTag, out: &mut token.Token) -> bool {
+    if check(&parser.*, tag) {
+        out.* = advance(parser)
+        return true
+    }
+    let found = peek(&parser.*)
+    let message = "expected '" + token.tag_lexeme(tag) + "' but found '" + token.tag_lexeme(token.tag_of(&found)) + "'"
+    error_at(parser, found, "ExpectedToken", message)
+    return false
+}
+
+fn expect_peek(parser: &mut Parser, tag: token.TokenTag, out: &mut token.Token) -> bool {
+    if !check(&parser.*, tag) { return false }
+    out.* = advance(parser)
+    return true
+}
+
+fn expect_name(parser: &mut Parser, out: &mut token.Token) -> bool {
+    if check(&parser.*, token.identifier_tag()) || check(&parser.*, token.underscore_tag()) {
+        out.* = advance(parser)
+        return true
+    }
+    let found = peek(&parser.*)
+    error_at(parser, found, "ExpectedIdentifier", "expected identifier but found '" + token.tag_lexeme(token.tag_of(&found)) + "'")
+    return false
+}
+
+fn expect_field_name(parser: &mut Parser, out: &mut token.Token) -> bool {
+    let item = peek(&parser.*)
+    if item.tag == token.identifier_tag() as u8 || (item.tag >= token.fn_kw_tag() as u8 && item.tag <= token.test_kw_tag() as u8) {
+        out.* = advance(parser)
+        return true
+    }
+    return false
+}
+
+fn emit(parser: &mut Parser, item_addr: usize, out: &mut ast.NodeIdx) -> bool {
+    mut nodes = nodes_of(&parser.*)
+    let appended = { ast.append_node(&mut nodes, item_addr, out) }
+    { set_nodes(parser, nodes) }
+    match appended {
+        Ok(_) => { return true },
+        Err(_) => {
+            out.* = ast.none()
+            error_here(parser, "OutOfMemory", "could not append AST node")
+            return false
+        },
+    }
+}
+
+fn append_node(items: &mut list.List[ast.NodeIdx], child: ast.NodeIdx) -> bool {
+    let appended = { ast.append_child(items, child) }
+    return match appended { Ok(_) => true, Err(_) => false }
+}
+
+fn recover_to(parser: &mut Parser, tag: token.TokenTag) {
+    while !check(&parser.*, tag) && !check(&parser.*, token.eof_tag()) {
+        { let _ = advance(parser) }
+    }
+}
+
+fn recover_statement(parser: &mut Parser) {
+    while !check(&parser.*, token.newline_tag()) && !check(&parser.*, token.semicolon_tag()) && !check(&parser.*, token.rbrace_tag()) && !check(&parser.*, token.eof_tag()) {
+        { let _ = advance(parser) }
+    }
+}
+
+fn tokenize(parser: &mut Parser) -> bool {
+    let source = parser.source
+    mut tokens = list.new[token.Token]()
+    mut diagnostics_out = diagnostics.new()
+    let result = { lexer.tokenize(source, &mut tokens, &mut diagnostics_out) }
+    { set_tokens(parser, tokens) }
+    { set_diagnostics(parser, diagnostics_out) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn parse_block(parser: &mut Parser, out: &mut ast.NodeIdx) -> bool {
+    mut open = eof_token()
+    let open_ok = { expect(parser, token.lbrace_tag(), &mut open) }
+    if !open_ok { return false }
+    { skip_separators(parser) }
+    if !check(&parser.*, token.rbrace_tag()) {
+        error_here(parser, "UnsupportedStatement", "expected an empty declaration body")
+        recover_statement(parser)
+        if !check(&parser.*, token.rbrace_tag()) { recover_to(parser, token.rbrace_tag()) }
+        return false
+    }
+    { let _ = advance(parser) }
+    mut item = node_for(ast.block_kind(), open)
+    { ast.list_to_node(&mut item, 0, ast.empty_nodes()) }
+    return emit(parser, unsafe { (&item) as usize }, out)
+}
+
+fn parse_integer(parser: &mut Parser, item: token.Token, out: &mut i64) -> bool {
+    let text = token.lexeme(&item, parser.source)
+    mut start: usize = 0
+    mut base: u32 = 10
+    if text.len >= 2 && text[0] == '0' {
+        if text[1] == 'x' { base = 16; start = 2 }
+        if text[1] == 'b' { base = 2; start = 2 }
+        if text[1] == 'o' { base = 8; start = 2 }
+    }
+    let parsed = { parse.parse_uint(text[start..text.len as usize], base) }
+    match parsed {
+        Ok(value) => {
+            let maximum: u64 = 9223372036854775807
+            if value > maximum {
+                error_at(parser, item, "InvalidIntegerLiteral", "invalid integer literal")
+                return false
+            }
+            let wide: u64 = value
+            out.* = wide as i64
+            return true
+        },
+        Err(_) => {
+            error_at(parser, item, "InvalidIntegerLiteral", "invalid integer literal")
+            return false
+        },
+    }
+}
