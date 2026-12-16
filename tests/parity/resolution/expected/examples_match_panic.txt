@@ -1,0 +1,10 @@
+wfr-resolution 1
+entry "match_panic.wfr"
+module 0 path="match_panic.wfr" source=0
+  bind builtin "i32" at 1:20 -> builtin
+  bind builtin "i32" at 1:28 -> builtin
+  bind param "value" at 2:18 -> "match_panic.wfr":1:13
+  bind builtin "i32" at 8:14 -> builtin
+  bind function "classify" at 9:12 -> "match_panic.wfr":1:4
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

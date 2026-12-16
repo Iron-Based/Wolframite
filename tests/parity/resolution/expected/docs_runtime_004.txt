@@ -1,0 +1,13 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind builtin "i64" at 1:29 -> builtin
+  bind builtin "u8" at 1:40 -> builtin
+  bind builtin "usize" at 1:49 -> builtin
+  bind builtin "i64" at 1:59 -> builtin
+  bind builtin "i64" at 2:28 -> builtin
+  bind builtin "u8" at 2:43 -> builtin
+  bind builtin "usize" at 2:52 -> builtin
+  bind builtin "i64" at 2:62 -> builtin
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

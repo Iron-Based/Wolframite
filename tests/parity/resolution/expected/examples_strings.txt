@@ -1,0 +1,50 @@
+wfr-resolution 1
+entry "strings.wfr"
+module 0 path="strings.wfr" source=0
+  bind builtin "String" at 3:19 -> builtin
+  bind builtin "u32" at 3:30 -> builtin
+  bind builtin "u32" at 4:16 -> builtin
+  bind param "text" at 5:17 -> "strings.wfr":3:13
+  bind local "total" at 6:9 -> "strings.wfr":4:9
+  bind local "byte" at 6:18 -> "strings.wfr":5:9
+  bind builtin "u32" at 6:26 -> builtin
+  bind local "total" at 8:12 -> "strings.wfr":4:9
+  bind builtin "i32" at 11:14 -> builtin
+  bind builtin "u8" at 12:17 -> builtin
+  bind builtin "char" at 13:17 -> builtin
+  bind local "text" at 13:24 -> "strings.wfr":12:9
+  bind local "text" at 14:8 -> "strings.wfr":12:9
+  bind local "second" at 14:25 -> "strings.wfr":13:9
+  bind local "text" at 17:8 -> "strings.wfr":12:9
+  bind local "text" at 17:26 -> "strings.wfr":12:9
+  bind local "combined" at 29:8 -> "strings.wfr":28:9
+  bind local "combined" at 29:30 -> "strings.wfr":28:9
+  bind prelude "string_len" at 32:8 -> prelude=2
+  bind local "combined" at 32:19 -> "strings.wfr":28:9
+  bind prelude "string_compare" at 32:38 -> prelude=4
+  bind prelude "string_eq" at 35:9 -> prelude=5
+  bind local "combined" at 35:19 -> "strings.wfr":28:9
+  bind prelude "string_concat" at 39:18 -> prelude=3
+  bind local "helper" at 40:8 -> "strings.wfr":39:9
+  bind function "byte_sum" at 43:8 -> "strings.wfr":3:4
+  bind global "global_letters" at 47:23 -> "strings.wfr":1:5
+  bind local "global_view" at 48:8 -> "strings.wfr":47:9
+  bind local "local_letters" at 52:22 -> "strings.wfr":51:9
+  bind local "local_view" at 53:5 -> "strings.wfr":52:9
+  bind local "local_letters" at 54:8 -> "strings.wfr":51:9
+  bind local "local_view" at 54:35 -> "strings.wfr":52:9
+  bind prelude "itoa" at 58:18 -> prelude=11
+  bind prelude "utoa" at 59:20 -> prelude=12
+  bind builtin "i64" at 59:32 -> builtin
+  bind builtin "u64" at 59:40 -> builtin
+  bind local "signed" at 60:8 -> "strings.wfr":58:9
+  bind local "unsigned" at 63:8 -> "strings.wfr":59:9
+  bind prelude "print" at 67:5 -> prelude=0
+  bind local "combined" at 67:11 -> "strings.wfr":28:9
+  bind prelude "print" at 68:5 -> prelude=0
+  bind local "signed" at 68:11 -> "strings.wfr":58:9
+  bind prelude "print" at 69:5 -> prelude=0
+  bind local "unsigned" at 69:11 -> "strings.wfr":59:9
+  bind prelude "print" at 70:5 -> prelude=0
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

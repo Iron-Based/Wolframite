@@ -1,0 +1,352 @@
+// Lexical scopes and symbols keyed by the graph's interned u32 names.
+//
+// Scope and map storage is region-owned. Module roots remain in the stack
+// after their bodies are resolved; nested scopes are popped in source order.
+// Insertion order is retained separately from the hash table so callers can
+// synchronize deterministic module views without depending on map layout.
+
+import lib::list
+import lib::map
+
+let no_scope: u32 = 4294967295
+let no_type: u32 = 4294967295
+let no_prelude: u8 = 255
+
+enum SymbolKind {
+    Local,
+    Param,
+    Global,
+    Function,
+    StructType,
+    EnumType,
+    GenericParam,
+    Module,
+    PreludeFn,
+}
+
+fn no_scope_id() -> u32 { return no_scope }
+fn no_type_id() -> u32 { return no_type }
+fn no_prelude_slot() -> u8 { return no_prelude }
+fn local_kind() -> SymbolKind { return Local }
+fn param_kind() -> SymbolKind { return Param }
+fn global_kind() -> SymbolKind { return Global }
+fn function_kind() -> SymbolKind { return Function }
+fn struct_type_kind() -> SymbolKind { return StructType }
+fn enum_type_kind() -> SymbolKind { return EnumType }
+fn generic_param_kind() -> SymbolKind { return GenericParam }
+fn module_kind() -> SymbolKind { return Module }
+fn prelude_fn_kind() -> SymbolKind { return PreludeFn }
+
+struct Symbol {
+    name: u32,
+    kind: u8,
+    decl_node: u32,
+    type_idx: u32,
+    prelude: u8,
+    module_scope: u32,
+    module_node: u32,
+    name_start: u32,
+    name_end: u32,
+    name_source: u32,
+}
+
+struct Scope {
+    states: usize,
+    keys: usize,
+    values: usize,
+    capacity: usize,
+    count: usize,
+    tombstones: usize,
+    order_data: usize,
+    order_len: usize,
+    order_capacity: usize,
+    parent: u32,
+    depth: u32,
+}
+
+struct ScopeStack {
+    scopes_data: usize,
+    scopes_len: usize,
+    scopes_capacity: usize,
+}
+
+fn hash_name(name: u64) -> u64 {
+    return map.hash_u64(name)
+}
+
+fn eq_name(a: u64, b: u64) -> bool {
+    return map.eq_u64(a, b)
+}
+
+fn empty_symbol() -> Symbol {
+    return Symbol{
+        .name = 0,
+        .kind = 0,
+        .decl_node = 0,
+        .type_idx = no_type,
+        .prelude = no_prelude,
+        .module_scope = no_scope,
+        .module_node = 0,
+        .name_start = 0,
+        .name_end = 0,
+        .name_source = 0,
+    }
+}
+
+fn new() -> ScopeStack {
+    return ScopeStack{ .scopes_data = 0, .scopes_len = 0, .scopes_capacity = 0 }
+}
+
+fn scopes_of(stack: &ScopeStack) -> list.List[Scope] {
+    return list.List[Scope]{ .data = stack.scopes_data, .len = stack.scopes_len, .capacity = stack.scopes_capacity }
+}
+
+fn set_scopes(stack: &mut ScopeStack, items: list.List[Scope]) {
+    stack.scopes_data = items.data
+    stack.scopes_len = items.len
+    stack.scopes_capacity = items.capacity
+}
+
+fn symbols_of(scope: &Scope) -> map.Map[u64, Symbol] {
+    return map.Map[u64, Symbol]{
+        .states = scope.states,
+        .keys = scope.keys,
+        .values = scope.values,
+        .capacity = scope.capacity,
+        .count = scope.count,
+        .tombstones = scope.tombstones,
+    }
+}
+
+fn set_symbols(scope: &mut Scope, symbols: map.Map[u64, Symbol]) {
+    scope.states = symbols.states
+    scope.keys = symbols.keys
+    scope.values = symbols.values
+    scope.capacity = symbols.capacity
+    scope.count = symbols.count
+    scope.tombstones = symbols.tombstones
+}
+
+fn order_of(scope: &Scope) -> list.List[u32] {
+    return list.List[u32]{ .data = scope.order_data, .len = scope.order_len, .capacity = scope.order_capacity }
+}
+
+fn set_order(scope: &mut Scope, order: list.List[u32]) {
+    scope.order_data = order.data
+    scope.order_len = order.len
+    scope.order_capacity = order.capacity
+}
+
+fn scope_at(stack: &ScopeStack, scope_idx: u32) -> Scope {
+    if scope_idx == no_scope || scope_idx as usize >= stack.scopes_len { unreachable }
+    let scopes = scopes_of(stack)
+    return list.read_at[Scope](scopes.data, scope_idx as usize)
+}
+
+fn set_scope_at(stack: &mut ScopeStack, scope_idx: u32, scope: Scope) {
+    if scope_idx == no_scope || scope_idx as usize >= stack.scopes_len { unreachable }
+    mut scopes = scopes_of(&stack.*)
+    { list.set(&mut scopes, scope_idx as usize, scope) }
+    { set_scopes(stack, scopes) }
+}
+
+fn push_scope(stack: &mut ScopeStack, parent: u32, out: &mut u32) -> bool {
+    if stack.scopes_len >= 4294967295 {
+        out.* = no_scope
+        return false
+    }
+    mut depth: u32 = 0
+    if parent != no_scope {
+        if parent as usize >= stack.scopes_len {
+            out.* = no_scope
+            return false
+        }
+        let parent_scope = scope_at(&stack.*, parent)
+        depth = parent_scope.depth + 1
+    }
+    let scope = Scope{
+        .states = 0,
+        .keys = 0,
+        .values = 0,
+        .capacity = 0,
+        .count = 0,
+        .tombstones = 0,
+        .order_data = 0,
+        .order_len = 0,
+        .order_capacity = 0,
+        .parent = parent,
+        .depth = depth,
+    }
+    mut scopes = scopes_of(&stack.*)
+    let scope_addr = unsafe { (&scope) as usize }
+    let appended = { list.append_raw[Scope](&mut scopes, scope_addr) }
+    { set_scopes(stack, scopes) }
+    match appended {
+        Ok(index) => {
+            let i: usize = index
+            out.* = i as u32
+            return true
+        },
+        Err(_) => {
+            out.* = no_scope
+            return false
+        },
+    }
+}
+
+fn pop_scope(stack: &mut ScopeStack) {
+    if stack.scopes_len == 0 { unreachable }
+    mut scopes = scopes_of(&stack.*)
+    { let _ = list.pop(&mut scopes) }
+    { set_scopes(stack, scopes) }
+}
+
+fn insert_at(stack: &mut ScopeStack, scope_idx: u32, name: u32, symbol: Symbol) -> bool {
+    mut scope = scope_at(&stack.*, scope_idx)
+    mut symbols = { symbols_of(&scope) }
+    let inserted = { map.set(&mut symbols, name as u64, symbol, hash_name, eq_name) }
+    { set_symbols(&mut scope, symbols) }
+    match inserted {
+        Ok(is_new) => {
+            if is_new {
+                mut order = { order_of(&scope) }
+                let appended = { list.append(&mut order, name) }
+                { set_order(&mut scope, order) }
+                match appended {
+                    Ok(_) => {},
+                    Err(_) => { return false },
+                }
+            }
+            { set_scope_at(stack, scope_idx, scope) }
+            return true
+        },
+        Err(_) => { return false },
+    }
+}
+
+fn insert(stack: &mut ScopeStack, name: u32, symbol: Symbol) -> bool {
+    if stack.scopes_len == 0 { return false }
+    return insert_at(stack, stack.scopes_len as u32 - 1, name, symbol)
+}
+
+fn lookup_in_scope(stack: &ScopeStack, scope_idx: u32, name: u32, out: &mut Symbol) -> bool {
+    let scope = scope_at(stack, scope_idx)
+    let symbols = symbols_of(&scope)
+    let found = { map.find_occupied(&symbols, name as u64, hash_name, eq_name) }
+    match found {
+        Some(slot) => {
+            let slot_index: usize = slot
+            out.* = list.read_at[Symbol](symbols.values, slot_index)
+            return true
+        },
+        None => {
+            out.* = empty_symbol()
+            return false
+        },
+    }
+}
+
+fn lookup(stack: &ScopeStack, name: u32, start_scope: u32, out: &mut Symbol) -> bool {
+    mut scope_idx = start_scope
+    while scope_idx != no_scope {
+        if lookup_in_scope(stack, scope_idx, name, out) { return true }
+        let scope = scope_at(stack, scope_idx)
+        scope_idx = scope.parent
+    }
+    out.* = empty_symbol()
+    return false
+}
+
+fn lookup_current(stack: &ScopeStack, name: u32, out: &mut Symbol) -> bool {
+    if stack.scopes_len == 0 {
+        out.* = empty_symbol()
+        return false
+    }
+    return lookup_in_scope(stack, stack.scopes_len as u32 - 1, name, out)
+}
+
+fn current_scope(stack: &ScopeStack) -> u32 {
+    if stack.scopes_len == 0 { unreachable }
+    return stack.scopes_len as u32 - 1
+}
+
+fn depth(stack: &ScopeStack, scope_idx: u32) -> u32 {
+    let scope = scope_at(stack, scope_idx)
+    return scope.depth
+}
+
+fn scope_count(stack: &ScopeStack) -> usize {
+    return stack.scopes_len
+}
+
+fn scope_name_count(stack: &ScopeStack, scope_idx: u32) -> usize {
+    let scope = scope_at(stack, scope_idx)
+    return scope.order_len
+}
+
+fn scope_name_at(stack: &ScopeStack, scope_idx: u32, index: usize) -> u32 {
+    let scope = scope_at(stack, scope_idx)
+    if index >= scope.order_len { unreachable }
+    return list.read_at[u32](scope.order_data, index)
+}
+
+test "scope stack basic operations and replacement" {
+    region work {
+        mut stack = new()
+        mut global: u32 = no_scope
+        { assert(push_scope(&mut stack, no_scope, &mut global)) }
+        assert(global == 0)
+        { assert(scope_count(&stack) == 1) }
+        mut symbol = empty_symbol()
+        symbol.name = 10
+        symbol.kind = Local as u8
+        symbol.decl_node = 1
+        { assert(insert(&mut stack, 10, symbol)) }
+        mut found = empty_symbol()
+        let basic_found = { lookup(&stack, 10, current_scope(&stack), &mut found) }
+        { assert(basic_found) }
+        assert(found.kind == Local as u8)
+        { assert(!lookup(&stack, 11, current_scope(&stack), &mut found)) }
+        symbol.decl_node = 2
+        { assert(insert(&mut stack, 10, symbol)) }
+        { assert(lookup(&stack, 10, current_scope(&stack), &mut found)) }
+        assert(found.decl_node == 2)
+        { assert(scope_name_count(&stack, global) == 1) }
+    }
+}
+
+test "nested lookup, shadowing, and depth" {
+    region work {
+        mut stack = new()
+        mut global: u32 = no_scope
+        mut inner: u32 = no_scope
+        { assert(push_scope(&mut stack, no_scope, &mut global)) }
+        mut outer = empty_symbol()
+        outer.name = 20
+        outer.kind = Function as u8
+        outer.decl_node = 3
+        { assert(insert(&mut stack, 20, outer)) }
+        { assert(push_scope(&mut stack, global, &mut inner)) }
+        assert(inner == 1)
+        { assert(depth(&stack, inner) == 1) }
+        mut local = empty_symbol()
+        local.name = 21
+        local.kind = Local as u8
+        local.decl_node = 4
+        { assert(insert(&mut stack, 21, local)) }
+        mut found = empty_symbol()
+        { assert(lookup(&stack, 20, inner, &mut found)) }
+        assert(found.decl_node == 3)
+        { assert(lookup(&stack, 21, inner, &mut found)) }
+        assert(found.decl_node == 4)
+        { assert(!lookup(&stack, 21, global, &mut found)) }
+        local.name = 20
+        local.decl_node = 5
+        { assert(insert(&mut stack, 20, local)) }
+        { assert(lookup(&stack, 20, inner, &mut found)) }
+        assert(found.decl_node == 5)
+        { assert(scope_name_at(&stack, inner, 1 as usize) == 20) }
+        { pop_scope(&mut stack) }
+        { assert(scope_count(&stack) == 1) }
+    }
+}

@@ -1,0 +1,7 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind builtin "i64" at 2:18 -> builtin
+  bind builtin "i32" at 3:15 -> builtin
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

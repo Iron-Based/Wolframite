@@ -1,0 +1,6 @@
+wfr-resolution 1
+entry "invalid_byte.wfr"
+module 0 path="invalid_byte.wfr" source=0
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error parser invalid_byte.wfr:2:18

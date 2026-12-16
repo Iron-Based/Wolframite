@@ -1,0 +1,25 @@
+wfr-resolution 1
+entry "structs.wfr"
+module 0 path="structs.wfr" source=0
+  bind struct "Vec2" at 6:11 -> "structs.wfr":1:8
+  bind struct "Vec2" at 6:20 -> "structs.wfr":1:8
+  bind struct "Vec2" at 6:29 -> "structs.wfr":1:8
+  bind struct "Vec2" at 7:12 -> "structs.wfr":1:8
+  bind param "a" at 7:23 -> "structs.wfr":6:8
+  bind param "b" at 7:29 -> "structs.wfr":6:17
+  bind param "a" at 7:39 -> "structs.wfr":6:8
+  bind param "b" at 7:45 -> "structs.wfr":6:17
+  bind struct "Vec2" at 10:18 -> "structs.wfr":1:8
+  bind builtin "i32" at 10:27 -> builtin
+  bind param "v" at 11:12 -> "structs.wfr":10:15
+  bind param "v" at 11:18 -> "structs.wfr":10:15
+  bind builtin "i32" at 14:14 -> builtin
+  bind struct "Vec2" at 15:14 -> "structs.wfr":1:8
+  bind struct "Vec2" at 16:14 -> "structs.wfr":1:8
+  bind function "add" at 17:14 -> "structs.wfr":6:4
+  bind local "v1" at 17:18 -> "structs.wfr":15:9
+  bind local "v2" at 17:22 -> "structs.wfr":16:9
+  bind function "length_sum" at 18:12 -> "structs.wfr":10:4
+  bind local "v3" at 18:23 -> "structs.wfr":17:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -1,0 +1,6 @@
+wfr-resolution 1
+entry "truncated_escape.wfr"
+module 0 path="truncated_escape.wfr" source=0
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error lexer truncated_escape.wfr:2:11

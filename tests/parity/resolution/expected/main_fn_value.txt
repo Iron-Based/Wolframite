@@ -1,0 +1,10 @@
+wfr-resolution 1
+entry "main_fn_value.wfr"
+module 0 path="main_fn_value.wfr" source=0
+  bind builtin "i32" at 1:16 -> builtin
+  bind builtin "i32" at 4:14 -> builtin
+  bind function "main" at 5:13 -> "main_fn_value.wfr":4:4
+  bind function "helper" at 6:12 -> "main_fn_value.wfr":1:4
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic main_fn_value.wfr:5:13

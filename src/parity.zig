@@ -155,6 +155,9 @@ fn runMain(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     if (args.len > 0 and std.mem.eql(u8, args[0], "module-graph")) {
         return runModuleGraphCommand(gpa, io, args[1..]);
     }
+    if (args.len > 0 and std.mem.eql(u8, args[0], "resolution")) {
+        return runResolutionCommand(gpa, io, args[1..]);
+    }
 
     var options: Options = .{ .target = hostTarget() };
     var i: usize = 0;
@@ -205,6 +208,28 @@ fn produceModuleGraphDump(gpa: Allocator, io: Io, source_path: []const u8) ![]co
     var graph = module_graph_mod.ModuleGraph.init(gpa, &diagnostics);
     try graph.load(io, directory, entry_path);
     return writeModuleGraph(gpa, &graph, &diagnostics, entry_path);
+}
+
+fn runResolutionCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
+    if (args.len != 2) return usageError(io, "resolution requires a source path and output file");
+    const first = try produceResolutionDump(gpa, io, args[0]);
+    const second = try produceResolutionDump(gpa, io, args[0]);
+    try expectEqualBytes(first, second, error.ResolutionDumpNotDeterministic);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[1], .data = first });
+    return 0;
+}
+
+fn produceResolutionDump(gpa: Allocator, io: Io, source_path: []const u8) ![]const u8 {
+    const parent = std.fs.path.dirname(source_path) orelse ".";
+    const entry_path = std.fs.path.basename(source_path);
+    var directory = try std.Io.Dir.cwd().openDir(io, parent, .{});
+    defer directory.close(io);
+
+    var diagnostics = diag.Diagnostics.init(gpa);
+    diagnostics.owns_messages = true;
+    var graph = module_graph_mod.ModuleGraph.init(gpa, &diagnostics);
+    try graph.load(io, directory, entry_path);
+    return writeResolutionDump(gpa, &graph, &diagnostics, entry_path);
 }
 
 fn runSnapshotCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
@@ -739,6 +764,73 @@ fn writeModuleGraph(
         }
     }
 
+    try writer.writeAll("diagnostics\n");
+    const diagnostic_text = try writeDiagnostics(gpa, diagnostics, entry_path, !diagnostics.hasErrors());
+    try writer.writeAll(diagnostic_text);
+    return allocating.toOwnedSlice();
+}
+
+fn bindingKindName(kind: compiler.resolve.BindingKind) []const u8 {
+    return switch (kind) {
+        .local => "local",
+        .param => "param",
+        .global => "global",
+        .function => "function",
+        .struct_type => "struct",
+        .enum_type => "enum",
+        .generic_param => "generic_param",
+        .module => "module",
+        .prelude_fn => "prelude",
+        .builtin => "builtin",
+        .variant => "variant",
+        .wildcard => "wildcard",
+        .unresolved => "unresolved",
+    };
+}
+
+fn writeResolutionDump(
+    gpa: Allocator,
+    graph: *const module_graph_mod.ModuleGraph,
+    diagnostics: *const diag.Diagnostics,
+    entry_path: []const u8,
+) ![]const u8 {
+    var buffer: std.ArrayList(u8) = .empty;
+    var allocating: std.Io.Writer.Allocating = .fromArrayList(gpa, &buffer);
+    const writer = &allocating.writer;
+    try writer.writeAll("wfr-resolution 1\nentry ");
+    try writeNormalizedQuoted(gpa, writer, entry_path);
+    try writer.writeByte('\n');
+
+    for (graph.modules.items, 0..) |module, module_index| {
+        try writer.print("module {d} path=", .{module_index});
+        try writeNormalizedQuoted(gpa, writer, module.path);
+        try writer.print(" source={d}\n", .{module.source_id});
+        for (graph.bindings.items) |binding| {
+            if (binding.use_name.source_id != module.source_id) continue;
+            const use_location = diag.locationFromOffset(module.source, binding.use_name.start);
+            try writer.print("  bind {s} ", .{bindingKindName(binding.kind)});
+            try compiler.canonical_ast.writeQuoted(writer, binding.use_name.slice(module.source));
+            try writer.print(" at {d}:{d}", .{ use_location.line, use_location.column });
+            if (binding.kind == .prelude_fn) {
+                try writer.print(" -> prelude={d}", .{binding.prelude.index});
+            } else if (binding.decl_node == .none) {
+                try writer.print(" -> {s}", .{bindingKindName(binding.kind)});
+            } else {
+                const target = graph.arena.sourceFile(binding.decl_name.source_id) orelse ast.SourceFile{
+                    .path = module.path,
+                    .text = module.source,
+                };
+                const decl_location = diag.locationFromOffset(target.text, binding.decl_name.start);
+                try writer.writeAll(" -> ");
+                try writeNormalizedQuoted(gpa, writer, target.path);
+                try writer.print(":{d}:{d}", .{ decl_location.line, decl_location.column });
+            }
+            if (binding.use_node != .none and graph.arena.get(binding.use_node).* == .fn_ref) {
+                try writer.writeAll(" fn_ref");
+            }
+            try writer.writeByte('\n');
+        }
+    }
     try writer.writeAll("diagnostics\n");
     const diagnostic_text = try writeDiagnostics(gpa, diagnostics, entry_path, !diagnostics.hasErrors());
     try writer.writeAll(diagnostic_text);

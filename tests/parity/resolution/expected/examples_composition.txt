@@ -1,0 +1,26 @@
+wfr-resolution 1
+entry "composition.wfr"
+module 0 path="composition.wfr" source=0
+  bind builtin "i32" at 1:11 -> builtin
+  bind builtin "i32" at 1:19 -> builtin
+  bind param "x" at 1:25 -> "composition.wfr":1:8
+  bind builtin "i32" at 3:14 -> builtin
+  bind builtin "i32" at 3:22 -> builtin
+  bind param "x" at 3:28 -> "composition.wfr":3:11
+  bind builtin "i32" at 5:14 -> builtin
+  bind builtin "i32" at 5:22 -> builtin
+  bind param "x" at 5:28 -> "composition.wfr":5:11
+  bind param "x" at 5:32 -> "composition.wfr":5:11
+  bind builtin "i32" at 7:14 -> builtin
+  bind prelude "compose" at 8:13 -> prelude=8
+  bind function "inc" at 8:21 -> "composition.wfr":1:4 fn_ref
+  bind function "double" at 8:26 -> "composition.wfr":3:4 fn_ref
+  bind prelude "compose" at 9:13 -> prelude=8
+  bind function "double" at 9:21 -> "composition.wfr":3:4 fn_ref
+  bind function "square" at 9:29 -> "composition.wfr":5:4 fn_ref
+  bind local "f" at 10:13 -> "composition.wfr":8:9
+  bind local "g" at 11:13 -> "composition.wfr":9:9
+  bind local "a" at 12:12 -> "composition.wfr":10:9
+  bind local "b" at 12:16 -> "composition.wfr":11:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

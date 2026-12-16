@@ -1,0 +1,29 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind builtin "i32" at 1:13 -> builtin
+  bind builtin "i32" at 1:21 -> builtin
+  bind param "d" at 1:27 -> "main.wfr":1:10
+  bind builtin "i32" at 2:12 -> builtin
+  bind builtin "i32" at 2:21 -> builtin
+  bind builtin "i32" at 2:29 -> builtin
+  bind param "v1" at 2:35 -> "main.wfr":2:8
+  bind param "v2" at 2:40 -> "main.wfr":2:17
+  bind builtin "i32" at 4:21 -> builtin
+  bind builtin "i32" at 4:30 -> builtin
+  bind builtin "i32" at 4:39 -> builtin
+  bind builtin "i32" at 4:47 -> builtin
+  bind param "d" at 5:18 -> "main.wfr":4:18
+  bind function "speak" at 5:23 -> "main.wfr":1:4 fn_ref
+  bind param "v1" at 6:21 -> "main.wfr":4:26
+  bind function "add" at 6:27 -> "main.wfr":2:4
+  bind wildcard "_" at 6:31 -> wildcard
+  bind param "v2" at 6:34 -> "main.wfr":4:35
+  bind param "v1" at 7:21 -> "main.wfr":4:26
+  bind function "add" at 7:27 -> "main.wfr":2:4
+  bind param "v2" at 7:31 -> "main.wfr":4:35
+  bind local "spoken" at 8:12 -> "main.wfr":5:9
+  bind local "with_hole" at 8:21 -> "main.wfr":6:9
+  bind local "prepended" at 8:33 -> "main.wfr":7:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

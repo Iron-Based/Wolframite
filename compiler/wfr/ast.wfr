@@ -120,6 +120,7 @@ fn paren_expr_kind() -> NodeKind { return ParenExpr }
 fn struct_init_kind() -> NodeKind { return StructInit }
 fn range_expr_kind() -> NodeKind { return RangeExpr }
 fn fn_type_kind() -> NodeKind { return FnType }
+fn fn_ref_kind() -> NodeKind { return FnRef }
 fn closure_kind() -> NodeKind { return Closure }
 fn comptime_block_kind() -> NodeKind { return ComptimeBlock }
 fn comptime_expr_kind() -> NodeKind { return ComptimeExpr }

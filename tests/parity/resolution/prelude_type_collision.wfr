@@ -1,0 +1,6 @@
+enum Option[T] { Some(T), None }
+struct Result { value: i32 }
+fn main() -> i32 {
+    let Option = 1
+    return Option
+}

@@ -1,0 +1,10 @@
+wfr-resolution 1
+entry "self_type.wfr"
+module 0 path="self_type.wfr" source=0
+  bind unresolved "Self" at 1:16 -> unresolved
+  bind unresolved "Self" at 1:25 -> unresolved
+  bind param "x" at 2:12 -> "self_type.wfr":1:13
+diagnostics
+rejected errors=2 warnings=0 notes=0 infos=0
+error semantic self_type.wfr:1:16
+error semantic self_type.wfr:1:25

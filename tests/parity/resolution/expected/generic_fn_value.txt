@@ -1,0 +1,11 @@
+wfr-resolution 1
+entry "generic_fn_value.wfr"
+module 0 path="generic_fn_value.wfr" source=0
+  bind generic_param "T" at 1:19 -> "generic_fn_value.wfr":1:10
+  bind generic_param "T" at 1:25 -> "generic_fn_value.wfr":1:10
+  bind param "list" at 2:12 -> "generic_fn_value.wfr":1:13
+  bind builtin "i32" at 4:14 -> builtin
+  bind function "first" at 5:13 -> "generic_fn_value.wfr":1:4
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic generic_fn_value.wfr:5:13

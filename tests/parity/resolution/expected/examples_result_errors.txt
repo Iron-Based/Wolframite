@@ -1,0 +1,37 @@
+wfr-resolution 1
+entry "result_errors.wfr"
+module 0 path="result_errors.wfr" source=0
+  bind builtin "i32" at 1:14 -> builtin
+  bind builtin "i32" at 1:22 -> builtin
+  bind enum "Result" at 1:30 -> "<prelude>":2:6
+  bind builtin "i32" at 1:37 -> builtin
+  bind builtin "String" at 1:42 -> builtin
+  bind param "b" at 2:8 -> "result_errors.wfr":1:19
+  bind variant "Err" at 3:16 -> "<prelude>":2:28
+  bind variant "Ok" at 5:12 -> "<prelude>":2:21
+  bind param "a" at 5:15 -> "result_errors.wfr":1:11
+  bind param "b" at 5:19 -> "result_errors.wfr":1:19
+  bind builtin "i32" at 8:15 -> builtin
+  bind builtin "i32" at 8:23 -> builtin
+  bind builtin "i32" at 8:31 -> builtin
+  bind enum "Result" at 8:39 -> "<prelude>":2:6
+  bind builtin "i32" at 8:46 -> builtin
+  bind builtin "String" at 8:51 -> builtin
+  bind function "divide" at 9:13 -> "result_errors.wfr":1:4
+  bind param "a" at 9:20 -> "result_errors.wfr":8:12
+  bind param "b" at 9:23 -> "result_errors.wfr":8:20
+  bind function "divide" at 10:13 -> "result_errors.wfr":1:4
+  bind local "x" at 10:20 -> "result_errors.wfr":9:9
+  bind param "c" at 10:23 -> "result_errors.wfr":8:28
+  bind variant "Ok" at 11:12 -> "<prelude>":2:21
+  bind local "y" at 11:15 -> "result_errors.wfr":10:9
+  bind builtin "i32" at 14:14 -> builtin
+  bind function "compute" at 15:13 -> "result_errors.wfr":8:4
+  bind local "r" at 16:18 -> "result_errors.wfr":15:9
+  bind variant "Ok" at 17:9 -> "<prelude>":2:21
+  bind local "v" at 17:12 -> "result_errors.wfr":17:12
+  bind local "v" at 17:18 -> "result_errors.wfr":17:12
+  bind variant "Err" at 18:9 -> "<prelude>":2:28
+  bind local "e" at 18:13 -> "result_errors.wfr":18:13
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

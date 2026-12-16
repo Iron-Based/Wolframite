@@ -1,0 +1,12 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind builtin "i32" at 1:11 -> builtin
+  bind builtin "i32" at 1:19 -> builtin
+  bind builtin "i32" at 1:27 -> builtin
+  bind param "a" at 1:33 -> "main.wfr":1:8
+  bind param "b" at 1:37 -> "main.wfr":1:16
+  bind prelude "assert" at 4:5 -> prelude=1
+  bind function "add" at 4:12 -> "main.wfr":1:4
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

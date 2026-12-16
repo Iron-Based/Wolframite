@@ -1,0 +1,2 @@
+fn wfr_std_print(value: String) { }
+fn main() -> i32 { return 0 }

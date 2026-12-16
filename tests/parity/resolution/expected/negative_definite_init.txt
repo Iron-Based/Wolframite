@@ -1,0 +1,8 @@
+wfr-resolution 1
+entry "definite_init.wfr"
+module 0 path="definite_init.wfr" source=0
+  bind builtin "i32" at 1:14 -> builtin
+  bind builtin "i32" at 2:16 -> builtin
+  bind local "value" at 3:12 -> "definite_init.wfr":2:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

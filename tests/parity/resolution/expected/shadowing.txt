@@ -1,0 +1,15 @@
+wfr-resolution 1
+entry "shadowing.wfr"
+module 0 path="shadowing.wfr" source=0
+  bind builtin "i32" at 1:11 -> builtin
+  bind builtin "i32" at 1:19 -> builtin
+  bind builtin "i32" at 1:27 -> builtin
+  bind param "a" at 2:12 -> "shadowing.wfr":1:8
+  bind param "b" at 2:16 -> "shadowing.wfr":1:16
+  bind builtin "i32" at 4:14 -> builtin
+  bind local "add" at 7:21 -> "shadowing.wfr":5:9
+  bind prelude "assert" at 8:9 -> prelude=1
+  bind local "inner" at 8:16 -> "shadowing.wfr":7:13
+  bind local "add" at 10:12 -> "shadowing.wfr":5:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -1,0 +1,8 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind builtin "usize" at 1:31 -> builtin
+  bind builtin "usize" at 1:41 -> builtin
+  bind builtin "usize" at 2:33 -> builtin
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -1,0 +1,11 @@
+wfr-resolution 1
+entry "externs.wfr"
+module 0 path="externs.wfr" source=0
+  bind builtin "String" at 1:37 -> builtin
+  bind builtin "i64" at 1:48 -> builtin
+  bind builtin "String" at 3:32 -> builtin
+  bind builtin "i32" at 5:14 -> builtin
+  bind function "wfr_std_string_len" at 6:9 -> "externs.wfr":1:11
+  bind function "wfr_std_print" at 9:5 -> "externs.wfr":3:11
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

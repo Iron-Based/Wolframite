@@ -1,0 +1,56 @@
+wfr-resolution 1
+entry "separate_objects.wfr"
+module 0 path="separate_objects.wfr" source=0
+  bind builtin "i32" at 6:14 -> builtin
+  bind module "left" at 7:9 -> "separate_objects.wfr":1:25
+  bind function "compute" at 7:14 -> "separate_left.wfr":5:4
+  bind module "right" at 8:9 -> "separate_objects.wfr":2:26
+  bind function "compute" at 8:15 -> "separate_right.wfr":3:4
+  bind module "util" at 9:9 -> "separate_objects.wfr":4:25
+  bind function "expected" at 9:14 -> "separate_util.wfr":3:4
+  bind module "core" at 10:9 -> "separate_objects.wfr":3:25
+  bind function "base_value" at 10:14 -> "separate_core.wfr":11:4
+  bind prelude "print" at 12:5 -> prelude=0
+  bind module "left" at 12:11 -> "separate_objects.wfr":1:25
+  bind function "label" at 12:16 -> "separate_left.wfr":9:4
+  bind prelude "print" at 13:5 -> prelude=0
+  bind module "right" at 13:11 -> "separate_objects.wfr":2:26
+  bind function "label" at 13:17 -> "separate_right.wfr":7:4
+  bind prelude "print" at 14:5 -> prelude=0
+  bind module "util" at 14:11 -> "separate_objects.wfr":4:25
+  bind function "summary" at 14:16 -> "separate_util.wfr":7:4
+module 1 path="separate_left.wfr" source=1
+  bind builtin "i32" at 3:12 -> builtin
+  bind builtin "i32" at 5:19 -> builtin
+  bind builtin "i32" at 5:27 -> builtin
+  bind module "core" at 6:12 -> "separate_left.wfr":1:25
+  bind function "identity" at 6:17 -> "separate_core.wfr":3:4
+  bind param "value" at 6:26 -> "separate_left.wfr":5:12
+  bind global "str_0" at 6:39 -> "separate_left.wfr":3:5
+  bind builtin "String" at 9:15 -> builtin
+module 2 path="separate_core.wfr" source=2
+  bind builtin "i32" at 1:11 -> builtin
+  bind generic_param "T" at 3:23 -> "separate_core.wfr":3:13
+  bind generic_param "T" at 3:29 -> "separate_core.wfr":3:13
+  bind param "value" at 4:12 -> "separate_core.wfr":3:16
+  bind builtin "i32" at 7:18 -> builtin
+  bind builtin "i32" at 7:26 -> builtin
+  bind param "value" at 8:12 -> "separate_core.wfr":7:11
+  bind global "base" at 8:20 -> "separate_core.wfr":1:5
+  bind builtin "i32" at 11:20 -> builtin
+  bind global "base" at 12:12 -> "separate_core.wfr":1:5
+module 3 path="separate_right.wfr" source=3
+  bind builtin "i32" at 3:19 -> builtin
+  bind builtin "i32" at 3:27 -> builtin
+  bind module "core" at 4:12 -> "separate_right.wfr":1:25
+  bind function "identity" at 4:17 -> "separate_core.wfr":3:4
+  bind builtin "i32" at 4:26 -> builtin
+  bind param "value" at 4:31 -> "separate_right.wfr":3:12
+  bind builtin "String" at 7:15 -> builtin
+module 4 path="separate_util.wfr" source=4
+  bind builtin "i32" at 3:18 -> builtin
+  bind module "core" at 4:12 -> "separate_util.wfr":1:25
+  bind function "triple" at 4:17 -> "separate_core.wfr":7:4
+  bind builtin "String" at 7:17 -> builtin
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -400,6 +400,34 @@ graph. Interned u32 strings are the only path and symbol keys, load-stack states
 detect cycles at the importing declaration, and the manifest run verifies that
 its ambient region releases all allocations.
 
+The native resolver's dedicated binding and diagnostic check is run from the
+repository root:
+
+```text
+zig build parity
+zig build ore -- test compiler/wfr/resolve_parity.wfr
+```
+
+`compiler/wfr/resolve_parity.manifest` selects **108** entries: every top-level
+`.wfr` input from the ordinary example, negative, bootstrap, and documentation
+corpora, plus 19 focused resolver fixtures (the `examples/imports.wfr` entry is
+shared with the ordinary corpus). Every `wfr-resolution 1` record matches the
+seed byte-for-byte on two independent loads. Records contain source-level use
+sites, symbol kinds, declaration sites, prelude slots, post-resolution `fn_ref`
+markers, and the accept/reject count and source location of every diagnostic.
+Internal AST and scope handles are deliberately excluded.
+
+The seed producer writes one record with
+`zig build parity -- resolution <source> <output-file>` and checks determinism
+before writing. Both resolvers retain binding events after their local scopes
+are popped. Module roots share graph-wide scope storage and the same interned
+u32 names as paths and namespace symbols. The compiler-provided `Option` and
+`Result` declarations are parsed once into the shared AST pool with a distinct
+virtual source id, then injected into every module root. Composition-prelude
+names and runtime symbols are reserved at every declaration and binding site;
+import aliases expose only the target module's root scope. The manifest run
+also verifies that its ambient region releases all allocations.
+
 ### 4.2 Explicit baseline divergences
 
 The following current behaviors are recorded, not hidden by the green harness:
@@ -576,3 +604,18 @@ with their recursive imports. The negative entries are the existing
 inputs. `left/util.wfr` and `right/util.wfr` support the ambiguity case. These
 records cover graph structure, per-module symbols and aliases, and diagnostic
 acceptance and locations; they do not replace the ordinary H1–H7 snapshots.
+
+### 5.10 Resolver binding inputs
+
+`compiler/wfr/resolve_parity.manifest` maps each entry to a seed-generated
+`wfr-resolution 1` record under `tests/parity/resolution/expected/`. The ordinary
+entries are the same top-level example, bootstrap, negative, and documentation
+sources used by the main harness; recursive imports are resolved as part of
+their entry graphs. The focused inputs under `tests/parity/resolution/` cover
+first-class function values and rewrites, implicit `Option`/`Result` construction
+and matching, lexical shadowing, extern and prelude pipeline callees, undefined
+names, invalid generic/extern/main/prelude function values, runtime and prelude
+collisions at every binder kind, composition-name reservations, duplicate
+fields/variants/parameters/externs, and missing module members. These records
+check binding sites and resolver-stage diagnostics; they do not include later
+typechecking or lowering artifacts.

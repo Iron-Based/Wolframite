@@ -1,0 +1,14 @@
+wfr-resolution 1
+entry "table_switch.wfr"
+module 0 path="table_switch.wfr" source=0
+  bind builtin "i32" at 1:13 -> builtin
+  bind builtin "i32" at 1:21 -> builtin
+  bind param "x" at 2:18 -> "table_switch.wfr":1:10
+  bind builtin "i32" at 70:14 -> builtin
+  bind function "dense" at 71:8 -> "table_switch.wfr":1:4
+  bind function "dense" at 72:8 -> "table_switch.wfr":1:4
+  bind function "dense" at 73:8 -> "table_switch.wfr":1:4
+  bind function "dense" at 74:8 -> "table_switch.wfr":1:4
+  bind function "dense" at 75:8 -> "table_switch.wfr":1:4
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

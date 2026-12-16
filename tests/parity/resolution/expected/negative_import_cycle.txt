@@ -1,0 +1,7 @@
+wfr-resolution 1
+entry "import_cycle.wfr"
+module 0 path="import_cycle.wfr" source=0
+module 1 path="import_cycle_other.wfr" source=1
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic import_cycle_other.wfr:1:8

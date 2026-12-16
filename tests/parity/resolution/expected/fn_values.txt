@@ -1,0 +1,21 @@
+wfr-resolution 1
+entry "fn_values.wfr"
+module 0 path="fn_values.wfr" source=0
+  bind builtin "i32" at 1:11 -> builtin
+  bind builtin "i32" at 1:19 -> builtin
+  bind param "x" at 2:12 -> "fn_values.wfr":1:8
+  bind builtin "i32" at 4:16 -> builtin
+  bind builtin "i32" at 4:24 -> builtin
+  bind builtin "i32" at 4:32 -> builtin
+  bind builtin "i32" at 4:40 -> builtin
+  bind param "f" at 5:12 -> "fn_values.wfr":4:10
+  bind param "x" at 5:14 -> "fn_values.wfr":4:29
+  bind builtin "i32" at 7:14 -> builtin
+  bind function "inc" at 8:13 -> "fn_values.wfr":1:4 fn_ref
+  bind function "inc" at 9:18 -> "fn_values.wfr":1:4 fn_ref
+  bind function "apply" at 10:12 -> "fn_values.wfr":4:4
+  bind function "inc" at 10:18 -> "fn_values.wfr":1:4 fn_ref
+  bind local "y" at 10:23 -> "fn_values.wfr":9:9
+  bind local "f" at 10:28 -> "fn_values.wfr":8:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -1,0 +1,6 @@
+wfr-resolution 1
+entry "runtime_symbol_collision.wfr"
+module 0 path="runtime_symbol_collision.wfr" source=0
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic runtime_symbol_collision.wfr:1:4

@@ -1,0 +1,21 @@
+fn param(print: i32) -> i32 { return print }
+fn generic[T](print: T) -> i32 { return 0 }
+fn range() -> i32 {
+    for print in 0..3 { return print }
+    return 0
+}
+fn each() -> i32 {
+    let items = "abc"
+    for print in items { return 1 }
+    return 0
+}
+fn closure() -> i32 {
+    let f = |print: i32| print
+    return 0
+}
+fn pattern(value: Option[i32]) -> i32 {
+    return match value {
+        Some(print) => print,
+        None => 0,
+    }
+}

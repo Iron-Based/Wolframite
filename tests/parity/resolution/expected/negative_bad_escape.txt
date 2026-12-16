@@ -1,0 +1,6 @@
+wfr-resolution 1
+entry "bad_escape.wfr"
+module 0 path="bad_escape.wfr" source=0
+  bind builtin "i32" at 1:14 -> builtin
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

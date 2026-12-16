@@ -1,0 +1,19 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind enum "Option" at 1:27 -> "<prelude>":1:6
+  bind builtin "i32" at 1:34 -> builtin
+  bind builtin "i32" at 1:43 -> builtin
+  bind param "value" at 2:18 -> "main.wfr":1:20
+  bind variant "Some" at 2:26 -> "<prelude>":1:18
+  bind local "item" at 2:31 -> "main.wfr":2:31
+  bind local "item" at 2:40 -> "main.wfr":2:31
+  bind variant "None" at 2:46 -> "<prelude>":1:27
+  bind builtin "i32" at 5:19 -> builtin
+  bind enum "Result" at 5:27 -> "<prelude>":2:6
+  bind builtin "i32" at 5:34 -> builtin
+  bind builtin "String" at 5:39 -> builtin
+  bind variant "Ok" at 6:12 -> "<prelude>":2:21
+  bind param "value" at 6:15 -> "main.wfr":5:12
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

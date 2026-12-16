@@ -1,0 +1,11 @@
+wfr-resolution 1
+entry "slice_range_bounds.wfr"
+module 0 path="slice_range_bounds.wfr" source=0
+  bind builtin "i32" at 1:14 -> builtin
+  bind local "end" at 5:5 -> "slice_range_bounds.wfr":4:9
+  bind local "values" at 6:19 -> "slice_range_bounds.wfr":2:9
+  bind local "start" at 6:26 -> "slice_range_bounds.wfr":3:9
+  bind local "end" at 6:33 -> "slice_range_bounds.wfr":4:9
+  bind local "invalid" at 7:12 -> "slice_range_bounds.wfr":6:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

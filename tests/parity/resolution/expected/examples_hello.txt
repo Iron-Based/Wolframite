@@ -1,0 +1,7 @@
+wfr-resolution 1
+entry "hello.wfr"
+module 0 path="hello.wfr" source=0
+  bind builtin "i32" at 1:14 -> builtin
+  bind prelude "print" at 2:5 -> prelude=0
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

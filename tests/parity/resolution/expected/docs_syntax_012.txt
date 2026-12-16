@@ -1,0 +1,21 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind builtin "u8" at 3:22 -> builtin
+  bind builtin "f64" at 4:18 -> builtin
+  bind builtin "i32" at 5:21 -> builtin
+  bind enum "Color" at 7:24 -> "main.wfr":1:6
+  bind builtin "i32" at 7:41 -> builtin
+  bind builtin "u64" at 7:49 -> builtin
+  bind param "color" at 8:15 -> "main.wfr":7:17
+  bind builtin "u64" at 8:24 -> builtin
+  bind builtin "u64" at 9:32 -> builtin
+  bind local "bits" at 10:29 -> "main.wfr":9:9
+  bind builtin "f64" at 10:37 -> builtin
+  bind param "pointer" at 11:28 -> "main.wfr":7:31
+  bind builtin "usize" at 11:39 -> builtin
+  bind local "address" at 12:33 -> "main.wfr":11:9
+  bind builtin "i32" at 12:45 -> builtin
+  bind local "tag" at 13:12 -> "main.wfr":8:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

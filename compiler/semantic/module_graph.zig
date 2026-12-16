@@ -33,6 +33,7 @@ pub const ModuleGraph = struct {
     modules: std.ArrayListUnmanaged(Module) = .empty,
     by_path: std.StringHashMapUnmanaged(u32) = .empty,
     load_stack: std.ArrayListUnmanaged(u32) = .empty,
+    bindings: std.ArrayListUnmanaged(resolve_mod.Binding) = .empty,
     entry_module: ?u32 = null,
 
     pub fn init(allocator: Allocator, diagnostics: *diag.Diagnostics) ModuleGraph {
@@ -53,6 +54,7 @@ pub const ModuleGraph = struct {
         self.arena.deinit();
         self.by_path.deinit(self.allocator);
         self.load_stack.deinit(self.allocator);
+        self.bindings.deinit(self.allocator);
         for (self.modules.items) |module| {
             self.allocator.free(module.path);
             self.allocator.free(module.source);
@@ -80,6 +82,8 @@ pub const ModuleGraph = struct {
         self.entry_module = try self.loadModule(io, dir, &resolver, entry_path, null, null);
         self.scopes = resolver.scopes;
         resolver.scopes = scope_mod.ScopeStack.init(self.allocator);
+        self.bindings = resolver.bindings;
+        resolver.bindings = .empty;
     }
 
     fn loadModule(

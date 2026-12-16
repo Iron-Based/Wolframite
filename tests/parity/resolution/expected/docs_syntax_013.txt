@@ -1,0 +1,10 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind builtin "i32" at 1:23 -> builtin
+  bind local "value" at 4:30 -> "main.wfr":2:9
+  bind local "exclusive" at 5:9 -> "main.wfr":4:13
+  bind local "value" at 7:19 -> "main.wfr":2:9
+  bind local "shared" at 8:12 -> "main.wfr":7:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

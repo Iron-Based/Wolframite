@@ -1,0 +1,6 @@
+wfr-resolution 1
+entry "link_description.wfr"
+module 0 path="link_description.wfr" source=0
+  bind struct "LinkerArgs" at 37:12 -> "link_description.wfr":27:8
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

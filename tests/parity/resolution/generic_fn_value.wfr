@@ -1,0 +1,7 @@
+fn first[T](list: T) -> T {
+    return list
+}
+fn main() -> i32 {
+    let f = first
+    return 0
+}

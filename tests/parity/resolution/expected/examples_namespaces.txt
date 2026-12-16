@@ -1,0 +1,36 @@
+wfr-resolution 1
+entry "namespaces.wfr"
+module 0 path="namespaces.wfr" source=0
+  bind builtin "i32" at 4:14 -> builtin
+  bind module "math" at 5:18 -> "namespaces.wfr":1:20
+  bind function "twice_sum" at 5:23 -> "namespaces/math.wfr":3:4
+  bind module "strings" at 5:41 -> "namespaces.wfr":2:28
+  bind function "adjustment" at 5:49 -> "namespaces/text.wfr":1:4
+  bind local "result" at 6:9 -> "namespaces.wfr":5:9
+  bind prelude "print" at 7:5 -> prelude=0
+  bind module "strings" at 7:11 -> "namespaces.wfr":2:28
+  bind function "message" at 7:19 -> "namespaces/text.wfr":5:4
+  bind prelude "assert" at 12:5 -> prelude=1
+  bind module "math" at 12:12 -> "namespaces.wfr":1:20
+  bind function "twice_sum" at 12:17 -> "namespaces/math.wfr":3:4
+  bind module "strings" at 12:35 -> "namespaces.wfr":2:28
+  bind function "adjustment" at 12:43 -> "namespaces/text.wfr":1:4
+module 1 path="namespaces/math.wfr" source=1
+  bind builtin "i32" at 3:17 -> builtin
+  bind builtin "i32" at 3:25 -> builtin
+  bind builtin "i32" at 3:33 -> builtin
+  bind module "ops" at 4:12 -> "namespaces/math.wfr":1:8
+  bind function "add" at 4:16 -> "namespaces/ops.wfr":1:4
+  bind param "a" at 4:20 -> "namespaces/math.wfr":3:14
+  bind param "b" at 4:23 -> "namespaces/math.wfr":3:22
+module 2 path="namespaces/ops.wfr" source=2
+  bind builtin "i32" at 1:11 -> builtin
+  bind builtin "i32" at 1:19 -> builtin
+  bind builtin "i32" at 1:27 -> builtin
+  bind param "a" at 2:12 -> "namespaces/ops.wfr":1:8
+  bind param "b" at 2:16 -> "namespaces/ops.wfr":1:16
+module 3 path="namespaces/text.wfr" source=3
+  bind builtin "i32" at 1:20 -> builtin
+  bind builtin "String" at 5:17 -> builtin
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

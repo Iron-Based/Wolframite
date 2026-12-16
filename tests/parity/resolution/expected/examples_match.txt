@@ -1,0 +1,28 @@
+wfr-resolution 1
+entry "match.wfr"
+module 0 path="match.wfr" source=0
+  bind enum "Result" at 1:16 -> "<prelude>":2:6
+  bind builtin "i32" at 1:23 -> builtin
+  bind builtin "String" at 1:28 -> builtin
+  bind builtin "i32" at 1:40 -> builtin
+  bind param "r" at 2:18 -> "match.wfr":1:13
+  bind variant "Ok" at 3:9 -> "<prelude>":2:21
+  bind local "v" at 3:12 -> "match.wfr":3:12
+  bind local "v" at 3:18 -> "match.wfr":3:12
+  bind variant "Err" at 4:9 -> "<prelude>":2:28
+  bind local "e" at 4:13 -> "match.wfr":4:13
+  bind builtin "i32" at 8:16 -> builtin
+  bind builtin "String" at 8:24 -> builtin
+  bind param "x" at 9:18 -> "match.wfr":8:13
+  bind wildcard "_" at 12:9 -> wildcard
+  bind builtin "i32" at 16:14 -> builtin
+  bind variant "Ok" at 17:14 -> "<prelude>":2:21
+  bind variant "Err" at 18:14 -> "<prelude>":2:28
+  bind function "describe" at 19:13 -> "match.wfr":1:4
+  bind local "r1" at 19:22 -> "match.wfr":17:9
+  bind function "describe" at 20:13 -> "match.wfr":1:4
+  bind local "r2" at 20:22 -> "match.wfr":18:9
+  bind local "a" at 21:12 -> "match.wfr":19:9
+  bind local "b" at 21:16 -> "match.wfr":20:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

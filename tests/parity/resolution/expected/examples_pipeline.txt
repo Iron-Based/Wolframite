@@ -1,0 +1,30 @@
+wfr-resolution 1
+entry "pipeline.wfr"
+module 0 path="pipeline.wfr" source=0
+  bind builtin "i32" at 1:11 -> builtin
+  bind builtin "i32" at 1:19 -> builtin
+  bind param "x" at 1:25 -> "pipeline.wfr":1:8
+  bind builtin "i32" at 3:14 -> builtin
+  bind builtin "i32" at 3:22 -> builtin
+  bind param "x" at 3:28 -> "pipeline.wfr":3:11
+  bind builtin "i32" at 5:11 -> builtin
+  bind builtin "i32" at 5:19 -> builtin
+  bind builtin "i32" at 5:27 -> builtin
+  bind param "a" at 5:33 -> "pipeline.wfr":5:8
+  bind param "b" at 5:37 -> "pipeline.wfr":5:16
+  bind builtin "i32" at 7:14 -> builtin
+  bind prelude "pipe" at 8:13 -> prelude=7
+  bind function "inc" at 8:21 -> "pipeline.wfr":1:4 fn_ref
+  bind function "inc" at 9:18 -> "pipeline.wfr":1:4 fn_ref
+  bind function "inc" at 10:18 -> "pipeline.wfr":1:4 fn_ref
+  bind function "double" at 10:25 -> "pipeline.wfr":3:4 fn_ref
+  bind function "add" at 11:19 -> "pipeline.wfr":5:4
+  bind function "add" at 12:19 -> "pipeline.wfr":5:4
+  bind wildcard "_" at 12:23 -> wildcard
+  bind local "a" at 13:12 -> "pipeline.wfr":8:9
+  bind local "b" at 13:16 -> "pipeline.wfr":9:9
+  bind local "c" at 13:20 -> "pipeline.wfr":10:9
+  bind local "d" at 13:24 -> "pipeline.wfr":11:9
+  bind local "e" at 13:28 -> "pipeline.wfr":12:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

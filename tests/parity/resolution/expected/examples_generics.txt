@@ -1,0 +1,27 @@
+wfr-resolution 1
+entry "generics.wfr"
+module 0 path="generics.wfr" source=0
+  bind struct "Pair" at 6:19 -> "generics.wfr":1:8
+  bind generic_param "A" at 6:24 -> "generics.wfr":6:10
+  bind generic_param "B" at 6:27 -> "generics.wfr":6:13
+  bind generic_param "A" at 6:34 -> "generics.wfr":6:10
+  bind param "p" at 7:12 -> "generics.wfr":6:16
+  bind struct "Pair" at 10:18 -> "generics.wfr":1:8
+  bind generic_param "A" at 10:23 -> "generics.wfr":10:9
+  bind generic_param "B" at 10:26 -> "generics.wfr":10:12
+  bind struct "Pair" at 10:33 -> "generics.wfr":1:8
+  bind generic_param "B" at 10:38 -> "generics.wfr":10:12
+  bind generic_param "A" at 10:41 -> "generics.wfr":10:9
+  bind struct "Pair" at 11:12 -> "generics.wfr":1:8
+  bind param "p" at 11:27 -> "generics.wfr":10:15
+  bind param "p" at 11:47 -> "generics.wfr":10:15
+  bind builtin "i32" at 14:14 -> builtin
+  bind struct "Pair" at 15:13 -> "generics.wfr":1:8
+  bind function "first" at 16:13 -> "generics.wfr":6:4
+  bind local "p" at 16:19 -> "generics.wfr":15:9
+  bind function "swap" at 17:13 -> "generics.wfr":10:4
+  bind local "p" at 17:18 -> "generics.wfr":15:9
+  bind local "a" at 18:12 -> "generics.wfr":16:9
+  bind local "q" at 18:16 -> "generics.wfr":17:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

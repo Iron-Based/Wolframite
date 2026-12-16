@@ -35,6 +35,31 @@ pub fn isBuiltinTypeName(name: []const u8) bool {
 /// position a name denotes a type or a binding and is left untouched.
 const ExprPos = enum { value, type_ref, pattern };
 
+pub const BindingKind = enum(u8) {
+    local,
+    param,
+    global,
+    function,
+    struct_type,
+    enum_type,
+    generic_param,
+    module,
+    prelude_fn,
+    builtin,
+    variant,
+    wildcard,
+    unresolved,
+};
+
+pub const Binding = struct {
+    use_node: NodeIdx,
+    use_name: StringRef,
+    decl_node: NodeIdx,
+    decl_name: StringRef,
+    kind: BindingKind,
+    prelude: scope_mod.PreludeSlot = .none,
+};
+
 pub const Resolver = struct {
     allocator: Allocator,
     arena: *AstArena,
@@ -44,6 +69,7 @@ pub const Resolver = struct {
     diagnostics: *diag.Diagnostics,
     module_node: NodeIdx,
     active_module_scope: ?u32 = null,
+    bindings: std.ArrayListUnmanaged(Binding) = .empty,
 
     pub fn init(
         allocator: Allocator,
@@ -66,6 +92,48 @@ pub const Resolver = struct {
 
     pub fn deinit(self: *Resolver) void {
         self.scopes.deinit();
+        self.bindings.deinit(self.allocator);
+    }
+
+    fn bindingKind(kind: SymbolKind) BindingKind {
+        return switch (kind) {
+            .local => .local,
+            .param => .param,
+            .global => .global,
+            .function => .function,
+            .struct_type => .struct_type,
+            .enum_type => .enum_type,
+            .generic_param => .generic_param,
+            .module => .module,
+            .prelude_fn => .prelude_fn,
+        };
+    }
+
+    fn recordBinding(
+        self: *Resolver,
+        use_node: NodeIdx,
+        use_name: StringRef,
+        kind: BindingKind,
+        decl_node: NodeIdx,
+        decl_name: StringRef,
+        prelude_slot: scope_mod.PreludeSlot,
+    ) void {
+        self.bindings.append(self.allocator, .{
+            .use_node = use_node,
+            .use_name = use_name,
+            .decl_node = decl_node,
+            .decl_name = decl_name,
+            .kind = kind,
+            .prelude = prelude_slot,
+        }) catch {};
+    }
+
+    fn recordSymbol(self: *Resolver, use_node: NodeIdx, use_name: StringRef, symbol: Symbol) void {
+        self.recordBinding(use_node, use_name, bindingKind(symbol.kind), symbol.decl_node, symbol.name, symbol.prelude);
+    }
+
+    fn recordUnbound(self: *Resolver, use_node: NodeIdx, use_name: StringRef, kind: BindingKind) void {
+        self.recordBinding(use_node, use_name, kind, .none, .{ .start = 0, .end = 0 }, .none);
     }
 
     pub fn resolve(self: *Resolver) !void {
@@ -507,6 +575,9 @@ pub const Resolver = struct {
                 }
             }
             if (variant_info) |vi| {
+                const callee = self.arena.get(pattern.call.func);
+                const variant_name = self.arena.get(vi.variant_node).enum_variant.name;
+                self.recordBinding(pattern.call.func, callee.identifier, .variant, vi.variant_node, variant_name, .none);
                 _ = try self.scopes.pushScope(self.currentScope());
                 const variant = self.arena.get(vi.variant_node);
                 for (pattern.call.args.indices, 0..) |arg_idx, i| {
@@ -544,13 +615,26 @@ pub const Resolver = struct {
     fn resolveName(self: *Resolver, expr_idx: NodeIdx) ?Symbol {
         const id = self.arena.get(expr_idx).identifier;
         const name = self.nameSlice(id);
-        if (std.mem.eql(u8, name, "_")) return null;
-        if (isBuiltinTypeName(name)) return null;
-        if (ast.findEnumVariant(self.arena, self.source, self.module_node, name) != null) return null;
-        return self.scopes.lookup(name, self.currentScope()) orelse {
+        if (std.mem.eql(u8, name, "_")) {
+            self.recordUnbound(expr_idx, id, .wildcard);
+            return null;
+        }
+        if (isBuiltinTypeName(name)) {
+            self.recordUnbound(expr_idx, id, .builtin);
+            return null;
+        }
+        if (ast.findEnumVariant(self.arena, self.source, self.module_node, name)) |variant| {
+            const variant_name = self.arena.get(variant.variant_node).enum_variant.name;
+            self.recordBinding(expr_idx, id, .variant, variant.variant_node, variant_name, .none);
+            return null;
+        }
+        const symbol = self.scopes.lookup(name, self.currentScope()) orelse {
+            self.recordUnbound(expr_idx, id, .unresolved);
             self.errorAt(expr_idx, "undefined identifier '{s}'", .{name});
             return null;
         };
+        self.recordSymbol(expr_idx, id, symbol);
+        return symbol;
     }
 
     /// A `fn` name used as a value is a first-class function. Rewrite the
@@ -643,6 +727,9 @@ pub const Resolver = struct {
                 if (callee.* == .identifier and
                     ast.findEnumVariant(self.arena, self.source, self.module_node, self.nameSlice(callee.identifier)) != null)
                 {
+                    const variant = ast.findEnumVariant(self.arena, self.source, self.module_node, self.nameSlice(callee.identifier)).?;
+                    const variant_name = self.arena.get(variant.variant_node).enum_variant.name;
+                    self.recordBinding(c.func, callee.identifier, .variant, variant.variant_node, variant_name, .none);
                     // Enum variant constructor: the name resolves inside the
                     // enum's own scope, not the current one.
                 } else {
@@ -701,6 +788,8 @@ pub const Resolver = struct {
                 // identifier for the typechecker and the lowerer.
                 if (!self.isPreludeIdentifier(p.rhs) and !self.isExternIdentifier(p.rhs)) {
                     try self.resolveAt(.value, p.rhs);
+                } else {
+                    _ = self.resolveName(p.rhs);
                 }
             },
             .try_propagate, .move_expr, .deref => |inner| try self.resolveAt(.value, inner),
@@ -722,9 +811,13 @@ pub const Resolver = struct {
                     const object_name = self.nameSlice(object.identifier);
                     if (self.scopes.lookup(object_name, self.currentScope())) |sym| {
                         if (sym.kind == .module) {
+                            self.recordSymbol(fa.object, object.identifier, sym);
                             if (sym.module_scope) |target_scope| {
                                 const member_name = self.nameSlice(fa.field);
-                                if (self.scopes.scopes.items[target_scope].symbols.get(member_name) == null) {
+                                if (self.scopes.scopes.items[target_scope].symbols.get(member_name)) |member| {
+                                    self.recordSymbol(expr_idx, fa.field, member);
+                                } else {
+                                    self.recordUnbound(expr_idx, fa.field, .unresolved);
                                     self.errorAt(expr_idx, "module '{s}' has no member '{s}'", .{ object_name, member_name });
                                 }
                             }

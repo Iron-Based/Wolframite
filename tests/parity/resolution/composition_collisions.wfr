@@ -1,0 +1,5 @@
+let id = 1
+let pipe = 2
+let compose = 3
+let curry = 4
+let uncurry = 5

@@ -1,0 +1,27 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind struct "Person" at 3:13 -> "main.wfr":1:8
+  bind builtin "String" at 3:24 -> builtin
+  bind param "p" at 3:53 -> "main.wfr":3:10
+  bind struct "Person" at 4:27 -> "main.wfr":1:8
+  bind builtin "String" at 4:38 -> builtin
+  bind struct "Person" at 4:49 -> "main.wfr":1:8
+  bind builtin "String" at 4:60 -> builtin
+  bind param "speaker" at 5:23 -> "main.wfr":4:15
+  bind param "p" at 5:31 -> "main.wfr":4:46
+  bind generic_param "T" at 7:16 -> "main.wfr":7:10
+  bind builtin "String" at 7:22 -> builtin
+  bind function "speak" at 7:49 -> "main.wfr":3:4
+  bind param "p" at 7:55 -> "main.wfr":7:13
+  bind struct "Person" at 9:20 -> "main.wfr":1:8
+  bind builtin "String" at 9:31 -> builtin
+  bind function "greet_with" at 10:19 -> "main.wfr":4:4
+  bind function "speak" at 10:30 -> "main.wfr":3:4 fn_ref
+  bind param "p" at 10:37 -> "main.wfr":9:17
+  bind function "greet" at 11:23 -> "main.wfr":7:4
+  bind param "p" at 11:29 -> "main.wfr":9:17
+  bind local "dynamic" at 12:12 -> "main.wfr":10:9
+  bind local "specialized" at 12:22 -> "main.wfr":11:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

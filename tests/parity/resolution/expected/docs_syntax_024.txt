@@ -1,0 +1,20 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind struct "Vec2" at 3:12 -> "main.wfr":1:8
+  bind struct "Vec2" at 3:22 -> "main.wfr":1:8
+  bind struct "Vec2" at 3:31 -> "main.wfr":1:8
+  bind struct "Vec2" at 4:12 -> "main.wfr":1:8
+  bind param "v1" at 4:23 -> "main.wfr":3:8
+  bind param "v2" at 4:30 -> "main.wfr":3:18
+  bind param "v1" at 4:41 -> "main.wfr":3:8
+  bind param "v2" at 4:48 -> "main.wfr":3:18
+  bind struct "Vec2" at 7:19 -> "main.wfr":1:8
+  bind struct "Vec2" at 7:29 -> "main.wfr":1:8
+  bind struct "Vec2" at 7:38 -> "main.wfr":1:8
+  bind function "add" at 8:14 -> "main.wfr":3:4
+  bind param "v1" at 8:18 -> "main.wfr":7:15
+  bind param "v2" at 8:22 -> "main.wfr":7:25
+  bind local "v3" at 9:12 -> "main.wfr":8:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

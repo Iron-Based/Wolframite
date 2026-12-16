@@ -1,0 +1,35 @@
+wfr-resolution 1
+entry "unsafe.wfr"
+module 0 path="unsafe.wfr" source=0
+  bind builtin "i32" at 7:22 -> builtin
+  bind builtin "i32" at 7:34 -> builtin
+  bind builtin "i32" at 7:45 -> builtin
+  bind local "i" at 9:11 -> "unsafe.wfr":8:9
+  bind param "count" at 9:15 -> "unsafe.wfr":7:27
+  bind param "target" at 11:14 -> "unsafe.wfr":7:9
+  bind local "i" at 11:23 -> "unsafe.wfr":8:9
+  bind param "seed" at 11:30 -> "unsafe.wfr":7:39
+  bind local "i" at 11:37 -> "unsafe.wfr":8:9
+  bind local "i" at 13:9 -> "unsafe.wfr":8:9
+  bind builtin "i32" at 17:19 -> builtin
+  bind builtin "i32" at 17:31 -> builtin
+  bind builtin "i32" at 17:39 -> builtin
+  bind local "i" at 20:11 -> "unsafe.wfr":19:9
+  bind param "count" at 20:15 -> "unsafe.wfr":17:24
+  bind local "total" at 21:9 -> "unsafe.wfr":18:9
+  bind param "data" at 21:28 -> "unsafe.wfr":17:12
+  bind local "i" at 21:35 -> "unsafe.wfr":19:9
+  bind local "i" at 22:9 -> "unsafe.wfr":19:9
+  bind local "total" at 24:12 -> "unsafe.wfr":18:9
+  bind builtin "i32" at 27:14 -> builtin
+  bind function "fill" at 30:9 -> "unsafe.wfr":7:4
+  bind local "values" at 30:19 -> "unsafe.wfr":28:9
+  bind function "walkSum" at 32:8 -> "unsafe.wfr":17:4
+  bind local "values" at 32:17 -> "unsafe.wfr":28:9
+  bind local "values" at 37:8 -> "unsafe.wfr":28:9
+  bind local "values" at 45:18 -> "unsafe.wfr":28:9
+  bind local "p" at 46:9 -> "unsafe.wfr":45:13
+  bind local "cursor" at 48:17 -> "unsafe.wfr":44:9
+  bind prelude "print" at 52:5 -> prelude=0
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

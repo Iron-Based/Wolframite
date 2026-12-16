@@ -1,0 +1,25 @@
+wfr-resolution 1
+entry "functions.wfr"
+module 0 path="functions.wfr" source=0
+  bind builtin "i32" at 1:11 -> builtin
+  bind builtin "i32" at 1:19 -> builtin
+  bind builtin "i32" at 1:27 -> builtin
+  bind param "a" at 2:12 -> "functions.wfr":1:8
+  bind param "b" at 2:16 -> "functions.wfr":1:16
+  bind builtin "i32" at 5:11 -> builtin
+  bind builtin "i32" at 5:19 -> builtin
+  bind builtin "i32" at 5:27 -> builtin
+  bind param "a" at 5:33 -> "functions.wfr":5:8
+  bind param "b" at 5:37 -> "functions.wfr":5:16
+  bind builtin "i32" at 7:11 -> builtin
+  bind builtin "i32" at 7:19 -> builtin
+  bind param "x" at 8:12 -> "functions.wfr":7:8
+  bind builtin "i32" at 11:14 -> builtin
+  bind function "add" at 12:13 -> "functions.wfr":1:4
+  bind function "sub" at 13:13 -> "functions.wfr":5:4
+  bind function "inc" at 14:13 -> "functions.wfr":7:4
+  bind local "a" at 15:12 -> "functions.wfr":12:9
+  bind local "b" at 15:16 -> "functions.wfr":13:9
+  bind local "c" at 15:20 -> "functions.wfr":14:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -1,0 +1,16 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind enum "Result" at 3:21 -> "<prelude>":2:6
+  bind struct "Config" at 3:28 -> "main.wfr":1:8
+  bind builtin "String" at 3:36 -> builtin
+  bind variant "Ok" at 4:12 -> "<prelude>":2:21
+  bind struct "Config" at 4:15 -> "main.wfr":1:8
+  bind enum "Result" at 7:25 -> "<prelude>":2:6
+  bind builtin "i32" at 7:32 -> builtin
+  bind builtin "String" at 7:37 -> builtin
+  bind function "load_config" at 8:15 -> "main.wfr":3:4
+  bind variant "Ok" at 9:12 -> "<prelude>":2:21
+  bind local "cfg" at 9:15 -> "main.wfr":8:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

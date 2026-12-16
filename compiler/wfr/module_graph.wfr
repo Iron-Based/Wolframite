@@ -8,6 +8,8 @@
 import ast
 import parser
 import parser_core
+import resolve
+import scope
 import lib::diagnostics
 import lib::fs
 import lib::intern
@@ -30,6 +32,7 @@ struct Module {
     source_id: u32,
     node: u32,
     state: u8,
+    scope: u32,
     symbols_data: usize,
     symbols_len: usize,
     symbols_capacity: usize,
@@ -55,6 +58,12 @@ struct ModuleGraph {
     load_stack_data: usize,
     load_stack_len: usize,
     load_stack_capacity: usize,
+    scopes_data: usize,
+    scopes_len: usize,
+    scopes_capacity: usize,
+    bindings_data: usize,
+    bindings_len: usize,
+    bindings_capacity: usize,
     strings_data: usize,
     strings_len: usize,
     strings_capacity: usize,
@@ -89,6 +98,12 @@ fn new() -> ModuleGraph {
         .load_stack_data = 0,
         .load_stack_len = 0,
         .load_stack_capacity = 0,
+        .scopes_data = 0,
+        .scopes_len = 0,
+        .scopes_capacity = 0,
+        .bindings_data = 0,
+        .bindings_len = 0,
+        .bindings_capacity = 0,
         .strings_data = 0,
         .strings_len = 0,
         .strings_capacity = 0,
@@ -157,6 +172,14 @@ fn set_load_stack(graph: &mut ModuleGraph, items: list.List[u32]) {
     graph.load_stack_data = items.data
     graph.load_stack_len = items.len
     graph.load_stack_capacity = items.capacity
+}
+
+fn scopes_of(graph: &ModuleGraph) -> scope.ScopeStack {
+    return scope.ScopeStack{ .scopes_data = graph.scopes_data, .scopes_len = graph.scopes_len, .scopes_capacity = graph.scopes_capacity }
+}
+
+fn bindings_of(graph: &ModuleGraph) -> list.List[resolve.Binding] {
+    return list.List[resolve.Binding]{ .data = graph.bindings_data, .len = graph.bindings_len, .capacity = graph.bindings_capacity }
 }
 
 fn strings_of(graph: &ModuleGraph) -> list.List[String] {
@@ -421,89 +444,6 @@ fn store_symbol(graph: &mut ModuleGraph, module_id: u32, symbol: Symbol) -> bool
     return true
 }
 
-fn collect_named_symbol(graph: &mut ModuleGraph, module_id: u32, node: ast.Node, node_id: ast.NodeIdx, kind: u8) -> bool {
-    let module = module_at(&graph.*, module_id)
-    let source = source_of(module)
-    let name_text = ast.source_slice(ast.ref0_of(&node), source)
-    mut name: u32 = 0
-    if !intern_string(graph, name_text, &mut name) { return false }
-    mut existing = Symbol{ .name = 0, .kind = 0, .target = no_module, .decl_node = 0 }
-    if find_symbol(module, name, &mut existing) {
-        if existing.kind == 4 {
-            error_at_node(graph, module, node, "ImportNameConflict", "declaration '" + name_text + "' conflicts with an imported module")
-            return true
-        }
-        if kind == 0 && existing.kind == 0 {
-            error_at_node(graph, module, node, "DuplicateFunction", "function '" + name_text + "' is already declared")
-            return true
-        }
-    }
-    let symbol = Symbol{ .name = name, .kind = kind, .target = no_module, .decl_node = node_id.value }
-    return store_symbol(graph, module_id, symbol)
-}
-
-fn import_name(graph: &ModuleGraph, nodes: &list.List[ast.Node], node: ast.Node, source: String) -> String {
-    if (node.flags & 1) != 0 {
-        let reference = ast.string_ref(node.ref0_start, node.ref0_end, node.ref0_source)
-        return ast.source_slice(reference, source)
-    }
-    let path = ast.list0_of(&node)
-    if path.len == 0 { return "" }
-    let last = list.read_at[ast.NodeIdx](path.data, path.len - 1 as usize)
-    mut part = ast.new_node(ast.null_literal_kind())
-    { ast.read_node(nodes, last, &mut part) }
-    let reference = ast.string_ref(part.ref0_start, part.ref0_end, part.ref0_source)
-    return ast.source_slice(reference, source)
-}
-
-fn collect_import_symbol(graph: &mut ModuleGraph, module_id: u32, node: ast.Node, node_id: ast.NodeIdx) -> bool {
-    let module = module_at(&graph.*, module_id)
-    let nodes = nodes_of(&graph.*)
-    let name_text = import_name(&graph.*, &nodes, node, source_of(module))
-    if name_text.len == 0 { return true }
-    mut name: u32 = 0
-    if !intern_string(graph, name_text, &mut name) { return false }
-    mut existing = Symbol{ .name = 0, .kind = 0, .target = no_module, .decl_node = 0 }
-    if find_symbol(module, name, &mut existing) {
-        if existing.kind == 4 {
-            error_at_node(graph, module, node, "DuplicateImport", "import name '" + name_text + "' is already declared; qualified access is ambiguous, so rename one import with 'as'")
-        } else {
-            error_at_node(graph, module, node, "DuplicateImport", "import name '" + name_text + "' is already declared")
-        }
-        return true
-    }
-    let symbol = Symbol{ .name = name, .kind = 4, .target = no_module, .decl_node = node_id.value }
-    return store_symbol(graph, module_id, symbol)
-}
-
-fn collect_module_symbols(graph: &mut ModuleGraph, module_id: u32) -> bool {
-    let module = module_at(&graph.*, module_id)
-    if module.node == 0 { return true }
-    let nodes = nodes_of(&graph.*)
-    mut root = ast.new_node(ast.null_literal_kind())
-    { ast.read_node(&nodes, ast.index(module.node), &mut root) }
-    let declarations = ast.list0_of(&root)
-    mut index: usize = 0
-    while index < declarations.len {
-        let declaration_id = list.read_at[ast.NodeIdx](declarations.data, index)
-        mut declaration = ast.new_node(ast.null_literal_kind())
-        { ast.read_node(&nodes, declaration_id, &mut declaration) }
-        if declaration.kind == ast.fn_decl_kind() as u8 {
-            if !collect_named_symbol(graph, module_id, declaration, declaration_id, 0) { return false }
-        } else if declaration.kind == ast.struct_decl_kind() as u8 {
-            if !collect_named_symbol(graph, module_id, declaration, declaration_id, 1) { return false }
-        } else if declaration.kind == ast.enum_decl_kind() as u8 {
-            if !collect_named_symbol(graph, module_id, declaration, declaration_id, 2) { return false }
-        } else if declaration.kind == ast.let_stmt_kind() as u8 {
-            if !collect_named_symbol(graph, module_id, declaration, declaration_id, 3) { return false }
-        } else if declaration.kind == ast.import_decl_kind() as u8 {
-            if !collect_import_symbol(graph, module_id, declaration, declaration_id) { return false }
-        }
-        index += 1 as usize
-    }
-    return true
-}
-
 fn merge_parser_diagnostics(graph: &mut ModuleGraph, state: &parser_core.Parser, source_id: u32) -> bool {
     let incoming = parser_core.diagnostics_of(state)
     mut outgoing = diagnostics_of(&graph.*)
@@ -553,6 +493,66 @@ fn parse_into_graph(graph: &mut ModuleGraph, source: String, source_id: u32, out
     return parsed
 }
 
+fn sync_resolver_inputs(graph: &ModuleGraph, resolver: &mut resolve.Resolver) {
+    { resolve.set_nodes(resolver, nodes_of(graph)) }
+    { resolve.set_strings(resolver, strings_of(graph)) }
+    { resolve.set_interner_ids(resolver, interner_ids_of(graph)) }
+}
+
+fn merge_resolver_diagnostics(graph: &mut ModuleGraph, resolver: &mut resolve.Resolver) -> bool {
+    mut incoming = resolve.diagnostics_of(&resolver.*)
+    mut outgoing = diagnostics_of(&graph.*)
+    mut index: usize = 0
+    while index < incoming.len {
+        let item = list.read_at[diagnostics.Diagnostic](incoming.data, index)
+        let item_addr = unsafe { (&item) as usize }
+        let appended = { list.append_raw[diagnostics.Diagnostic](&mut outgoing, item_addr) }
+        match appended {
+            Ok(_) => {},
+            Err(_) => {
+                { set_diagnostics(graph, outgoing) }
+                return false
+            },
+        }
+        index += 1 as usize
+    }
+    { set_diagnostics(graph, outgoing) }
+    { diagnostics.clear(&mut incoming) }
+    { resolve.set_diagnostics(resolver, incoming) }
+    return true
+}
+
+fn sync_resolver_outputs(graph: &mut ModuleGraph, resolver: &mut resolve.Resolver) -> bool {
+    { set_nodes(graph, resolve.nodes_of(&resolver.*)) }
+    { set_strings(graph, resolve.strings_of(&resolver.*)) }
+    { set_interner_ids(graph, resolve.interner_ids_of(&resolver.*)) }
+    return merge_resolver_diagnostics(graph, resolver)
+}
+
+fn sync_module_symbols(graph: &mut ModuleGraph, module_id: u32, resolver: &resolve.Resolver) -> bool {
+    let stack = resolve.scopes_of(resolver)
+    let module = module_at(&graph.*, module_id)
+    mut index: usize = 0
+    while index < scope.scope_name_count(&stack, module.scope) {
+        let sid = scope.scope_name_at(&stack, module.scope, index)
+        mut symbol = scope.empty_symbol()
+        let found = { scope.lookup_in_scope(&stack, module.scope, sid, &mut symbol) }
+        if !found { return false }
+        mut kind: u8 = 0
+        if symbol.kind == scope.struct_type_kind() as u8 { kind = 1 }
+        if symbol.kind == scope.enum_type_kind() as u8 { kind = 2 }
+        if symbol.kind == scope.global_kind() as u8 { kind = 3 }
+        if symbol.kind == scope.module_kind() as u8 { kind = 4 }
+        if symbol.kind != scope.prelude_fn_kind() as u8 && symbol.name_source != 4294967295 {
+            let target = if symbol.module_scope == scope.no_scope_id() { no_module } else { symbol.module_scope }
+            let record = Symbol{ .name = sid, .kind = kind, .target = target, .decl_node = symbol.decl_node }
+            if !store_symbol(graph, module_id, record) { return false }
+        }
+        index += 1 as usize
+    }
+    return true
+}
+
 fn append_module(graph: &mut ModuleGraph, path: u32, source: String, source_id: u32, node: ast.NodeIdx, out: &mut u32) -> bool {
     if graph.modules_len >= 4294967295 { return false }
     let module = Module{
@@ -562,6 +562,7 @@ fn append_module(graph: &mut ModuleGraph, path: u32, source: String, source_id: 
         .source_id = source_id,
         .node = node.value,
         .state = 0,
+        .scope = scope.no_scope_id(),
         .symbols_data = 0,
         .symbols_len = 0,
         .symbols_capacity = 0,
@@ -701,7 +702,7 @@ fn import_path(graph: &mut ModuleGraph, importer: Module, declaration: ast.Node,
     return true
 }
 
-fn load_module(graph: &mut ModuleGraph, requested_path: String, importer: u32, import_decl: ast.NodeIdx, out: &mut u32) -> bool {
+fn load_module(graph: &mut ModuleGraph, resolver: &mut resolve.Resolver, requested_path: String, importer: u32, import_decl: ast.NodeIdx, out: &mut u32) -> bool {
     let path = normalize_path(requested_path)
     mut path_sid: u32 = 0
     if !intern_string(graph, path, &mut path_sid) { return false }
@@ -747,7 +748,15 @@ fn load_module(graph: &mut ModuleGraph, requested_path: String, importer: u32, i
         out.* = no_module
         return false
     }
-    if !collect_module_symbols(graph, module_id) { return false }
+    { sync_resolver_inputs(&graph.*, resolver) }
+    mut module_scope: u32 = scope.no_scope_id()
+    let began = { resolve.begin_module(resolver, source, source_id, root.value, &mut module_scope) }
+    let synced = { sync_resolver_outputs(graph, resolver) }
+    if !began || !synced { return false }
+    mut scoped_module = module_at(&graph.*, module_id)
+    scoped_module.scope = module_scope
+    { set_module_at(graph, module_id, scoped_module) }
+    if !sync_module_symbols(graph, module_id, &resolver.*) { return false }
     if !push_module(graph, module_id) { return false }
 
     let current_diagnostics = diagnostics_of(&graph.*)
@@ -766,8 +775,12 @@ fn load_module(graph: &mut ModuleGraph, requested_path: String, importer: u32, i
                 mut child_path: String = ""
                 if import_path(graph, module, declaration, &mut child_path) {
                     mut child: u32 = no_module
-                    let loaded = { load_module(graph, child_path, module_id, declaration_id, &mut child) }
+                    let loaded = { load_module(graph, resolver, child_path, module_id, declaration_id, &mut child) }
+                    { sync_resolver_inputs(&graph.*, resolver) }
+                    { resolve.activate_module(resolver, source, source_id, root.value, module_scope) }
                     if loaded && child != no_module {
+                        let target = module_at(&graph.*, child)
+                        { resolve.bind_import(resolver, module_scope, declaration_id.value, target.scope, target.node) }
                         { bind_import(graph, module_id, declaration_id, child) }
                     }
                 }
@@ -775,6 +788,15 @@ fn load_module(graph: &mut ModuleGraph, requested_path: String, importer: u32, i
             index += 1 as usize
         }
     }
+
+    { sync_resolver_inputs(&graph.*, resolver) }
+    { resolve.activate_module(resolver, source, source_id, root.value, module_scope) }
+    let before_resolve = diagnostics_of(&graph.*)
+    if !diagnostics.has_errors(&before_resolve) {
+        let resolved = { resolve.resolve_current_module(resolver) }
+        if !resolved { return false }
+    }
+    if !sync_resolver_outputs(graph, resolver) { return false }
 
     { pop_module(graph) }
     mut finished = module_at(&graph.*, module_id)
@@ -797,9 +819,19 @@ fn load(graph: &mut ModuleGraph, requested_entry: String) -> bool {
     mut path_sid: u32 = 0
     if !intern_string(graph, normalized, &mut path_sid) { return false }
     graph.entry_path = path_sid
+    mut resolver = resolve.new()
+    { sync_resolver_inputs(&graph.*, &mut resolver) }
     mut entry: u32 = no_module
-    let loaded = { load_module(graph, normalized, no_module, ast.none(), &mut entry) }
+    let loaded = { load_module(graph, &mut resolver, normalized, no_module, ast.none(), &mut entry) }
     graph.entry_module = entry
+    let final_scopes = resolve.scopes_of(&resolver)
+    graph.scopes_data = final_scopes.scopes_data
+    graph.scopes_len = final_scopes.scopes_len
+    graph.scopes_capacity = final_scopes.scopes_capacity
+    let final_bindings = resolve.bindings_of(&resolver)
+    graph.bindings_data = final_bindings.data
+    graph.bindings_len = final_bindings.len
+    graph.bindings_capacity = final_bindings.capacity
     return loaded
 }
 

@@ -1,0 +1,42 @@
+wfr-resolution 1
+entry "slices.wfr"
+module 0 path="slices.wfr" source=0
+  bind generic_param "T" at 1:23 -> "slices.wfr":1:10
+  bind generic_param "T" at 1:29 -> "slices.wfr":1:10
+  bind param "values" at 2:12 -> "slices.wfr":1:13
+  bind builtin "i32" at 5:18 -> builtin
+  bind builtin "i32" at 5:26 -> builtin
+  bind param "values" at 7:18 -> "slices.wfr":5:8
+  bind local "total" at 8:9 -> "slices.wfr":6:9
+  bind local "value" at 8:18 -> "slices.wfr":7:9
+  bind local "total" at 10:12 -> "slices.wfr":6:9
+  bind builtin "i32" at 13:21 -> builtin
+  bind builtin "i32" at 13:31 -> builtin
+  bind param "values" at 14:12 -> "slices.wfr":13:11
+  bind builtin "i32" at 17:14 -> builtin
+  bind builtin "i32" at 19:16 -> builtin
+  bind local "values" at 19:22 -> "slices.wfr":18:9
+  bind local "all" at 20:8 -> "slices.wfr":19:9
+  bind function "middle" at 24:16 -> "slices.wfr":13:4
+  bind local "all" at 24:23 -> "slices.wfr":19:9
+  bind local "view" at 25:8 -> "slices.wfr":24:9
+  bind local "view" at 28:8 -> "slices.wfr":24:9
+  bind local "view" at 28:24 -> "slices.wfr":24:9
+  bind function "first" at 31:8 -> "slices.wfr":1:4
+  bind local "view" at 31:14 -> "slices.wfr":24:9
+  bind function "sum" at 31:28 -> "slices.wfr":5:4
+  bind local "view" at 31:32 -> "slices.wfr":24:9
+  bind local "values" at 36:18 -> "slices.wfr":18:9
+  bind local "total" at 37:9 -> "slices.wfr":35:9
+  bind local "value" at 37:18 -> "slices.wfr":36:9
+  bind local "total" at 39:8 -> "slices.wfr":35:9
+  bind local "view" at 43:5 -> "slices.wfr":24:9
+  bind local "values" at 45:8 -> "slices.wfr":18:9
+  bind local "index" at 45:15 -> "slices.wfr":44:9
+  bind function "sum" at 45:31 -> "slices.wfr":5:4
+  bind local "all" at 45:35 -> "slices.wfr":19:9
+  bind local "text" at 50:8 -> "slices.wfr":49:9
+  bind local "text" at 50:25 -> "slices.wfr":49:9
+  bind prelude "print" at 54:5 -> prelude=0
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

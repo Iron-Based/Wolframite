@@ -1,0 +1,8 @@
+wfr-resolution 1
+entry "prelude_fn_value.wfr"
+module 0 path="prelude_fn_value.wfr" source=0
+  bind builtin "i32" at 1:14 -> builtin
+  bind prelude "print" at 2:13 -> prelude=0
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic prelude_fn_value.wfr:2:13

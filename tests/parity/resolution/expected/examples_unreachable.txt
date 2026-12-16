@@ -1,0 +1,14 @@
+wfr-resolution 1
+entry "unreachable.wfr"
+module 0 path="unreachable.wfr" source=0
+  bind builtin "i32" at 1:22 -> builtin
+  bind builtin "i32" at 5:24 -> builtin
+  bind builtin "i32" at 5:32 -> builtin
+  bind param "value" at 6:8 -> "unreachable.wfr":5:17
+  bind function "invalidState" at 7:16 -> "unreachable.wfr":1:4
+  bind param "value" at 9:12 -> "unreachable.wfr":5:17
+  bind builtin "i32" at 12:14 -> builtin
+  bind function "checkedValue" at 13:8 -> "unreachable.wfr":5:4
+  bind prelude "print" at 16:5 -> prelude=0
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

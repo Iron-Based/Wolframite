@@ -1,0 +1,8 @@
+wfr-resolution 1
+entry "undefined_identifier.wfr"
+module 0 path="undefined_identifier.wfr" source=0
+  bind builtin "i32" at 1:14 -> builtin
+  bind unresolved "undefined_var" at 2:12 -> unresolved
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic undefined_identifier.wfr:2:12

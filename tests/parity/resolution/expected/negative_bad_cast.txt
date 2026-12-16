@@ -1,0 +1,8 @@
+wfr-resolution 1
+entry "bad_cast.wfr"
+module 0 path="bad_cast.wfr" source=0
+  bind builtin "i32" at 1:14 -> builtin
+  bind local "text" at 3:12 -> "bad_cast.wfr":2:9
+  bind builtin "f64" at 3:20 -> builtin
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

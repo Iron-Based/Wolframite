@@ -1,0 +1,6 @@
+wfr-resolution 1
+entry "duplicate_extern.wfr"
+module 0 path="duplicate_extern.wfr" source=0
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic duplicate_extern.wfr:2:11

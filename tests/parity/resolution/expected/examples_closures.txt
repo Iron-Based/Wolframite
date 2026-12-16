@@ -1,0 +1,26 @@
+wfr-resolution 1
+entry "closures.wfr"
+module 0 path="closures.wfr" source=0
+  bind builtin "i32" at 1:21 -> builtin
+  bind builtin "i32" at 1:32 -> builtin
+  bind builtin "i32" at 1:40 -> builtin
+  bind param "x" at 2:16 -> "closures.wfr":2:13
+  bind param "base" at 2:20 -> "closures.wfr":1:15
+  bind builtin "i32" at 5:16 -> builtin
+  bind builtin "i32" at 5:24 -> builtin
+  bind builtin "i32" at 5:32 -> builtin
+  bind builtin "i32" at 5:40 -> builtin
+  bind param "f" at 6:12 -> "closures.wfr":5:10
+  bind param "x" at 6:14 -> "closures.wfr":5:29
+  bind builtin "i32" at 9:14 -> builtin
+  bind function "make_adder" at 10:20 -> "closures.wfr":1:4
+  bind param "x" at 11:33 -> "closures.wfr":11:20
+  bind local "y" at 11:41 -> "closures.wfr":11:29
+  bind function "apply" at 12:13 -> "closures.wfr":5:4
+  bind local "add_five" at 12:19 -> "closures.wfr":10:9
+  bind function "apply" at 13:13 -> "closures.wfr":5:4
+  bind local "add_ten" at 13:19 -> "closures.wfr":11:9
+  bind local "a" at 14:12 -> "closures.wfr":12:9
+  bind local "b" at 14:16 -> "closures.wfr":13:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -1,0 +1,160 @@
+// Canonical use-to-declaration binding records at resolver completion.
+
+import ast
+import module_graph
+import resolve
+import lib::diagnostics
+import lib::list
+import lib::mem
+import lib::string_builder
+
+struct SourcePosition {
+    line: u32,
+    col: u32,
+}
+
+fn append_text(out: &mut list.List[u8], value: String) -> bool {
+    let result = { string_builder.append(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_byte(out: &mut list.List[u8], value: u8) -> bool {
+    let result = { string_builder.append_byte(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_number(out: &mut list.List[u8], value: u64) -> bool {
+    let result = { string_builder.append_u64(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn write_quoted(out: &mut list.List[u8], value: String) -> bool {
+    let result = { ast.write_quoted(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn source_position(source: String, offset: u32, out: &mut SourcePosition) {
+    out.line = 1
+    out.col = 1
+    let limit = if offset as usize < source.len as usize { offset as usize } else { source.len as usize }
+    mut index: usize = 0
+    while index < limit {
+        if source[index] == '\n' {
+            out.line += 1
+            out.col = 1
+        } else {
+            out.col += 1
+        }
+        index += 1 as usize
+    }
+}
+
+fn kind_name(kind: u8) -> String {
+    return match kind {
+        0 => "local",
+        1 => "param",
+        2 => "global",
+        3 => "function",
+        4 => "struct",
+        5 => "enum",
+        6 => "generic_param",
+        7 => "module",
+        8 => "prelude",
+        9 => "builtin",
+        10 => "variant",
+        11 => "wildcard",
+        _ => "unresolved",
+    }
+}
+
+fn source_for_id(graph: &module_graph.ModuleGraph, source_id: u32) -> String {
+    if source_id == 4294967295 { return resolve.make_prelude_source() }
+    let modules = module_graph.modules_of(graph)
+    mut index: usize = 0
+    while index < modules.len {
+        let module = list.read_at[module_graph.Module](modules.data, index)
+        if module.source_id == source_id { return module_graph.source_of(module) }
+        index += 1 as usize
+    }
+    if graph.entry_module != 4294967295 {
+        let entry = module_graph.module_at(graph, graph.entry_module)
+        return module_graph.source_of(entry)
+    }
+    return ""
+}
+
+fn path_for_id(graph: &module_graph.ModuleGraph, source_id: u32) -> String {
+    if source_id == 4294967295 { return "<prelude>" }
+    return module_graph.path_for_source(graph, source_id)
+}
+
+fn write_binding(graph: &module_graph.ModuleGraph, binding: resolve.Binding, module: module_graph.Module, out: &mut list.List[u8]) -> bool {
+    let source = module_graph.source_of(module)
+    let use_ref = ast.string_ref(binding.use_start, binding.use_end, binding.use_source)
+    let use_name = ast.source_slice(use_ref, source)
+    mut use_pos = SourcePosition{ .line = 0, .col = 0 }
+    { source_position(source, binding.use_start, &mut use_pos) }
+    if !append_text(out, "  bind " + kind_name(binding.kind) + " ") { return false }
+    if !write_quoted(out, use_name) { return false }
+    if !append_text(out, " at ") { return false }
+    if !append_number(out, use_pos.line as u64) { return false }
+    if !append_byte(out, ':') { return false }
+    if !append_number(out, use_pos.col as u64) { return false }
+
+    if binding.kind == 8 {
+        if !append_text(out, " -> prelude=") { return false }
+        if !append_number(out, binding.prelude as u64) { return false }
+    } else if binding.decl_node == 0 {
+        if !append_text(out, " -> " + kind_name(binding.kind)) { return false }
+    } else {
+        let target_source = source_for_id(graph, binding.decl_source)
+        mut decl_pos = SourcePosition{ .line = 0, .col = 0 }
+        { source_position(target_source, binding.decl_start, &mut decl_pos) }
+        if !append_text(out, " -> ") { return false }
+        if !write_quoted(out, path_for_id(graph, binding.decl_source)) { return false }
+        if !append_byte(out, ':') { return false }
+        if !append_number(out, decl_pos.line as u64) { return false }
+        if !append_byte(out, ':') { return false }
+        if !append_number(out, decl_pos.col as u64) { return false }
+    }
+
+    if binding.use_node != 0 {
+        let nodes = module_graph.nodes_of(graph)
+        mut use_node = ast.new_node(ast.null_literal_kind())
+        { ast.read_node(&nodes, ast.index(binding.use_node), &mut use_node) }
+        if use_node.kind == ast.fn_ref_kind() as u8 {
+            if !append_text(out, " fn_ref") { return false }
+        }
+    }
+    return append_byte(out, '\n')
+}
+
+fn write_resolution(graph: &module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
+    if !append_text(out, "wfr-resolution 1\nentry ") { return false }
+    if !write_quoted(out, module_graph.display_path(graph, module_graph.entry_path(graph))) { return false }
+    if !append_byte(out, '\n') { return false }
+    let modules = module_graph.modules_of(graph)
+    let bindings = module_graph.bindings_of(graph)
+    mut module_index: usize = 0
+    while module_index < modules.len {
+        let module = list.read_at[module_graph.Module](modules.data, module_index)
+        if !append_text(out, "module ") { return false }
+        if !append_number(out, module_index as u64) { return false }
+        if !append_text(out, " path=") { return false }
+        if !write_quoted(out, module_graph.display_path(graph, module_graph.string_of_sid(graph, module.path))) { return false }
+        if !append_text(out, " source=") { return false }
+        if !append_number(out, module.source_id as u64) { return false }
+        if !append_byte(out, '\n') { return false }
+        mut binding_index: usize = 0
+        while binding_index < bindings.len {
+            let binding = list.read_at[resolve.Binding](bindings.data, binding_index)
+            if binding.use_source == module.source_id {
+                if !write_binding(graph, binding, module, out) { return false }
+            }
+            binding_index += 1 as usize
+        }
+        module_index += 1 as usize
+    }
+    if !append_text(out, "diagnostics\n") { return false }
+    return module_graph.write_diagnostics(graph, out)
+}

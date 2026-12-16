@@ -1,0 +1,5 @@
+extern fn external_len(value: String) -> i64
+fn main() -> i32 {
+    let f = external_len
+    return f("abc")
+}

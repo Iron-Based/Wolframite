@@ -1,0 +1,31 @@
+wfr-resolution 1
+entry "prelude_enums.wfr"
+module 0 path="prelude_enums.wfr" source=0
+  bind enum "Option" at 1:16 -> "<prelude>":1:6
+  bind builtin "i32" at 1:23 -> builtin
+  bind enum "Option" at 1:32 -> "<prelude>":1:6
+  bind builtin "i32" at 1:39 -> builtin
+  bind param "value" at 2:18 -> "prelude_enums.wfr":1:9
+  bind variant "Some" at 3:9 -> "<prelude>":1:18
+  bind local "item" at 3:14 -> "prelude_enums.wfr":3:14
+  bind variant "Some" at 3:23 -> "<prelude>":1:18
+  bind local "item" at 3:28 -> "prelude_enums.wfr":3:14
+  bind variant "None" at 4:9 -> "<prelude>":1:27
+  bind variant "None" at 4:17 -> "<prelude>":1:27
+  bind enum "Result" at 7:16 -> "<prelude>":2:6
+  bind builtin "i32" at 7:23 -> builtin
+  bind builtin "String" at 7:28 -> builtin
+  bind enum "Result" at 7:40 -> "<prelude>":2:6
+  bind builtin "i32" at 7:47 -> builtin
+  bind builtin "String" at 7:52 -> builtin
+  bind param "value" at 8:18 -> "prelude_enums.wfr":7:9
+  bind variant "Ok" at 9:9 -> "<prelude>":2:21
+  bind local "item" at 9:12 -> "prelude_enums.wfr":9:12
+  bind variant "Ok" at 9:21 -> "<prelude>":2:21
+  bind local "item" at 9:24 -> "prelude_enums.wfr":9:12
+  bind variant "Err" at 10:9 -> "<prelude>":2:28
+  bind local "message" at 10:13 -> "prelude_enums.wfr":10:13
+  bind variant "Err" at 10:25 -> "<prelude>":2:28
+  bind local "message" at 10:29 -> "prelude_enums.wfr":10:13
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

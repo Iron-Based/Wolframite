@@ -1,0 +1,30 @@
+wfr-resolution 1
+entry "globals.wfr"
+module 0 path="globals.wfr" source=0
+  bind builtin "i32" at 4:14 -> builtin
+  bind builtin "i32" at 6:17 -> builtin
+  bind builtin "i32" at 6:25 -> builtin
+  bind global "counter" at 7:5 -> "globals.wfr":4:5
+  bind param "amount" at 7:16 -> "globals.wfr":6:9
+  bind global "counter" at 8:12 -> "globals.wfr":4:5
+  bind builtin "i32" at 11:18 -> builtin
+  bind builtin "i32" at 11:26 -> builtin
+  bind global "table" at 12:12 -> "globals.wfr":2:5
+  bind param "index" at 12:18 -> "globals.wfr":11:11
+  bind builtin "i32" at 15:14 -> builtin
+  bind function "lookup" at 16:8 -> "globals.wfr":11:4
+  bind function "lookup" at 17:8 -> "globals.wfr":11:4
+  bind function "lookup" at 18:8 -> "globals.wfr":11:4
+  bind global "threshold" at 18:20 -> "globals.wfr":1:5
+  bind function "bump" at 20:5 -> "globals.wfr":6:4
+  bind function "bump" at 21:5 -> "globals.wfr":6:4
+  bind global "counter" at 22:8 -> "globals.wfr":4:5
+  bind global "table" at 25:23 -> "globals.wfr":2:5
+  bind local "shared" at 26:12 -> "globals.wfr":25:13
+  bind global "counter" at 30:30 -> "globals.wfr":4:5
+  bind local "exclusive" at 31:9 -> "globals.wfr":30:13
+  bind global "counter" at 33:8 -> "globals.wfr":4:5
+  bind prelude "print" at 35:5 -> prelude=0
+  bind global "message" at 35:11 -> "globals.wfr":3:5
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

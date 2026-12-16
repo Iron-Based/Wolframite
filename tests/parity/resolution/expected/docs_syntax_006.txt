@@ -1,0 +1,26 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind builtin "i32" at 5:14 -> builtin
+  bind module "math" at 6:12 -> "main.wfr":1:8
+  bind function "abs" at 6:17 -> "math.wfr":1:4
+  bind module "path" at 6:27 -> "main.wfr":2:12
+  bind function "increment" at 6:32 -> "os/path.wfr":1:4
+  bind module "u" at 6:47 -> "main.wfr":3:25
+  bind function "increment" at 6:49 -> "util/helpers.wfr":1:4
+module 1 path="math.wfr" source=1
+  bind builtin "i32" at 1:15 -> builtin
+  bind builtin "i32" at 1:23 -> builtin
+  bind param "value" at 1:32 -> "math.wfr":1:8
+  bind param "value" at 1:45 -> "math.wfr":1:8
+  bind param "value" at 1:60 -> "math.wfr":1:8
+module 2 path="os/path.wfr" source=2
+  bind builtin "i32" at 1:21 -> builtin
+  bind builtin "i32" at 1:29 -> builtin
+  bind param "value" at 1:35 -> "os/path.wfr":1:14
+module 3 path="util/helpers.wfr" source=3
+  bind builtin "i32" at 1:21 -> builtin
+  bind builtin "i32" at 1:29 -> builtin
+  bind param "value" at 1:35 -> "util/helpers.wfr":1:14
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -1,0 +1,25 @@
+wfr-resolution 1
+entry "enums.wfr"
+module 0 path="enums.wfr" source=0
+  bind enum "Color" at 7:18 -> "enums.wfr":1:6
+  bind builtin "i32" at 7:28 -> builtin
+  bind param "c" at 8:18 -> "enums.wfr":7:15
+  bind variant "Red" at 9:9 -> "enums.wfr":2:5
+  bind variant "Green" at 10:9 -> "enums.wfr":3:5
+  bind variant "Blue" at 11:9 -> "enums.wfr":4:5
+  bind enum "Option" at 15:25 -> "<prelude>":1:6
+  bind builtin "i32" at 15:32 -> builtin
+  bind builtin "i32" at 15:41 -> builtin
+  bind param "value" at 16:18 -> "enums.wfr":15:18
+  bind variant "Some" at 17:9 -> "<prelude>":1:18
+  bind local "item" at 17:14 -> "enums.wfr":17:14
+  bind local "item" at 17:23 -> "enums.wfr":17:14
+  bind variant "None" at 18:9 -> "<prelude>":1:27
+  bind builtin "i32" at 22:14 -> builtin
+  bind variant "Red" at 23:13 -> "enums.wfr":2:5
+  bind function "color_code" at 24:12 -> "enums.wfr":7:4
+  bind local "c" at 24:23 -> "enums.wfr":23:9
+  bind function "value_or_zero" at 24:28 -> "enums.wfr":15:4
+  bind variant "Some" at 24:42 -> "<prelude>":1:18
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

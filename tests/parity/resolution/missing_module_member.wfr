@@ -1,0 +1,4 @@
+import import_math as math
+fn main() -> i32 {
+    return math.absent(1)
+}

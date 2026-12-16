@@ -1,0 +1,15 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind builtin "i32" at 3:34 -> builtin
+  bind builtin "i32" at 3:46 -> builtin
+  bind param "pp" at 3:53 -> "main.wfr":3:20
+  bind param "value" at 3:62 -> "main.wfr":3:39
+  bind struct "Box" at 5:19 -> "main.wfr":1:8
+  bind builtin "i32" at 5:32 -> builtin
+  bind builtin "String" at 5:43 -> builtin
+  bind param "box" at 6:18 -> "main.wfr":5:14
+  bind param "p" at 7:17 -> "main.wfr":5:24
+  bind param "text" at 8:17 -> "main.wfr":5:37
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

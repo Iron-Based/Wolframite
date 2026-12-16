@@ -1,0 +1,21 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind builtin "i32" at 1:16 -> builtin
+  bind builtin "i32" at 1:31 -> builtin
+  bind builtin "i32" at 1:40 -> builtin
+  bind param "p" at 1:53 -> "main.wfr":1:12
+  bind param "distance" at 1:57 -> "main.wfr":1:21
+  bind builtin "i32" at 3:24 -> builtin
+  bind local "values" at 5:18 -> "main.wfr":4:9
+  bind function "advance" at 6:17 -> "main.wfr":1:4
+  bind local "start" at 6:25 -> "main.wfr":5:9
+  bind local "third" at 7:18 -> "main.wfr":6:9
+  bind local "start" at 8:19 -> "main.wfr":5:9
+  bind local "second" at 8:27 -> "main.wfr":7:9
+  bind local "second" at 8:37 -> "main.wfr":7:9
+  bind local "third" at 8:46 -> "main.wfr":6:9
+  bind local "values" at 9:18 -> "main.wfr":4:9
+  bind local "middle" at 10:12 -> "main.wfr":9:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

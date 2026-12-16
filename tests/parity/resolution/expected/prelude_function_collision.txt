@@ -1,0 +1,6 @@
+wfr-resolution 1
+entry "prelude_function_collision.wfr"
+module 0 path="prelude_function_collision.wfr" source=0
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic prelude_function_collision.wfr:1:4

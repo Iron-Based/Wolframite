@@ -1,0 +1,26 @@
+wfr-resolution 1
+entry "moves.wfr"
+module 0 path="moves.wfr" source=0
+  bind builtin "i32" at 6:14 -> builtin
+  bind struct "Envelope" at 8:20 -> "moves.wfr":1:8
+  bind local "number" at 8:61 -> "moves.wfr":7:9
+  bind local "original" at 9:25 -> "moves.wfr":8:9
+  bind local "envelope" at 11:26 -> "moves.wfr":9:9
+  bind prelude "assert" at 12:5 -> prelude=1
+  bind local "envelope" at 12:12 -> "moves.wfr":9:9
+  bind local "reference" at 13:5 -> "moves.wfr":11:9
+  bind local "envelope" at 14:5 -> "moves.wfr":9:9
+  bind local "reference" at 14:31 -> "moves.wfr":11:9
+  bind local "envelope" at 15:5 -> "moves.wfr":9:9
+  bind prelude "assert" at 16:5 -> prelude=1
+  bind local "number" at 16:12 -> "moves.wfr":7:9
+  bind local "number" at 18:28 -> "moves.wfr":7:9
+  bind prelude "assert" at 19:5 -> prelude=1
+  bind local "number_copy" at 19:12 -> "moves.wfr":18:9
+  bind local "number" at 19:26 -> "moves.wfr":7:9
+  bind prelude "assert" at 20:5 -> prelude=1
+  bind local "envelope" at 20:12 -> "moves.wfr":9:9
+  bind local "number" at 20:29 -> "moves.wfr":7:9
+  bind prelude "print" at 22:5 -> prelude=0
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

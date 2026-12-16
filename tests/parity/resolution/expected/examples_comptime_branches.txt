@@ -1,0 +1,14 @@
+wfr-resolution 1
+entry "comptime_branches.wfr"
+module 0 path="comptime_branches.wfr" source=0
+  bind builtin "i32" at 3:33 -> builtin
+  bind global "use_fast" at 4:17 -> "comptime_branches.wfr":1:5
+  bind builtin "i32" at 7:26 -> builtin
+  bind local "unsupported" at 8:16 -> "comptime_branches.wfr":7:13
+  bind builtin "i32" at 12:14 -> builtin
+  bind global "use_fast" at 13:32 -> "comptime_branches.wfr":1:5
+  bind function "selected_implementation" at 14:9 -> "comptime_branches.wfr":3:4
+  bind local "selected" at 19:8 -> "comptime_branches.wfr":13:9
+  bind prelude "print" at 20:5 -> prelude=0
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

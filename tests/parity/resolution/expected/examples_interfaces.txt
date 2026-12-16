@@ -1,0 +1,18 @@
+wfr-resolution 1
+entry "interfaces.wfr"
+module 0 path="interfaces.wfr" source=0
+  bind generic_param "T" at 11:19 -> "interfaces.wfr":11:13
+  bind builtin "String" at 11:25 -> builtin
+  bind generic_param "T" at 12:32 -> "interfaces.wfr":11:13
+  bind param "v" at 13:19 -> "interfaces.wfr":11:16
+  bind builtin "i32" at 16:14 -> builtin
+  bind struct "Person" at 17:13 -> "interfaces.wfr":1:8
+  bind struct "Pet" at 18:15 -> "interfaces.wfr":6:8
+  bind prelude "print" at 19:5 -> prelude=0
+  bind function "get_name" at 19:11 -> "interfaces.wfr":11:4
+  bind local "p" at 19:20 -> "interfaces.wfr":17:9
+  bind prelude "print" at 20:5 -> prelude=0
+  bind function "get_name" at 20:11 -> "interfaces.wfr":11:4
+  bind local "pet" at 20:20 -> "interfaces.wfr":18:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

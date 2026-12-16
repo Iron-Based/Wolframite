@@ -1,0 +1,11 @@
+fn inc(x: i32) -> i32 {
+    return x + 1
+}
+fn apply(f: fn(i32) -> i32, x: i32) -> i32 {
+    return f(x)
+}
+fn main() -> i32 {
+    let f = inc
+    let y = 1 |> inc
+    return apply(inc, y) + f(2)
+}

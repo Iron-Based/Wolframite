@@ -1,0 +1,78 @@
+wfr-resolution 1
+entry "aggregate_args.wfr"
+module 0 path="aggregate_args.wfr" source=0
+  bind struct "Single" at 16:22 -> "aggregate_args.wfr":1:8
+  bind builtin "i32" at 16:33 -> builtin
+  bind param "value" at 17:12 -> "aggregate_args.wfr":16:15
+  bind struct "Pair" at 20:19 -> "aggregate_args.wfr":5:8
+  bind builtin "i32" at 20:28 -> builtin
+  bind param "value" at 21:12 -> "aggregate_args.wfr":20:12
+  bind param "value" at 21:25 -> "aggregate_args.wfr":20:12
+  bind struct "Wide" at 24:19 -> "aggregate_args.wfr":10:8
+  bind builtin "i32" at 24:28 -> builtin
+  bind param "value" at 25:12 -> "aggregate_args.wfr":24:12
+  bind param "value" at 25:26 -> "aggregate_args.wfr":24:12
+  bind param "value" at 25:41 -> "aggregate_args.wfr":24:12
+  bind builtin "i32" at 28:19 -> builtin
+  bind struct "Pair" at 28:27 -> "aggregate_args.wfr":5:8
+  bind struct "Pair" at 29:12 -> "aggregate_args.wfr":5:8
+  bind param "base" at 29:26 -> "aggregate_args.wfr":28:13
+  bind param "base" at 29:41 -> "aggregate_args.wfr":28:13
+  bind struct "Pair" at 32:20 -> "aggregate_args.wfr":5:8
+  bind builtin "i32" at 32:29 -> builtin
+  bind struct "Pair" at 32:41 -> "aggregate_args.wfr":5:8
+  bind builtin "i32" at 32:50 -> builtin
+  bind param "f" at 33:12 -> "aggregate_args.wfr":32:14
+  bind param "value" at 33:14 -> "aggregate_args.wfr":32:34
+  bind struct "Wide" at 36:20 -> "aggregate_args.wfr":10:8
+  bind builtin "i32" at 36:29 -> builtin
+  bind struct "Wide" at 36:41 -> "aggregate_args.wfr":10:8
+  bind builtin "i32" at 36:50 -> builtin
+  bind param "f" at 37:12 -> "aggregate_args.wfr":36:14
+  bind param "value" at 37:14 -> "aggregate_args.wfr":36:34
+  bind builtin "i32" at 40:23 -> builtin
+  bind builtin "i32" at 40:31 -> builtin
+  bind param "values" at 41:12 -> "aggregate_args.wfr":40:13
+  bind param "values" at 41:24 -> "aggregate_args.wfr":40:13
+  bind generic_param "T" at 44:23 -> "aggregate_args.wfr":44:13
+  bind generic_param "T" at 44:29 -> "aggregate_args.wfr":44:13
+  bind param "value" at 45:12 -> "aggregate_args.wfr":44:16
+  bind builtin "i32" at 48:14 -> builtin
+  bind struct "Single" at 49:18 -> "aggregate_args.wfr":1:8
+  bind struct "Pair" at 50:16 -> "aggregate_args.wfr":5:8
+  bind struct "Wide" at 51:16 -> "aggregate_args.wfr":10:8
+  bind builtin "i32" at 53:18 -> builtin
+  bind local "array" at 53:24 -> "aggregate_args.wfr":52:9
+  bind function "readSingle" at 55:8 -> "aggregate_args.wfr":16:4
+  bind local "single" at 55:19 -> "aggregate_args.wfr":49:9
+  bind function "sumPair" at 56:8 -> "aggregate_args.wfr":20:4
+  bind local "pair" at 56:16 -> "aggregate_args.wfr":50:9
+  bind function "applyPair" at 57:8 -> "aggregate_args.wfr":32:4
+  bind function "sumPair" at 57:18 -> "aggregate_args.wfr":20:4 fn_ref
+  bind local "pair" at 57:27 -> "aggregate_args.wfr":50:9
+  bind struct "Pair" at 59:27 -> "aggregate_args.wfr":5:8
+  bind param "value" at 59:33 -> "aggregate_args.wfr":59:20
+  bind param "value" at 59:46 -> "aggregate_args.wfr":59:20
+  bind function "applyPair" at 60:8 -> "aggregate_args.wfr":32:4
+  bind local "plusOne" at 60:18 -> "aggregate_args.wfr":59:9
+  bind local "pair" at 60:27 -> "aggregate_args.wfr":50:9
+  bind prelude "compose" at 62:20 -> prelude=8
+  bind function "sumPair" at 62:28 -> "aggregate_args.wfr":20:4 fn_ref
+  bind function "makePair" at 62:37 -> "aggregate_args.wfr":28:4 fn_ref
+  bind local "composed" at 63:8 -> "aggregate_args.wfr":62:9
+  bind function "identity" at 65:20 -> "aggregate_args.wfr":44:4
+  bind local "pair" at 65:29 -> "aggregate_args.wfr":50:9
+  bind function "sumPair" at 66:8 -> "aggregate_args.wfr":20:4
+  bind local "pairCopy" at 66:16 -> "aggregate_args.wfr":65:9
+  bind function "identity" at 68:20 -> "aggregate_args.wfr":44:4
+  bind local "wide" at 68:29 -> "aggregate_args.wfr":51:9
+  bind function "sumWide" at 69:8 -> "aggregate_args.wfr":24:4
+  bind local "wideCopy" at 69:16 -> "aggregate_args.wfr":68:9
+  bind function "applyWide" at 70:8 -> "aggregate_args.wfr":36:4
+  bind function "sumWide" at 70:18 -> "aggregate_args.wfr":24:4 fn_ref
+  bind local "wide" at 70:27 -> "aggregate_args.wfr":51:9
+  bind function "sumSlice" at 71:8 -> "aggregate_args.wfr":40:4
+  bind local "slice" at 71:17 -> "aggregate_args.wfr":53:9
+  bind prelude "print" at 73:5 -> prelude=0
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

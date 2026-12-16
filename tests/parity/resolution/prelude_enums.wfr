@@ -1,0 +1,12 @@
+fn find(value: Option[i32]) -> Option[i32] {
+    return match value {
+        Some(item) => Some(item),
+        None => None,
+    }
+}
+fn load(value: Result[i32, String]) -> Result[i32, String] {
+    return match value {
+        Ok(item) => Ok(item),
+        Err(message) => Err(message),
+    }
+}

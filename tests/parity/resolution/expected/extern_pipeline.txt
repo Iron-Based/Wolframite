@@ -1,0 +1,13 @@
+wfr-resolution 1
+entry "extern_pipeline.wfr"
+module 0 path="extern_pipeline.wfr" source=0
+  bind builtin "String" at 1:31 -> builtin
+  bind builtin "i64" at 1:42 -> builtin
+  bind builtin "i32" at 2:14 -> builtin
+  bind function "external_len" at 3:18 -> "extern_pipeline.wfr":1:11
+  bind prelude "print" at 4:5 -> prelude=0
+  bind function "external_len" at 5:23 -> "extern_pipeline.wfr":1:11
+  bind local "direct" at 5:39 -> "extern_pipeline.wfr":3:9
+  bind prelude "string_len" at 5:56 -> prelude=2
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

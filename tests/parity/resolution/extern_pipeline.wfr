@@ -1,0 +1,6 @@
+extern fn external_len(value: String) -> i64
+fn main() -> i32 {
+    let direct = external_len("abc")
+    print("abc")
+    return ("abcd" |> external_len) + direct + ("x" |> string_len)
+}

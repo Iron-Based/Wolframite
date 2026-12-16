@@ -1,0 +1,5 @@
+struct Pair { left: i32, left: i32 }
+enum Choice { First, First }
+fn main(value: i32, value: i32) -> i32 {
+    return value
+}

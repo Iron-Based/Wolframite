@@ -1,0 +1,31 @@
+wfr-resolution 1
+entry "definite_initialization.wfr"
+module 0 path="definite_initialization.wfr" source=0
+  bind builtin "bool" at 1:17 -> builtin
+  bind builtin "i32" at 1:26 -> builtin
+  bind builtin "i32" at 2:16 -> builtin
+  bind param "flag" at 3:8 -> "definite_initialization.wfr":1:11
+  bind local "value" at 4:9 -> "definite_initialization.wfr":2:9
+  bind local "value" at 6:9 -> "definite_initialization.wfr":2:9
+  bind local "value" at 8:12 -> "definite_initialization.wfr":2:9
+  bind builtin "bool" at 11:26 -> builtin
+  bind builtin "i32" at 11:35 -> builtin
+  bind builtin "i32" at 12:16 -> builtin
+  bind param "flag" at 13:8 -> "definite_initialization.wfr":11:20
+  bind local "value" at 14:9 -> "definite_initialization.wfr":12:9
+  bind local "value" at 18:12 -> "definite_initialization.wfr":12:9
+  bind builtin "i32" at 21:26 -> builtin
+  bind builtin "i32" at 22:15 -> builtin
+  bind local "base" at 23:5 -> "definite_initialization.wfr":22:9
+  bind param "x" at 24:23 -> "definite_initialization.wfr":24:20
+  bind local "base" at 24:27 -> "definite_initialization.wfr":22:9
+  bind local "addBase" at 25:12 -> "definite_initialization.wfr":24:9
+  bind builtin "i32" at 28:14 -> builtin
+  bind function "choose" at 29:8 -> "definite_initialization.wfr":1:4
+  bind function "choose" at 29:30 -> "definite_initialization.wfr":1:4
+  bind function "chooseOrDefault" at 32:8 -> "definite_initialization.wfr":11:4
+  bind function "chooseOrDefault" at 32:39 -> "definite_initialization.wfr":11:4
+  bind function "captureAfterInit" at 35:8 -> "definite_initialization.wfr":21:4
+  bind prelude "print" at 38:5 -> prelude=0
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

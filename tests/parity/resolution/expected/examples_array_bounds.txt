@@ -1,0 +1,9 @@
+wfr-resolution 1
+entry "array_bounds.wfr"
+module 0 path="array_bounds.wfr" source=0
+  bind builtin "i32" at 1:14 -> builtin
+  bind local "index" at 4:5 -> "array_bounds.wfr":3:9
+  bind local "values" at 5:12 -> "array_bounds.wfr":2:9
+  bind local "index" at 5:19 -> "array_bounds.wfr":3:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -1,0 +1,1328 @@
+// Graph-wide name resolution, lexical binding, and compiler prelude injection.
+// All persistent storage is region-owned and uses flat scalar descriptors.
+
+import ast
+import parser
+import parser_core
+import scope
+import lib::diagnostics
+import lib::intern
+import lib::list
+import lib::map
+import lib::mem
+import lib::string_builder
+import lib::text
+
+let prelude_source_id: u32 = 4294967295
+let option_prelude_source = "enum Option[T] { Some(T), None }"
+let result_prelude_source = "enum Result[T, E] { Ok(T), Err(E) }"
+
+struct VariantInfo {
+    enum_decl: u32,
+    variant_node: u32,
+    index: u32,
+}
+
+struct Binding {
+    use_node: u32,
+    use_start: u32,
+    use_end: u32,
+    use_source: u32,
+    decl_node: u32,
+    decl_start: u32,
+    decl_end: u32,
+    decl_source: u32,
+    kind: u8,
+    prelude: u8,
+}
+
+struct Resolver {
+    source_data: usize,
+    source_len: usize,
+    prelude_source_data: usize,
+    prelude_source_len: usize,
+    source_id: u32,
+    module_node: u32,
+    active_module_scope: u32,
+    scopes_data: usize,
+    scopes_len: usize,
+    scopes_capacity: usize,
+    nodes_data: usize,
+    nodes_len: usize,
+    nodes_capacity: usize,
+    diagnostics_data: usize,
+    diagnostics_len: usize,
+    diagnostics_capacity: usize,
+    strings_data: usize,
+    strings_len: usize,
+    strings_capacity: usize,
+    interner_states: usize,
+    interner_keys: usize,
+    interner_values: usize,
+    interner_capacity: usize,
+    interner_count: usize,
+    interner_tombstones: usize,
+    implicit_data: usize,
+    implicit_len: usize,
+    implicit_capacity: usize,
+    bindings_data: usize,
+    bindings_len: usize,
+    bindings_capacity: usize,
+}
+
+fn new() -> Resolver {
+    return Resolver{
+        .source_data = 0,
+        .source_len = 0,
+        .prelude_source_data = 0,
+        .prelude_source_len = 0,
+        .source_id = 0,
+        .module_node = 0,
+        .active_module_scope = scope.no_scope_id(),
+        .scopes_data = 0,
+        .scopes_len = 0,
+        .scopes_capacity = 0,
+        .nodes_data = 0,
+        .nodes_len = 0,
+        .nodes_capacity = 0,
+        .diagnostics_data = 0,
+        .diagnostics_len = 0,
+        .diagnostics_capacity = 0,
+        .strings_data = 0,
+        .strings_len = 0,
+        .strings_capacity = 0,
+        .interner_states = 0,
+        .interner_keys = 0,
+        .interner_values = 0,
+        .interner_capacity = 0,
+        .interner_count = 0,
+        .interner_tombstones = 0,
+        .implicit_data = 0,
+        .implicit_len = 0,
+        .implicit_capacity = 0,
+        .bindings_data = 0,
+        .bindings_len = 0,
+        .bindings_capacity = 0,
+    }
+}
+
+fn scopes_of(resolver: &Resolver) -> scope.ScopeStack {
+    return scope.ScopeStack{ .scopes_data = resolver.scopes_data, .scopes_len = resolver.scopes_len, .scopes_capacity = resolver.scopes_capacity }
+}
+
+fn set_scopes(resolver: &mut Resolver, stack: scope.ScopeStack) {
+    resolver.scopes_data = stack.scopes_data
+    resolver.scopes_len = stack.scopes_len
+    resolver.scopes_capacity = stack.scopes_capacity
+}
+
+fn nodes_of(resolver: &Resolver) -> list.List[ast.Node] {
+    return list.List[ast.Node]{ .data = resolver.nodes_data, .len = resolver.nodes_len, .capacity = resolver.nodes_capacity }
+}
+
+fn set_nodes(resolver: &mut Resolver, nodes: list.List[ast.Node]) {
+    resolver.nodes_data = nodes.data
+    resolver.nodes_len = nodes.len
+    resolver.nodes_capacity = nodes.capacity
+}
+
+fn diagnostics_of(resolver: &Resolver) -> list.List[diagnostics.Diagnostic] {
+    return list.List[diagnostics.Diagnostic]{ .data = resolver.diagnostics_data, .len = resolver.diagnostics_len, .capacity = resolver.diagnostics_capacity }
+}
+
+fn set_diagnostics(resolver: &mut Resolver, items: list.List[diagnostics.Diagnostic]) {
+    resolver.diagnostics_data = items.data
+    resolver.diagnostics_len = items.len
+    resolver.diagnostics_capacity = items.capacity
+}
+
+fn strings_of(resolver: &Resolver) -> list.List[String] {
+    return list.List[String]{ .data = resolver.strings_data, .len = resolver.strings_len, .capacity = resolver.strings_capacity }
+}
+
+fn set_strings(resolver: &mut Resolver, strings: list.List[String]) {
+    resolver.strings_data = strings.data
+    resolver.strings_len = strings.len
+    resolver.strings_capacity = strings.capacity
+}
+
+fn interner_ids_of(resolver: &Resolver) -> map.Map[String, u32] {
+    return map.Map[String, u32]{
+        .states = resolver.interner_states,
+        .keys = resolver.interner_keys,
+        .values = resolver.interner_values,
+        .capacity = resolver.interner_capacity,
+        .count = resolver.interner_count,
+        .tombstones = resolver.interner_tombstones,
+    }
+}
+
+fn set_interner_ids(resolver: &mut Resolver, ids: map.Map[String, u32]) {
+    resolver.interner_states = ids.states
+    resolver.interner_keys = ids.keys
+    resolver.interner_values = ids.values
+    resolver.interner_capacity = ids.capacity
+    resolver.interner_count = ids.count
+    resolver.interner_tombstones = ids.tombstones
+}
+
+fn implicit_of(resolver: &Resolver) -> list.List[ast.NodeIdx] {
+    return list.List[ast.NodeIdx]{ .data = resolver.implicit_data, .len = resolver.implicit_len, .capacity = resolver.implicit_capacity }
+}
+
+fn bindings_of(resolver: &Resolver) -> list.List[Binding] {
+    return list.List[Binding]{ .data = resolver.bindings_data, .len = resolver.bindings_len, .capacity = resolver.bindings_capacity }
+}
+
+fn set_bindings(resolver: &mut Resolver, bindings: list.List[Binding]) {
+    resolver.bindings_data = bindings.data
+    resolver.bindings_len = bindings.len
+    resolver.bindings_capacity = bindings.capacity
+}
+
+fn hash_string(value: String) -> u64 { return map.hash_string(value) }
+fn eq_string(a: String, b: String) -> bool { return map.eq_string(a, b) }
+fn eq_byte(a: u8, b: u8) -> bool { return text.eq_u8(a, b) }
+
+fn name_text(resolver: &Resolver, sid: u32) -> String {
+    let strings = strings_of(resolver)
+    return list.read_at[String](strings.data, sid as usize)
+}
+
+fn lookup_string(resolver: &Resolver, value: String, out: &mut u32) -> bool {
+    let ids = interner_ids_of(resolver)
+    let found = { map.get(&ids, value, hash_string, eq_string) }
+    match found {
+        Some(sid) => { out.* = sid; return true },
+        None => { out.* = 0; return false },
+    }
+}
+
+fn intern_string(resolver: &mut Resolver, value: String, out: &mut u32) -> bool {
+    mut strings = strings_of(&resolver.*)
+    mut ids = interner_ids_of(&resolver.*)
+    let result = { intern.intern(&mut strings, &mut ids, value) }
+    { set_strings(resolver, strings) }
+    { set_interner_ids(resolver, ids) }
+    match result {
+        Ok(sid) => { out.* = sid; return true },
+        Err(_) => { out.* = 0; return false },
+    }
+}
+
+fn make_prelude_source() -> String {
+    mut bytes = string_builder.new()
+    { let _ = string_builder.append(&mut bytes, option_prelude_source) }
+    { let _ = string_builder.append_byte(&mut bytes, '\n') }
+    { let _ = string_builder.append(&mut bytes, result_prelude_source) }
+    return mem.raw_slice[u8](bytes.data, bytes.len)
+}
+
+fn ref_text(resolver: &Resolver, reference: ast.StringRef) -> String {
+    if reference.source_id == prelude_source_id {
+        let source = mem.raw_slice[u8](resolver.prelude_source_data, resolver.prelude_source_len)
+        return ast.source_slice(reference, source)
+    }
+    let source = mem.raw_slice[u8](resolver.source_data, resolver.source_len)
+    return ast.source_slice(reference, source)
+}
+
+fn intern_ref(resolver: &mut Resolver, reference: ast.StringRef, out: &mut u32) -> bool {
+    let value = ref_text(&resolver.*, reference)
+    return intern_string(resolver, value, out)
+}
+
+fn node_at(resolver: &Resolver, node_id: u32) -> ast.Node {
+    let nodes = nodes_of(resolver)
+    mut node = ast.new_node(ast.null_literal_kind())
+    { ast.read_node(&nodes, ast.index(node_id), &mut node) }
+    return node
+}
+
+fn store_node(resolver: &mut Resolver, node_id: u32, node: ast.Node) {
+    mut nodes = nodes_of(&resolver.*)
+    { ast.set_node(&mut nodes, ast.index(node_id), unsafe { (&node) as usize }) }
+    { set_nodes(resolver, nodes) }
+}
+
+fn whole_source(resolver: &Resolver, source_id: u32) -> String {
+    if source_id == prelude_source_id { return mem.raw_slice[u8](resolver.prelude_source_data, resolver.prelude_source_len) }
+    return mem.raw_slice[u8](resolver.source_data, resolver.source_len)
+}
+
+fn location_from_ref(resolver: &Resolver, reference: ast.StringRef, out: &mut diagnostics.Span) {
+    let source = whole_source(resolver, reference.source_id)
+    mut line: u32 = 1
+    mut col: u32 = 1
+    let limit = if reference.start as usize < source.len as usize { reference.start as usize } else { source.len as usize }
+    mut index: usize = 0
+    while index < limit {
+        if source[index] == '\n' {
+            line += 1
+            col = 1
+        } else {
+            col += 1
+        }
+        index += 1 as usize
+    }
+    out.* = diagnostics.span(reference.start, reference.end - reference.start, line, col)
+}
+
+fn location_from_node(resolver: &Resolver, node_id: u32, out: &mut diagnostics.Span) -> bool {
+    if node_id == 0 { return false }
+    let node = node_at(resolver, node_id)
+    if node.kind == ast.return_stmt_kind() as u8 {
+        if (node.flags & 1) != 0 { return location_from_node(resolver, node.child0, out) }
+        return false
+    }
+    if node.kind == ast.expr_stmt_kind() as u8 || node.kind == ast.defer_stmt_kind() as u8 { return location_from_node(resolver, node.child0, out) }
+    if node.kind == ast.deref_kind() as u8 || node.kind == ast.paren_expr_kind() as u8 || node.kind == ast.move_expr_kind() as u8 { return location_from_node(resolver, node.child0, out) }
+    if node.kind == ast.comptime_block_kind() as u8 || node.kind == ast.comptime_expr_kind() as u8 || node.kind == ast.unsafe_block_kind() as u8 || node.kind == ast.try_propagate_kind() as u8 { return location_from_node(resolver, node.child0, out) }
+    if node.kind == ast.unary_operation_kind() as u8 { return location_from_node(resolver, node.child0, out) }
+    if node.kind == ast.binary_operation_kind() as u8 {
+        if location_from_node(resolver, node.child0, out) { return true }
+        return location_from_node(resolver, node.child1, out)
+    }
+    if node.kind == ast.cast_expr_kind() as u8 {
+        if location_from_node(resolver, node.child0, out) { return true }
+        return location_from_node(resolver, node.child1, out)
+    }
+    if node.kind == ast.call_kind() as u8 { return location_from_node(resolver, node.child0, out) }
+    if node.kind == ast.if_expr_kind() as u8 { return location_from_node(resolver, node.child0, out) }
+    if node.kind == ast.range_expr_kind() as u8 {
+        if node.child0 != 0 { return location_from_node(resolver, node.child0, out) }
+        if node.child1 != 0 { return location_from_node(resolver, node.child1, out) }
+        return false
+    }
+    if node.kind == ast.index_access_kind() as u8 { return location_from_node(resolver, node.child0, out) }
+    if node.kind == ast.array_type_kind() as u8 { return location_from_node(resolver, node.child1, out) }
+    if node.kind == ast.array_literal_kind() as u8 {
+        let elements = ast.list0_of(&node)
+        if elements.len == 0 { return false }
+        let first = list.read_at[ast.NodeIdx](elements.data, 0 as usize)
+        return location_from_node(resolver, first.value, out)
+    }
+    if node.kind == ast.import_decl_kind() as u8 {
+        let path = ast.list0_of(&node)
+        if path.len == 0 { return false }
+        let first = list.read_at[ast.NodeIdx](path.data, 0 as usize)
+        let first_node = node_at(resolver, first.value)
+        if first_node.kind != ast.identifier_kind() as u8 { return false }
+        { location_from_ref(resolver, ast.ref0_of(&first_node), out) }
+        return true
+    }
+    if node.kind == ast.while_expr_kind() as u8 && (node.flags & 1) == 0 { return false }
+    if node.kind == ast.for_range_kind() as u8 || node.kind == ast.for_each_kind() as u8 {
+        let reference = if (node.flags & 1) != 0 { ast.ref0_of(&node) } else { ast.ref1_of(&node) }
+        { location_from_ref(resolver, reference, out) }
+        return true
+    }
+    if node.kind == ast.int_literal_kind() as u8 || node.kind == ast.float_literal_kind() as u8 || node.kind == ast.bool_literal_kind() as u8 || node.kind == ast.null_literal_kind() as u8 { return false }
+    if node.kind == ast.module_kind() as u8 || node.kind == ast.block_kind() as u8 || node.kind == ast.array_type_kind() as u8 { return false }
+    if node.kind == ast.generic_app_kind() as u8 || node.kind == ast.fn_type_kind() as u8 || node.kind == ast.closure_kind() as u8 || node.kind == ast.pipeline_kind() as u8 || node.kind == ast.struct_init_kind() as u8 { return false }
+    if node.kind == ast.match_arm_kind() as u8 || node.kind == ast.test_decl_kind() as u8 { return false }
+    { location_from_ref(resolver, ast.ref0_of(&node), out) }
+    return true
+}
+
+fn error_at(resolver: &mut Resolver, node_id: u32, code: String, message: String) {
+    mut location = diagnostics.span(0, 0, 0, 0)
+    { let _ = location_from_node(&resolver.*, node_id, &mut location) }
+    mut items = diagnostics_of(&resolver.*)
+    { let _ = diagnostics.append_semantic_error(&mut items, resolver.source_id, code, location, message) }
+    { set_diagnostics(resolver, items) }
+}
+
+fn current_scope(resolver: &Resolver) -> u32 {
+    let stack = scopes_of(resolver)
+    let last = scope.current_scope(&stack)
+    if scope.depth(&stack, last) == 0 && resolver.active_module_scope != scope.no_scope_id() {
+        return resolver.active_module_scope
+    }
+    return last
+}
+
+fn record_binding(
+    resolver: &mut Resolver,
+    use_node: u32,
+    use_ref: ast.StringRef,
+    kind: u8,
+    decl_node: u32,
+    decl_ref: ast.StringRef,
+    prelude_slot: u8,
+) {
+    let binding = Binding{
+        .use_node = use_node,
+        .use_start = use_ref.start,
+        .use_end = use_ref.end,
+        .use_source = use_ref.source_id,
+        .decl_node = decl_node,
+        .decl_start = decl_ref.start,
+        .decl_end = decl_ref.end,
+        .decl_source = decl_ref.source_id,
+        .kind = kind,
+        .prelude = prelude_slot,
+    }
+    mut bindings = bindings_of(&resolver.*)
+    let binding_addr = unsafe { (&binding) as usize }
+    { let _ = list.append_raw[Binding](&mut bindings, binding_addr) }
+    { set_bindings(resolver, bindings) }
+}
+
+fn record_symbol(resolver: &mut Resolver, use_node: u32, use_ref: ast.StringRef, symbol: scope.Symbol) {
+    let decl_ref = ast.string_ref(symbol.name_start, symbol.name_end, symbol.name_source)
+    record_binding(resolver, use_node, use_ref, symbol.kind, symbol.decl_node, decl_ref, symbol.prelude)
+}
+
+fn record_unbound(resolver: &mut Resolver, use_node: u32, use_ref: ast.StringRef, kind: u8) {
+    let empty = ast.string_ref(0, 0, 0)
+    record_binding(resolver, use_node, use_ref, kind, 0, empty, scope.no_prelude_slot())
+}
+
+fn prelude_name(slot: u8) -> String {
+    return match slot {
+        0 => "print",
+        1 => "assert",
+        2 => "string_len",
+        3 => "string_concat",
+        4 => "string_compare",
+        5 => "string_eq",
+        6 => "id",
+        7 => "pipe",
+        8 => "compose",
+        9 => "curry",
+        10 => "uncurry",
+        11 => "itoa",
+        12 => "utoa",
+        _ => "panic",
+    }
+}
+
+fn prelude_slot(name: String, out: &mut u8) -> bool {
+    mut slot: u8 = 0
+    while slot < 14 {
+        if string_eq(name, prelude_name(slot)) {
+            out.* = slot
+            return true
+        }
+        slot += 1
+    }
+    out.* = scope.no_prelude_slot()
+    return false
+}
+
+fn is_reserved_type(name: String) -> bool {
+    return string_eq(name, "Option") || string_eq(name, "Result")
+}
+
+fn is_builtin_type(name: String) -> bool {
+    if string_eq(name, "i8") || string_eq(name, "i16") || string_eq(name, "i32") || string_eq(name, "i64") { return true }
+    if string_eq(name, "u8") || string_eq(name, "u16") || string_eq(name, "u32") || string_eq(name, "u64") { return true }
+    if string_eq(name, "usize") || string_eq(name, "isize") || string_eq(name, "f32") || string_eq(name, "f64") { return true }
+    return string_eq(name, "bool") || string_eq(name, "String") || string_eq(name, "char") || string_eq(name, "void")
+}
+
+fn install_prelude_types(resolver: &mut Resolver) -> bool {
+    if resolver.implicit_len != 0 { return true }
+    let prelude_source = make_prelude_source()
+    mut source_descriptor = diagnostics.Text{ .data = 0, .len = 0 }
+    { diagnostics.text(prelude_source, &mut source_descriptor) }
+    resolver.prelude_source_data = source_descriptor.data
+    resolver.prelude_source_len = source_descriptor.len
+    mut state = parser_core.Parser{
+        .source = prelude_source,
+        .tokens_data = 0,
+        .tokens_len = 0,
+        .tokens_capacity = 0,
+        .nodes_data = 0,
+        .nodes_len = 0,
+        .nodes_capacity = 0,
+        .diagnostics_data = 0,
+        .diagnostics_len = 0,
+        .diagnostics_capacity = 0,
+        .pos = 0 as usize,
+        .source_id = prelude_source_id,
+        .in_type_ref = false,
+        .in_cast_target = false,
+    }
+    { parser_core.init(&mut state) }
+    { parser_core.set_nodes(&mut state, nodes_of(&resolver.*)) }
+    state.source_id = prelude_source_id
+    mut root = ast.none()
+    let parsed = { parser.parse_module(&mut state, &mut root) }
+    { set_nodes(resolver, parser_core.nodes_of(&state)) }
+    if !parsed { return false }
+    let module = node_at(&resolver.*, root.value)
+    let declarations = ast.list0_of(&module)
+    if declarations.len != 2 { return false }
+    resolver.implicit_data = declarations.data
+    resolver.implicit_len = declarations.len
+    resolver.implicit_capacity = declarations.capacity
+    return true
+}
+
+fn declare_prelude(resolver: &mut Resolver) -> bool {
+    if !install_prelude_types(resolver) { return false }
+    mut stack = scopes_of(&resolver.*)
+    mut slot: u8 = 0
+    while slot < 14 {
+        let text = prelude_name(slot)
+        mut sid: u32 = 0
+        if !intern_string(resolver, text, &mut sid) { return false }
+        mut symbol = scope.empty_symbol()
+        symbol.name = sid
+        symbol.kind = scope.prelude_fn_kind() as u8
+        symbol.prelude = slot
+        symbol.name_end = text.len as u32
+        let inserted = { scope.insert(&mut stack, sid, symbol) }
+        if !inserted { return false }
+        slot += 1
+    }
+    let implicit = implicit_of(&resolver.*)
+    mut index: usize = 0
+    while index < implicit.len {
+        let decl_id = list.read_at[ast.NodeIdx](implicit.data, index)
+        let decl = node_at(&resolver.*, decl_id.value)
+        let reference = ast.ref0_of(&decl)
+        mut sid: u32 = 0
+        if !intern_ref(resolver, reference, &mut sid) { return false }
+        mut symbol = scope.empty_symbol()
+        symbol.name = sid
+        symbol.kind = scope.enum_type_kind() as u8
+        symbol.decl_node = decl_id.value
+        symbol.name_start = reference.start
+        symbol.name_end = reference.end
+        symbol.name_source = reference.source_id
+        let inserted = { scope.insert(&mut stack, sid, symbol) }
+        if !inserted { return false }
+        index += 1 as usize
+    }
+    { set_scopes(resolver, stack) }
+    return true
+}
+
+fn check_prelude_collision(resolver: &mut Resolver, node_id: u32, name: String) -> bool {
+    if is_reserved_type(name) {
+        error_at(resolver, node_id, "PreludeTypeCollision", "cannot redefine prelude type '" + name + "'")
+        return true
+    }
+    mut slot: u8 = scope.no_prelude_slot()
+    if prelude_slot(name, &mut slot) {
+        error_at(resolver, node_id, "PreludeFunctionCollision", "cannot redefine prelude function '" + name + "'")
+        return true
+    }
+    return false
+}
+
+fn check_import_collision(resolver: &mut Resolver, node_id: u32, name: u32) -> bool {
+    let stack = scopes_of(&resolver.*)
+    mut existing = scope.empty_symbol()
+    if !scope.lookup_current(&stack, name, &mut existing) { return false }
+    if existing.kind != scope.module_kind() as u8 { return false }
+    error_at(resolver, node_id, "ImportNameConflict", "declaration '" + name_text(&resolver.*, name) + "' conflicts with an imported module")
+    return true
+}
+
+fn symbol_for(reference: ast.StringRef, sid: u32, kind: scope.SymbolKind, decl_node: u32) -> scope.Symbol {
+    mut symbol = scope.empty_symbol()
+    symbol.name = sid
+    symbol.kind = kind as u8
+    symbol.decl_node = decl_node
+    symbol.name_start = reference.start
+    symbol.name_end = reference.end
+    symbol.name_source = reference.source_id
+    return symbol
+}
+
+fn import_ref(resolver: &Resolver, declaration: ast.Node) -> ast.StringRef {
+    if (declaration.flags & 1) != 0 { return ast.string_ref(declaration.ref0_start, declaration.ref0_end, declaration.ref0_source) }
+    let path = ast.list0_of(&declaration)
+    if path.len == 0 { return ast.string_ref(0, 0, 0) }
+    let last = list.read_at[ast.NodeIdx](path.data, path.len - 1 as usize)
+    let part = node_at(resolver, last.value)
+    return ast.string_ref(part.ref0_start, part.ref0_end, part.ref0_source)
+}
+
+fn collect_decl(resolver: &mut Resolver, decl_id: u32, module_scope: u32) -> bool {
+    let declaration = node_at(&resolver.*, decl_id)
+    if declaration.kind == ast.fn_decl_kind() as u8 {
+        let reference = ast.ref0_of(&declaration)
+        let name = ref_text(&resolver.*, reference)
+        if check_prelude_collision(resolver, decl_id, name) { return true }
+        mut sid: u32 = 0
+        if !intern_ref(resolver, reference, &mut sid) { return false }
+        if check_import_collision(resolver, decl_id, sid) { return true }
+        if (declaration.flags & 1) == 0 && text.starts_with(name, "wfr_std_", eq_byte) {
+            error_at(resolver, decl_id, "RuntimeSymbolCollision", "cannot redefine runtime symbol '" + name + "'")
+            return true
+        }
+        mut stack = { scopes_of(&resolver.*) }
+        mut existing = scope.empty_symbol()
+        let found_current = { scope.lookup_current(&stack, sid, &mut existing) }
+        if found_current && existing.kind == scope.function_kind() as u8 {
+            error_at(resolver, decl_id, "DuplicateFunction", "function '" + name + "' is already declared")
+            return true
+        }
+        let symbol = symbol_for(reference, sid, scope.function_kind(), decl_id)
+        return { scope.insert(&mut stack, sid, symbol) }
+    }
+    if declaration.kind == ast.struct_decl_kind() as u8 || declaration.kind == ast.enum_decl_kind() as u8 {
+        let is_struct = declaration.kind == ast.struct_decl_kind() as u8
+        let reference = ast.ref0_of(&declaration)
+        let name = ref_text(&resolver.*, reference)
+        if check_prelude_collision(resolver, decl_id, name) { return true }
+        mut sid: u32 = 0
+        if !intern_ref(resolver, reference, &mut sid) { return false }
+        if check_import_collision(resolver, decl_id, sid) { return true }
+        let kind = if is_struct { scope.struct_type_kind() } else { scope.enum_type_kind() }
+        mut stack = { scopes_of(&resolver.*) }
+        let inserted = { scope.insert(&mut stack, sid, symbol_for(reference, sid, kind, decl_id)) }
+        if !inserted { return false }
+        mut nested: u32 = scope.no_scope_id()
+        let pushed = { scope.push_scope(&mut stack, module_scope, &mut nested) }
+        if !pushed { return false }
+        let members = ast.list1_of(&declaration)
+        mut index: usize = 0
+        while index < members.len {
+            let member_id = list.read_at[ast.NodeIdx](members.data, index)
+            let member = node_at(&resolver.*, member_id.value)
+            let member_ref = ast.ref0_of(&member)
+            let member_name = ref_text(&resolver.*, member_ref)
+            mut member_sid: u32 = 0
+            if !intern_ref(resolver, member_ref, &mut member_sid) { return false }
+            mut existing = scope.empty_symbol()
+            let found_current = { scope.lookup_current(&stack, member_sid, &mut existing) }
+            if found_current {
+                if is_struct {
+                    error_at(resolver, member_id.value, "DuplicateField", "duplicate field '" + member_name + "' in struct")
+                } else {
+                    error_at(resolver, member_id.value, "DuplicateVariant", "duplicate variant '" + member_name + "' in enum")
+                }
+            }
+            let inserted = { scope.insert(&mut stack, member_sid, symbol_for(member_ref, member_sid, scope.local_kind(), member_id.value)) }
+            if !inserted { return false }
+            index += 1 as usize
+        }
+        { scope.pop_scope(&mut stack) }
+        { set_scopes(resolver, stack) }
+        return true
+    }
+    if declaration.kind == ast.let_stmt_kind() as u8 {
+        let reference = ast.ref0_of(&declaration)
+        let name = ref_text(&resolver.*, reference)
+        if check_prelude_collision(resolver, decl_id, name) { return true }
+        mut sid: u32 = 0
+        if !intern_ref(resolver, reference, &mut sid) { return false }
+        if check_import_collision(resolver, decl_id, sid) { return true }
+        mut stack = { scopes_of(&resolver.*) }
+        return { scope.insert(&mut stack, sid, symbol_for(reference, sid, scope.global_kind(), decl_id)) }
+    }
+    if declaration.kind == ast.import_decl_kind() as u8 {
+        let path = ast.list0_of(&declaration)
+        if path.len == 0 { return true }
+        let reference = import_ref(&resolver.*, declaration)
+        let name = ref_text(&resolver.*, reference)
+        if check_prelude_collision(resolver, decl_id, name) { return true }
+        mut sid: u32 = 0
+        if !intern_ref(resolver, reference, &mut sid) { return false }
+        mut stack = { scopes_of(&resolver.*) }
+        mut existing = scope.empty_symbol()
+        let found_current = { scope.lookup_current(&stack, sid, &mut existing) }
+        if found_current {
+            if existing.kind == scope.module_kind() as u8 {
+                error_at(resolver, decl_id, "DuplicateImport", "import name '" + name + "' is already declared; qualified access is ambiguous, so rename one import with 'as'")
+            } else {
+                error_at(resolver, decl_id, "DuplicateImport", "import name '" + name + "' is already declared")
+            }
+            return true
+        }
+        return { scope.insert(&mut stack, sid, symbol_for(reference, sid, scope.module_kind(), decl_id)) }
+    }
+    return true
+}
+
+fn set_current_source(resolver: &mut Resolver, source: String, source_id: u32) {
+    mut descriptor = diagnostics.Text{ .data = 0, .len = 0 }
+    { diagnostics.text(source, &mut descriptor) }
+    resolver.source_data = descriptor.data
+    resolver.source_len = descriptor.len
+    resolver.source_id = source_id
+}
+
+fn begin_module(resolver: &mut Resolver, source: String, source_id: u32, module_node: u32, out: &mut u32) -> bool {
+    { set_current_source(resolver, source, source_id) }
+    resolver.module_node = module_node
+    mut stack = scopes_of(&resolver.*)
+    mut module_scope: u32 = scope.no_scope_id()
+    let pushed = { scope.push_scope(&mut stack, scope.no_scope_id(), &mut module_scope) }
+    if !pushed {
+        out.* = scope.no_scope_id()
+        return false
+    }
+    { set_scopes(resolver, stack) }
+    resolver.active_module_scope = module_scope
+    if !declare_prelude(resolver) {
+        out.* = scope.no_scope_id()
+        return false
+    }
+    let module = node_at(&resolver.*, module_node)
+    let declarations = ast.list0_of(&module)
+    mut index: usize = 0
+    while index < declarations.len {
+        let decl_id = list.read_at[ast.NodeIdx](declarations.data, index)
+        if !collect_decl(resolver, decl_id.value, module_scope) {
+            out.* = scope.no_scope_id()
+            return false
+        }
+        index += 1 as usize
+    }
+    out.* = module_scope
+    return true
+}
+
+fn activate_module(resolver: &mut Resolver, source: String, source_id: u32, module_node: u32, module_scope: u32) {
+    { set_current_source(resolver, source, source_id) }
+    resolver.module_node = module_node
+    resolver.active_module_scope = module_scope
+}
+
+fn empty_variant_info() -> VariantInfo {
+    return VariantInfo{ .enum_decl = 0, .variant_node = 0, .index = 0 }
+}
+
+fn find_variant_in(resolver: &Resolver, declarations: list.List[ast.NodeIdx], name: String, out: &mut VariantInfo) -> bool {
+    mut decl_index: usize = 0
+    while decl_index < declarations.len {
+        let decl_id = list.read_at[ast.NodeIdx](declarations.data, decl_index)
+        let declaration = node_at(resolver, decl_id.value)
+        if declaration.kind == ast.enum_decl_kind() as u8 {
+            let variants = ast.list1_of(&declaration)
+            mut variant_index: usize = 0
+            while variant_index < variants.len {
+                let variant_id = list.read_at[ast.NodeIdx](variants.data, variant_index)
+                let variant = node_at(resolver, variant_id.value)
+                let variant_name = ref_text(resolver, ast.ref0_of(&variant))
+                if string_eq(variant_name, name) {
+                    out.enum_decl = decl_id.value
+                    out.variant_node = variant_id.value
+                    out.index = variant_index as u32
+                    return true
+                }
+                variant_index += 1 as usize
+            }
+        }
+        decl_index += 1 as usize
+    }
+    out.* = empty_variant_info()
+    return false
+}
+
+fn find_variant(resolver: &Resolver, name: String, out: &mut VariantInfo) -> bool {
+    let module = node_at(resolver, resolver.module_node)
+    if find_variant_in(resolver, ast.list0_of(&module), name, out) { return true }
+    return find_variant_in(resolver, implicit_of(resolver), name, out)
+}
+
+// 0 = symbol found, 1 = intentionally unbound (builtin/variant/wildcard),
+// 2 = unresolved or failed lookup.
+fn resolve_name(resolver: &mut Resolver, expr_id: u32, out: &mut scope.Symbol) -> u8 {
+    let expression = node_at(&resolver.*, expr_id)
+    let reference = ast.ref0_of(&expression)
+    let name = ref_text(&resolver.*, reference)
+    if string_eq(name, "_") {
+        record_unbound(resolver, expr_id, reference, 11)
+        return 1
+    }
+    if is_builtin_type(name) {
+        record_unbound(resolver, expr_id, reference, 9)
+        return 1
+    }
+    mut variant = empty_variant_info()
+    if find_variant(&resolver.*, name, &mut variant) {
+        let variant_node = node_at(&resolver.*, variant.variant_node)
+        record_binding(resolver, expr_id, reference, 10, variant.variant_node, ast.ref0_of(&variant_node), scope.no_prelude_slot())
+        return 1
+    }
+    mut sid: u32 = 0
+    if lookup_string(&resolver.*, name, &mut sid) {
+        let stack = { scopes_of(&resolver.*) }
+        if scope.lookup(&stack, sid, current_scope(&resolver.*), out) {
+            record_symbol(resolver, expr_id, reference, out.*)
+            return 0
+        }
+    }
+    record_unbound(resolver, expr_id, reference, 12)
+    error_at(resolver, expr_id, "UndefinedIdentifier", "undefined identifier '" + name + "'")
+    out.* = scope.empty_symbol()
+    return 2
+}
+
+fn bind_fn_value(resolver: &mut Resolver, expr_id: u32, symbol: scope.Symbol) {
+    let function = node_at(&resolver.*, symbol.decl_node)
+    let name = name_text(&resolver.*, symbol.name)
+    if (function.flags & 1) != 0 {
+        error_at(resolver, expr_id, "ExternFunctionValue", "extern function '" + name + "' cannot be used as a value")
+        return
+    }
+    let generic_params = ast.list0_of(&function)
+    if generic_params.len != 0 {
+        error_at(resolver, expr_id, "GenericFunctionValue", "generic fn '" + name + "' requires type arguments to be used as a value")
+        return
+    }
+    if string_eq(name, "main") {
+        error_at(resolver, expr_id, "MainFunctionValue", "'main' cannot be used as a value")
+        return
+    }
+    mut expression = node_at(&resolver.*, expr_id)
+    expression.kind = ast.fn_ref_kind() as u8
+    store_node(resolver, expr_id, expression)
+}
+
+fn is_prelude_identifier(resolver: &Resolver, expr_id: u32) -> bool {
+    let expression = node_at(resolver, expr_id)
+    if expression.kind != ast.identifier_kind() as u8 { return false }
+    let reference = ast.ref0_of(&expression)
+    let name = ref_text(resolver, reference)
+    mut sid: u32 = 0
+    if !lookup_string(resolver, name, &mut sid) { return false }
+    let stack = scopes_of(resolver)
+    mut symbol = scope.empty_symbol()
+    if !scope.lookup(&stack, sid, current_scope(resolver), &mut symbol) { return false }
+    return symbol.kind == scope.prelude_fn_kind() as u8
+}
+
+fn is_extern_identifier(resolver: &Resolver, expr_id: u32) -> bool {
+    let expression = node_at(resolver, expr_id)
+    if expression.kind != ast.identifier_kind() as u8 { return false }
+    let reference = ast.ref0_of(&expression)
+    let name = ref_text(resolver, reference)
+    mut sid: u32 = 0
+    if !lookup_string(resolver, name, &mut sid) { return false }
+    let stack = scopes_of(resolver)
+    mut symbol = scope.empty_symbol()
+    if !scope.lookup(&stack, sid, current_scope(resolver), &mut symbol) { return false }
+    if symbol.kind != scope.function_kind() as u8 { return false }
+    let function = node_at(resolver, symbol.decl_node)
+    return (function.flags & 1) != 0
+}
+
+fn resolve_head(resolver: &mut Resolver, expr_id: u32) -> bool {
+    let expression = node_at(&resolver.*, expr_id)
+    if expression.kind == ast.identifier_kind() as u8 {
+        mut symbol = scope.empty_symbol()
+        { let _ = resolve_name(resolver, expr_id, &mut symbol) }
+        return true
+    }
+    return resolve_at(resolver, 0, expr_id)
+}
+
+fn insert_local(resolver: &mut Resolver, reference: ast.StringRef, kind: scope.SymbolKind, decl_id: u32) -> bool {
+    mut sid: u32 = 0
+    if !intern_ref(resolver, reference, &mut sid) { return false }
+    mut stack = { scopes_of(&resolver.*) }
+    return { scope.insert(&mut stack, sid, symbol_for(reference, sid, kind, decl_id)) }
+}
+
+fn resolve_fn_decl(resolver: &mut Resolver, fn_id: u32) -> bool {
+    let function = node_at(&resolver.*, fn_id)
+    mut stack = { scopes_of(&resolver.*) }
+    mut nested: u32 = scope.no_scope_id()
+    let pushed = { scope.push_scope(&mut stack, current_scope(&resolver.*), &mut nested) }
+    if !pushed { return false }
+    { set_scopes(resolver, stack) }
+
+    let generic_params = ast.list0_of(&function)
+    mut index: usize = 0
+    while index < generic_params.len {
+        let param_id = list.read_at[ast.NodeIdx](generic_params.data, index)
+        let param = node_at(&resolver.*, param_id.value)
+        let reference = ast.ref0_of(&param)
+        let name = ref_text(&resolver.*, reference)
+        if !check_prelude_collision(resolver, param_id.value, name) {
+            if !insert_local(resolver, reference, scope.generic_param_kind(), param_id.value) { return false }
+        }
+        index += 1 as usize
+    }
+
+    let params = ast.list1_of(&function)
+    index = 0
+    while index < params.len {
+        let param_id = list.read_at[ast.NodeIdx](params.data, index)
+        let param = node_at(&resolver.*, param_id.value)
+        let reference = ast.ref0_of(&param)
+        let name = ref_text(&resolver.*, reference)
+        mut sid: u32 = 0
+        if !intern_ref(resolver, reference, &mut sid) { return false }
+        let current = { scopes_of(&resolver.*) }
+        mut existing = scope.empty_symbol()
+        let found_current = { scope.lookup_current(&current, sid, &mut existing) }
+        if found_current {
+            error_at(resolver, param_id.value, "DuplicateParameter", "duplicate parameter '" + name + "'")
+        }
+        if check_prelude_collision(resolver, param_id.value, name) {
+            index += 1 as usize
+            continue
+        }
+        if param.child0 != 0 && !resolve_at(resolver, 1, param.child0) { return false }
+        if !insert_local(resolver, reference, scope.param_kind(), param_id.value) { return false }
+        index += 1 as usize
+    }
+    if function.child0 != 0 && !resolve_at(resolver, 1, function.child0) { return false }
+    if function.child1 != 0 && !resolve_stmt(resolver, function.child1) { return false }
+    stack = { scopes_of(&resolver.*) }
+    { scope.pop_scope(&mut stack) }
+    { set_scopes(resolver, stack) }
+    return true
+}
+
+fn resolve_test_decl(resolver: &mut Resolver, test_id: u32) -> bool {
+    let declaration = node_at(&resolver.*, test_id)
+    mut stack = { scopes_of(&resolver.*) }
+    mut nested: u32 = scope.no_scope_id()
+    let pushed = { scope.push_scope(&mut stack, current_scope(&resolver.*), &mut nested) }
+    if !pushed { return false }
+    { set_scopes(resolver, stack) }
+    if declaration.child0 != 0 && !resolve_stmt(resolver, declaration.child0) { return false }
+    stack = { scopes_of(&resolver.*) }
+    { scope.pop_scope(&mut stack) }
+    { set_scopes(resolver, stack) }
+    return true
+}
+
+fn resolve_match_arms(resolver: &mut Resolver, match_node: ast.Node) -> bool {
+    let arms = ast.list0_of(&match_node)
+    mut arm_index: usize = 0
+    while arm_index < arms.len {
+        let arm_id = list.read_at[ast.NodeIdx](arms.data, arm_index)
+        let arm = node_at(&resolver.*, arm_id.value)
+        let pattern = node_at(&resolver.*, arm.child0)
+        mut variant = empty_variant_info()
+        mut has_variant = false
+        if pattern.kind == ast.call_kind() as u8 {
+            let callee = node_at(&resolver.*, pattern.child0)
+            if callee.kind == ast.identifier_kind() as u8 {
+                let name = ref_text(&resolver.*, ast.ref0_of(&callee))
+                has_variant = find_variant(&resolver.*, name, &mut variant)
+                if has_variant {
+                    let variant_node = node_at(&resolver.*, variant.variant_node)
+                    let decl_ref = ast.ref0_of(&variant_node)
+                    record_binding(resolver, pattern.child0, ast.ref0_of(&callee), 10, variant.variant_node, decl_ref, scope.no_prelude_slot())
+                }
+            }
+        }
+        if has_variant {
+            mut stack = { scopes_of(&resolver.*) }
+            mut nested: u32 = scope.no_scope_id()
+            let pushed = { scope.push_scope(&mut stack, current_scope(&resolver.*), &mut nested) }
+        if !pushed { return false }
+            { set_scopes(resolver, stack) }
+            let variant_node = node_at(&resolver.*, variant.variant_node)
+            let fields = ast.list0_of(&variant_node)
+            let args = ast.list0_of(&pattern)
+            mut arg_index: usize = 0
+            while arg_index < args.len {
+                let arg_id = list.read_at[ast.NodeIdx](args.data, arg_index)
+                let arg = node_at(&resolver.*, arg_id.value)
+                if arg_index < fields.len && arg.kind == ast.identifier_kind() as u8 {
+                    let reference = ast.ref0_of(&arg)
+                    let name = ref_text(&resolver.*, reference)
+                    if !check_prelude_collision(resolver, arg_id.value, name) {
+                        if !insert_local(resolver, reference, scope.local_kind(), arg_id.value) { return false }
+                    }
+                }
+                arg_index += 1 as usize
+            }
+            arg_index = 0
+            while arg_index < args.len {
+                let arg_id = list.read_at[ast.NodeIdx](args.data, arg_index)
+                if !resolve_at(resolver, 0, arg_id.value) { return false }
+                arg_index += 1 as usize
+            }
+            if arm.child1 != 0 && !resolve_at(resolver, 0, arm.child1) { return false }
+            if !resolve_at(resolver, 0, arm.child2) { return false }
+            stack = { scopes_of(&resolver.*) }
+            { scope.pop_scope(&mut stack) }
+            { set_scopes(resolver, stack) }
+        } else {
+            if !resolve_at(resolver, 2, arm.child0) { return false }
+            if arm.child1 != 0 && !resolve_at(resolver, 0, arm.child1) { return false }
+            if !resolve_at(resolver, 0, arm.child2) { return false }
+        }
+        arm_index += 1 as usize
+    }
+    return true
+}
+
+fn resolve_stmt(resolver: &mut Resolver, stmt_id: u32) -> bool {
+    let statement = node_at(&resolver.*, stmt_id)
+    if statement.kind == ast.block_kind() as u8 {
+        mut stack = { scopes_of(&resolver.*) }
+        mut nested: u32 = scope.no_scope_id()
+        let pushed = { scope.push_scope(&mut stack, current_scope(&resolver.*), &mut nested) }
+        if !pushed { return false }
+        { set_scopes(resolver, stack) }
+        let statements = ast.list0_of(&statement)
+        mut index: usize = 0
+        while index < statements.len {
+            let inner = list.read_at[ast.NodeIdx](statements.data, index)
+            if !resolve_stmt(resolver, inner.value) { return false }
+            index += 1 as usize
+        }
+        stack = { scopes_of(&resolver.*) }
+        { scope.pop_scope(&mut stack) }
+        { set_scopes(resolver, stack) }
+        return true
+    }
+    if statement.kind == ast.let_stmt_kind() as u8 {
+        if statement.child0 != 0 && !resolve_at(resolver, 1, statement.child0) { return false }
+        if statement.child1 != 0 && !resolve_at(resolver, 0, statement.child1) { return false }
+        let reference = ast.ref0_of(&statement)
+        let name = ref_text(&resolver.*, reference)
+        if check_prelude_collision(resolver, stmt_id, name) { return true }
+        return insert_local(resolver, reference, scope.local_kind(), stmt_id)
+    }
+    if statement.kind == ast.return_stmt_kind() as u8 {
+        if (statement.flags & 1) != 0 && statement.child0 != 0 { return resolve_at(resolver, 0, statement.child0) }
+        return true
+    }
+    if statement.kind == ast.expr_stmt_kind() as u8 || statement.kind == ast.defer_stmt_kind() as u8 {
+        return resolve_at(resolver, 0, statement.child0)
+    }
+    if statement.kind == ast.if_expr_kind() as u8 {
+        if !resolve_at(resolver, 0, statement.child0) { return false }
+        if !resolve_stmt(resolver, statement.child1) { return false }
+        if statement.child2 != 0 { return resolve_stmt(resolver, statement.child2) }
+        return true
+    }
+    if statement.kind == ast.while_expr_kind() as u8 {
+        if !resolve_at(resolver, 0, statement.child0) { return false }
+        return resolve_stmt(resolver, statement.child1)
+    }
+    if statement.kind == ast.for_range_kind() as u8 || statement.kind == ast.for_each_kind() as u8 {
+        if !resolve_at(resolver, 0, statement.child0) { return false }
+        if statement.kind == ast.for_range_kind() as u8 && !resolve_at(resolver, 0, statement.child1) { return false }
+        mut stack = { scopes_of(&resolver.*) }
+        mut nested: u32 = scope.no_scope_id()
+        let pushed = { scope.push_scope(&mut stack, current_scope(&resolver.*), &mut nested) }
+        if !pushed { return false }
+        { set_scopes(resolver, stack) }
+        let reference = ast.ref1_of(&statement)
+        let name = ref_text(&resolver.*, reference)
+        if check_prelude_collision(resolver, stmt_id, name) {
+            stack = { scopes_of(&resolver.*) }
+            { scope.pop_scope(&mut stack) }
+            { set_scopes(resolver, stack) }
+            return true
+        }
+        if !insert_local(resolver, reference, scope.local_kind(), stmt_id) { return false }
+        let body_id = if statement.kind == ast.for_range_kind() as u8 { statement.child2 } else { statement.child1 }
+        if !resolve_stmt(resolver, body_id) { return false }
+        stack = { scopes_of(&resolver.*) }
+        { scope.pop_scope(&mut stack) }
+        { set_scopes(resolver, stack) }
+        return true
+    }
+    if statement.kind == ast.match_expr_kind() as u8 {
+        if !resolve_at(resolver, 0, statement.child0) { return false }
+        return resolve_match_arms(resolver, statement)
+    }
+    if statement.kind == ast.fn_decl_kind() as u8 { return resolve_fn_decl(resolver, stmt_id) }
+    return resolve_at(resolver, 0, stmt_id)
+}
+
+fn resolve_decl(resolver: &mut Resolver, decl_id: u32) -> bool {
+    let declaration = node_at(&resolver.*, decl_id)
+    if declaration.kind == ast.fn_decl_kind() as u8 { return resolve_fn_decl(resolver, decl_id) }
+    if declaration.kind == ast.test_decl_kind() as u8 { return resolve_test_decl(resolver, decl_id) }
+    if declaration.kind == ast.let_stmt_kind() as u8 {
+        if declaration.child0 != 0 && !resolve_at(resolver, 1, declaration.child0) { return false }
+        if declaration.child1 != 0 { return resolve_at(resolver, 0, declaration.child1) }
+        return true
+    }
+    if declaration.kind == ast.comptime_block_kind() as u8 { return resolve_stmt(resolver, declaration.child0) }
+    if declaration.kind == ast.comptime_expr_kind() as u8 || declaration.kind == ast.comptime_call_kind() as u8 {
+        return resolve_at(resolver, 0, decl_id)
+    }
+    return true
+}
+
+fn resolve_current_module(resolver: &mut Resolver) -> bool {
+    let module = node_at(&resolver.*, resolver.module_node)
+    let declarations = ast.list0_of(&module)
+    mut index: usize = 0
+    while index < declarations.len {
+        let decl_id = list.read_at[ast.NodeIdx](declarations.data, index)
+        if !resolve_decl(resolver, decl_id.value) { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn bind_import(resolver: &mut Resolver, module_scope: u32, decl_id: u32, target_scope: u32, target_node: u32) {
+    let declaration = node_at(&resolver.*, decl_id)
+    let reference = import_ref(&resolver.*, declaration)
+    mut sid: u32 = 0
+    if !lookup_string(&resolver.*, ref_text(&resolver.*, reference), &mut sid) { return }
+    mut stack = { scopes_of(&resolver.*) }
+    mut symbol = scope.empty_symbol()
+    let found = { scope.lookup_in_scope(&stack, module_scope, sid, &mut symbol) }
+    if !found { return }
+    symbol.module_scope = target_scope
+    symbol.module_node = target_node
+    { let _ = scope.insert_at(&mut stack, module_scope, sid, symbol) }
+}
+
+fn resolve_at(resolver: &mut Resolver, pos: u8, expr_id: u32) -> bool {
+    let expression = node_at(&resolver.*, expr_id)
+    if expression.kind == ast.identifier_kind() as u8 {
+        mut symbol = scope.empty_symbol()
+        let result = resolve_name(resolver, expr_id, &mut symbol)
+        if result != 0 || pos != 0 { return true }
+        if symbol.kind == scope.function_kind() as u8 {
+            bind_fn_value(resolver, expr_id, symbol)
+        } else if symbol.kind == scope.prelude_fn_kind() as u8 {
+            error_at(resolver, expr_id, "PreludeFunctionValue", "prelude function '" + name_text(&resolver.*, symbol.name) + "' cannot be used as a value")
+        }
+        return true
+    }
+    if expression.kind == ast.binary_operation_kind() as u8 {
+        if !resolve_at(resolver, 0, expression.child0) { return false }
+        return resolve_at(resolver, 0, expression.child1)
+    }
+    if expression.kind == ast.unary_operation_kind() as u8 || expression.kind == ast.deref_kind() as u8 {
+        return resolve_at(resolver, 0, expression.child0)
+    }
+    if expression.kind == ast.call_kind() as u8 {
+        let callee = node_at(&resolver.*, expression.child0)
+        mut is_variant = false
+        if callee.kind == ast.identifier_kind() as u8 {
+            let reference = ast.ref0_of(&callee)
+            let name = ref_text(&resolver.*, reference)
+            mut variant = empty_variant_info()
+            if find_variant(&resolver.*, name, &mut variant) {
+                let variant_node = node_at(&resolver.*, variant.variant_node)
+                record_binding(resolver, expression.child0, reference, 10, variant.variant_node, ast.ref0_of(&variant_node), scope.no_prelude_slot())
+                is_variant = true
+            }
+        }
+        if !is_variant && !resolve_head(resolver, expression.child0) { return false }
+        let args = ast.list0_of(&expression)
+        mut index: usize = 0
+        while index < args.len {
+            let arg = list.read_at[ast.NodeIdx](args.data, index)
+            if !resolve_at(resolver, 0, arg.value) { return false }
+            index += 1 as usize
+        }
+        return true
+    }
+    if expression.kind == ast.fn_type_kind() as u8 {
+        let params = ast.list0_of(&expression)
+        mut index: usize = 0
+        while index < params.len {
+            let param = list.read_at[ast.NodeIdx](params.data, index)
+            if !resolve_at(resolver, 1, param.value) { return false }
+            index += 1 as usize
+        }
+        return resolve_at(resolver, 1, expression.child0)
+    }
+    if expression.kind == ast.fn_ref_kind() as u8 {
+        let reference = ast.ref0_of(&expression)
+        let name = ref_text(&resolver.*, reference)
+        mut sid: u32 = 0
+        mut symbol = scope.empty_symbol()
+        if lookup_string(&resolver.*, name, &mut sid) {
+            let stack = { scopes_of(&resolver.*) }
+            if scope.lookup(&stack, sid, current_scope(&resolver.*), &mut symbol) && symbol.kind == scope.function_kind() as u8 { return true }
+        }
+        error_at(resolver, expr_id, "InvalidFunctionReference", "'" + name + "' is not a function")
+        return true
+    }
+    if expression.kind == ast.closure_kind() as u8 {
+        mut stack = { scopes_of(&resolver.*) }
+        mut nested: u32 = scope.no_scope_id()
+        let pushed = { scope.push_scope(&mut stack, current_scope(&resolver.*), &mut nested) }
+        if !pushed { return false }
+        { set_scopes(resolver, stack) }
+        let params = ast.list0_of(&expression)
+        mut index: usize = 0
+        while index < params.len {
+            let param_id = list.read_at[ast.NodeIdx](params.data, index)
+            let param = node_at(&resolver.*, param_id.value)
+            let reference = ast.ref0_of(&param)
+            let name = ref_text(&resolver.*, reference)
+            if !check_prelude_collision(resolver, param_id.value, name) {
+                if param.child0 != 0 && !resolve_at(resolver, 1, param.child0) { return false }
+                if !insert_local(resolver, reference, scope.param_kind(), param_id.value) { return false }
+            }
+            index += 1 as usize
+        }
+        if !resolve_at(resolver, 0, expression.child0) { return false }
+        stack = { scopes_of(&resolver.*) }
+        { scope.pop_scope(&mut stack) }
+        { set_scopes(resolver, stack) }
+        return true
+    }
+    if expression.kind == ast.comptime_block_kind() as u8 || expression.kind == ast.unsafe_block_kind() as u8 {
+        return resolve_stmt(resolver, expression.child0)
+    }
+    if expression.kind == ast.comptime_expr_kind() as u8 {
+        return resolve_at(resolver, 0, expression.child0)
+    }
+    if expression.kind == ast.comptime_call_kind() as u8 {
+        let args = ast.list0_of(&expression)
+        mut index: usize = 0
+        while index < args.len {
+            let arg = list.read_at[ast.NodeIdx](args.data, index)
+            if !resolve_at(resolver, 0, arg.value) { return false }
+            index += 1 as usize
+        }
+        return true
+    }
+    if expression.kind == ast.pipeline_kind() as u8 {
+        if !resolve_at(resolver, 0, expression.child0) { return false }
+        if !is_prelude_identifier(&resolver.*, expression.child1) && !is_extern_identifier(&resolver.*, expression.child1) {
+            return resolve_at(resolver, 0, expression.child1)
+        }
+        mut symbol = scope.empty_symbol()
+        { let _ = resolve_name(resolver, expression.child1, &mut symbol) }
+        return true
+    }
+    if expression.kind == ast.try_propagate_kind() as u8 || expression.kind == ast.move_expr_kind() as u8 {
+        return resolve_at(resolver, 0, expression.child0)
+    }
+    if expression.kind == ast.cast_expr_kind() as u8 {
+        if !resolve_at(resolver, 0, expression.child0) { return false }
+        return resolve_at(resolver, 1, expression.child1)
+    }
+    if expression.kind == ast.region_expr_kind() as u8 {
+        if expression.child0 != 0 && !resolve_at(resolver, 1, expression.child0) { return false }
+        mut stack = { scopes_of(&resolver.*) }
+        mut nested: u32 = scope.no_scope_id()
+        let pushed = { scope.push_scope(&mut stack, current_scope(&resolver.*), &mut nested) }
+        if !pushed { return false }
+        { set_scopes(resolver, stack) }
+        if !resolve_stmt(resolver, expression.child1) { return false }
+        stack = { scopes_of(&resolver.*) }
+        { scope.pop_scope(&mut stack) }
+        { set_scopes(resolver, stack) }
+        return true
+    }
+    if expression.kind == ast.field_access_kind() as u8 {
+        let object = node_at(&resolver.*, expression.child0)
+        if object.kind == ast.identifier_kind() as u8 {
+            let object_ref = ast.ref0_of(&object)
+            let object_name = ref_text(&resolver.*, object_ref)
+            mut object_sid: u32 = 0
+            if lookup_string(&resolver.*, object_name, &mut object_sid) {
+                let stack = { scopes_of(&resolver.*) }
+                mut object_symbol = scope.empty_symbol()
+                if scope.lookup(&stack, object_sid, current_scope(&resolver.*), &mut object_symbol) && object_symbol.kind == scope.module_kind() as u8 {
+                    record_symbol(resolver, expression.child0, object_ref, object_symbol)
+                    if object_symbol.module_scope != scope.no_scope_id() {
+                        let member_ref = ast.ref0_of(&expression)
+                        let member_name = ref_text(&resolver.*, member_ref)
+                        mut member_sid: u32 = 0
+                        mut member_symbol = scope.empty_symbol()
+                        mut found = false
+                        if lookup_string(&resolver.*, member_name, &mut member_sid) {
+                            found = scope.lookup_in_scope(&stack, object_symbol.module_scope, member_sid, &mut member_symbol)
+                        }
+                        if !found {
+                            record_unbound(resolver, expr_id, member_ref, 12)
+                            error_at(resolver, expr_id, "MissingModuleMember", "module '" + object_name + "' has no member '" + member_name + "'")
+                        } else {
+                            record_symbol(resolver, expr_id, member_ref, member_symbol)
+                        }
+                    }
+                    return true
+                }
+            }
+        }
+        return resolve_at(resolver, 0, expression.child0)
+    }
+    if expression.kind == ast.index_access_kind() as u8 {
+        if !resolve_head(resolver, expression.child0) { return false }
+        return resolve_at(resolver, 0, expression.child1)
+    }
+    if expression.kind == ast.array_literal_kind() as u8 {
+        let elements = ast.list0_of(&expression)
+        mut index: usize = 0
+        while index < elements.len {
+            let element = list.read_at[ast.NodeIdx](elements.data, index)
+            if !resolve_at(resolver, 0, element.value) { return false }
+            index += 1 as usize
+        }
+        return true
+    }
+    if expression.kind == ast.array_type_kind() as u8 {
+        if expression.child0 != 0 && !resolve_at(resolver, 0, expression.child0) { return false }
+        return resolve_at(resolver, 1, expression.child1)
+    }
+    if expression.kind == ast.generic_app_kind() as u8 {
+        if !resolve_head(resolver, expression.child0) { return false }
+        let args = ast.list0_of(&expression)
+        mut index: usize = 0
+        while index < args.len {
+            let arg = list.read_at[ast.NodeIdx](args.data, index)
+            if !resolve_at(resolver, 1, arg.value) { return false }
+            index += 1 as usize
+        }
+        return true
+    }
+    if expression.kind == ast.paren_expr_kind() as u8 {
+        return resolve_at(resolver, pos, expression.child0)
+    }
+    if expression.kind == ast.struct_init_kind() as u8 {
+        if !resolve_at(resolver, 1, expression.child0) { return false }
+        let fields = ast.list0_of(&expression)
+        mut index: usize = 0
+        while index < fields.len {
+            let field_id = list.read_at[ast.NodeIdx](fields.data, index)
+            let field = node_at(&resolver.*, field_id.value)
+            if !resolve_at(resolver, 0, field.child0) { return false }
+            index += 1 as usize
+        }
+        return true
+    }
+    if expression.kind == ast.range_expr_kind() as u8 {
+        if expression.child0 != 0 && !resolve_at(resolver, 0, expression.child0) { return false }
+        if expression.child1 != 0 { return resolve_at(resolver, 0, expression.child1) }
+        return true
+    }
+    if expression.kind == ast.block_kind() as u8 {
+        mut stack = { scopes_of(&resolver.*) }
+        mut nested: u32 = scope.no_scope_id()
+        let pushed = { scope.push_scope(&mut stack, current_scope(&resolver.*), &mut nested) }
+        if !pushed { return false }
+        { set_scopes(resolver, stack) }
+        let statements = ast.list0_of(&expression)
+        mut index: usize = 0
+        while index < statements.len {
+            let stmt = list.read_at[ast.NodeIdx](statements.data, index)
+            if !resolve_stmt(resolver, stmt.value) { return false }
+            index += 1 as usize
+        }
+        stack = { scopes_of(&resolver.*) }
+        { scope.pop_scope(&mut stack) }
+        { set_scopes(resolver, stack) }
+        return true
+    }
+    if expression.kind == ast.if_expr_kind() as u8 {
+        if !resolve_at(resolver, 0, expression.child0) { return false }
+        if !resolve_stmt(resolver, expression.child1) { return false }
+        if expression.child2 != 0 { return resolve_stmt(resolver, expression.child2) }
+        return true
+    }
+    if expression.kind == ast.match_expr_kind() as u8 {
+        if !resolve_at(resolver, 0, expression.child0) { return false }
+        return resolve_match_arms(resolver, expression)
+    }
+    return true
+}
+
+fn resolve_module(resolver: &mut Resolver, source: String, source_id: u32, module_node: u32) -> bool {
+    mut module_scope: u32 = scope.no_scope_id()
+    if !begin_module(resolver, source, source_id, module_node, &mut module_scope) { return false }
+    return resolve_current_module(resolver)
+}
+

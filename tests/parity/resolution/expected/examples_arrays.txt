@@ -1,0 +1,45 @@
+wfr-resolution 1
+entry "arrays.wfr"
+module 0 path="arrays.wfr" source=0
+  bind builtin "i32" at 1:20 -> builtin
+  bind builtin "i32" at 1:28 -> builtin
+  bind param "values" at 2:12 -> "arrays.wfr":1:9
+  bind param "values" at 2:24 -> "arrays.wfr":1:9
+  bind param "values" at 2:36 -> "arrays.wfr":1:9
+  bind builtin "i32" at 5:21 -> builtin
+  bind builtin "i32" at 5:29 -> builtin
+  bind param "values" at 6:12 -> "arrays.wfr":5:10
+  bind builtin "i64" at 9:23 -> builtin
+  bind builtin "i64" at 9:31 -> builtin
+  bind param "values" at 10:12 -> "arrays.wfr":9:12
+  bind param "values" at 10:24 -> "arrays.wfr":9:12
+  bind param "values" at 10:36 -> "arrays.wfr":9:12
+  bind builtin "i32" at 13:17 -> builtin
+  bind builtin "i32" at 17:14 -> builtin
+  bind builtin "i32" at 18:20 -> builtin
+  bind local "values" at 19:5 -> "arrays.wfr":18:9
+  bind local "values" at 21:16 -> "arrays.wfr":18:9
+  bind builtin "i32" at 22:22 -> builtin
+  bind local "assigned" at 23:5 -> "arrays.wfr":22:9
+  bind local "values" at 23:16 -> "arrays.wfr":18:9
+  bind local "values" at 24:5 -> "arrays.wfr":18:9
+  bind function "sum3" at 25:8 -> "arrays.wfr":1:4
+  bind local "copy" at 25:13 -> "arrays.wfr":21:9
+  bind function "sum3" at 25:28 -> "arrays.wfr":1:4
+  bind local "assigned" at 25:33 -> "arrays.wfr":22:9
+  bind local "inferred" at 31:8 -> "arrays.wfr":29:9
+  bind local "index" at 31:17 -> "arrays.wfr":30:9
+  bind builtin "i64" at 35:22 -> builtin
+  bind local "ascribed" at 36:21 -> "arrays.wfr":35:9
+  bind local "ascribed" at 36:35 -> "arrays.wfr":35:9
+  bind local "ascribed" at 36:49 -> "arrays.wfr":35:9
+  bind function "sumWide" at 37:8 -> "arrays.wfr":9:4
+  bind local "ascribed" at 37:16 -> "arrays.wfr":35:9
+  bind local "wideTotal" at 37:29 -> "arrays.wfr":36:9
+  bind function "first" at 41:8 -> "arrays.wfr":5:4
+  bind function "make" at 45:16 -> "arrays.wfr":13:4
+  bind function "sum3" at 46:8 -> "arrays.wfr":1:4
+  bind local "made" at 46:13 -> "arrays.wfr":45:9
+  bind prelude "print" at 50:5 -> prelude=0
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

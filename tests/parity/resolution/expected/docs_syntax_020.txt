@@ -1,0 +1,14 @@
+wfr-resolution 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  bind struct "Aggregate" at 3:23 -> "main.wfr":1:8
+  bind builtin "i32" at 3:37 -> builtin
+  bind param "original" at 4:28 -> "main.wfr":3:13
+  bind struct "Aggregate" at 5:21 -> "main.wfr":1:8
+  bind local "aggregate" at 6:22 -> "main.wfr":5:9
+  bind local "aggregate" at 7:5 -> "main.wfr":5:9
+  bind local "field" at 7:28 -> "main.wfr":6:9
+  bind local "transferred" at 8:12 -> "main.wfr":4:9
+  bind local "aggregate" at 8:32 -> "main.wfr":5:9
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

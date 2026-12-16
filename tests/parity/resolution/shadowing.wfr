@@ -1,0 +1,11 @@
+fn add(a: i32, b: i32) -> i32 {
+    return a + b
+}
+fn main() -> i32 {
+    let add = 1
+    {
+        let inner = add
+        assert(inner == 1)
+    }
+    return add
+}
