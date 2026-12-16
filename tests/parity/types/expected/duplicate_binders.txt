@@ -1,0 +1,12 @@
+wfr-types 1
+entry "duplicate_binders.wfr"
+module 0 path="duplicate_binders.wfr" source=0
+  type at 1:15 = i32
+  type at 1:26 = i32
+  type at 3:16 = i32
+  type at 3:28 = i32
+  type at 3:36 = i32
+diagnostics
+rejected errors=2 warnings=0 notes=0 infos=0
+error semantic duplicate_binders.wfr:1:26
+error semantic duplicate_binders.wfr:2:22

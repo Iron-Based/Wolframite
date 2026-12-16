@@ -1,0 +1,15 @@
+wfr-types 1
+entry "unreachable.wfr"
+module 0 path="unreachable.wfr" source=0
+  type at 1:22 = i32
+  type at 5:24 = i32
+  type at 5:32 = i32
+  literal at 0:0 = i32
+  type at 12:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 16:11 = []u8
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

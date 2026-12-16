@@ -1,0 +1,20 @@
+wfr-types 1
+entry "explicit_casts.wfr"
+module 0 path="explicit_casts.wfr" source=0
+  type at 1:17 = i32
+  type at 1:29 = i64
+  type at 1:37 = i64
+  type at 5:18 = i64
+  type at 5:26 = i32
+  type at 9:14 = i32
+  type at 10:16 = i32
+  literal at 0:0 = i32
+  type at 11:16 = i64
+  literal at 0:0 = i64
+  literal at 0:0 = i64
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

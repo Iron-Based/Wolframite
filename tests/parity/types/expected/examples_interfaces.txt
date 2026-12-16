@@ -1,0 +1,20 @@
+wfr-types 1
+entry "interfaces.wfr"
+module 0 path="interfaces.wfr" source=0
+  type at 2:5 = []u8
+  type at 3:5 = i32
+  type at 7:5 = []u8
+  type at 8:5 = []u8
+  type at 11:19 = T
+  type at 11:25 = []u8
+  literal at 12:35 = []u8
+  literal at 12:44 = []u8
+  literal at 13:22 = []u8
+  type at 16:14 = i32
+  literal at 17:29 = []u8
+  literal at 0:0 = i32
+  literal at 18:28 = []u8
+  literal at 18:47 = []u8
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

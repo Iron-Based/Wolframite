@@ -1,0 +1,56 @@
+wfr-types 1
+entry "regions.wfr"
+module 0 path="regions.wfr" source=0
+  type at 1:41 = u64
+  type at 4:8 = T
+  type at 5:9 = E
+  type at 8:21 = i64
+  type at 8:29 = []u8
+  literal at 9:12 = []u8
+  type at 12:22 = i32
+  literal at 14:20 = []u8
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 20:22 = bool
+  type at 0:0 = RegionResult[i32, i32]
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 27:30 = bool
+  type at 0:0 = RegionResult[i32, i32]
+  literal at 29:20 = []u8
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 37:21 = i32
+  type at 0:0 = fn(i32) -> i32
+  type at 46:30 = i32
+  type at 0:0 = fn(i32) -> i32
+  type at 0:0 = fn(i32) -> i32
+  type at 55:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 63:16 = i64
+  literal at 0:0 = i64
+  literal at 0:0 = i64
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 72:34 = []u8
+  literal at 0:0 = i32
+  literal at 0:0 = i64
+  literal at 0:0 = bool
+  literal at 0:0 = i32
+  literal at 0:0 = bool
+  literal at 0:0 = bool
+  literal at 0:0 = bool
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 103:11 = []u8
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

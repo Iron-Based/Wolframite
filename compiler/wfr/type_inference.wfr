@@ -1,0 +1,1262 @@
+// Resolved-AST structural type and literal-inference dumps.
+
+import ast
+import module_graph
+import resolve
+import types
+import lib::diagnostics
+import lib::list
+import lib::mem
+import lib::string_builder
+
+struct Inference {
+    pool_data: usize,
+    pool_len: usize,
+    pool_capacity: usize,
+    node_types_data: usize,
+    node_types_len: usize,
+    node_types_capacity: usize,
+    written_types_data: usize,
+    written_types_len: usize,
+    written_types_capacity: usize,
+    written_literals_data: usize,
+    written_literals_len: usize,
+    written_literals_capacity: usize,
+    sources_data: usize,
+    sources_len: usize,
+    sources_capacity: usize,
+    builtins_data: usize,
+    current_source_id: u32,
+    return_type: u32,
+    inferred_ty: u32,
+    failed: u8,
+}
+
+struct SourceLocation {
+    line: u32,
+    col: u32,
+}
+
+fn pool_of(ctx: &Inference) -> types.TypePool {
+    return types.TypePool{ .types_data = ctx.pool_data, .types_len = ctx.pool_len, .types_capacity = ctx.pool_capacity }
+}
+
+fn set_pool(ctx: &mut Inference, pool: types.TypePool) {
+    ctx.pool_data = pool.types_data
+    ctx.pool_len = pool.types_len
+    ctx.pool_capacity = pool.types_capacity
+}
+
+fn node_types_of(ctx: &Inference) -> list.List[types.TypeIdx] {
+    return list.List[types.TypeIdx]{ .data = ctx.node_types_data, .len = ctx.node_types_len, .capacity = ctx.node_types_capacity }
+}
+
+fn written_types_of(ctx: &Inference) -> list.List[u8] {
+    return list.List[u8]{ .data = ctx.written_types_data, .len = ctx.written_types_len, .capacity = ctx.written_types_capacity }
+}
+
+fn written_literals_of(ctx: &Inference) -> list.List[u8] {
+    return list.List[u8]{ .data = ctx.written_literals_data, .len = ctx.written_literals_len, .capacity = ctx.written_literals_capacity }
+}
+
+fn sources_of(ctx: &Inference) -> list.List[types.SourceText] {
+    return list.List[types.SourceText]{ .data = ctx.sources_data, .len = ctx.sources_len, .capacity = ctx.sources_capacity }
+}
+
+fn builtins_of(ctx: &Inference) -> types.BuiltinTypes {
+    return unsafe { (ctx.builtins_data as &types.BuiltinTypes).* }
+}
+
+fn node_at(graph: &module_graph.ModuleGraph, idx: u32) -> ast.Node {
+    let nodes = module_graph.nodes_of(&graph.*)
+    mut node = ast.new_node(ast.null_literal_kind())
+    { ast.read_node(&nodes, ast.index(idx), &mut node) }
+    return node
+}
+
+fn stored_type(ctx: &Inference, idx: u32) -> types.TypeIdx {
+    if idx as usize >= ctx.node_types_len { return types.none_type() }
+    return list.read_at[types.TypeIdx](ctx.node_types_data, idx as usize)
+}
+
+fn set_type(ctx: &mut Inference, idx: u32, value: types.TypeIdx) {
+    if idx as usize >= ctx.node_types_len {
+        ctx.failed = 1
+        return
+    }
+    list.write_at[types.TypeIdx](ctx.node_types_data, idx as usize, value)
+}
+
+fn ensure_type(ctx: &mut Inference, idx: u32) -> types.TypeIdx {
+    let existing = stored_type(&ctx.*, idx)
+    if existing.value != 0 { return existing }
+    let inferred = types.type_index(ctx.inferred_ty)
+    { set_type(ctx, idx, inferred) }
+    return inferred
+}
+
+fn name_of(ctx: &Inference, reference: ast.StringRef) -> String {
+    mut index: usize = 0
+    while index < ctx.sources_len {
+        let source = list.read_at[types.SourceText](ctx.sources_data, index)
+        if source.source_id == reference.source_id {
+            return ast.source_slice(reference, mem.raw_slice[u8](source.text_data, source.text_len))
+        }
+        index += 1 as usize
+    }
+    return ""
+}
+
+fn empty_binding() -> resolve.Binding {
+    return resolve.Binding{
+        .use_node = 0,
+        .use_start = 0,
+        .use_end = 0,
+        .use_source = 0,
+        .decl_node = 0,
+        .decl_start = 0,
+        .decl_end = 0,
+        .decl_source = 0,
+        .kind = 12,
+        .prelude = 0,
+    }
+}
+
+fn binding_at(graph: &module_graph.ModuleGraph, idx: u32, out: &mut resolve.Binding) -> bool {
+    let bindings = module_graph.bindings_of(&graph.*)
+    mut index: usize = 0
+    while index < bindings.len {
+        let bound = list.read_at[resolve.Binding](bindings.data, index)
+        if bound.use_node == idx {
+            out.* = bound
+            return true
+        }
+        index += 1 as usize
+    }
+    out.* = empty_binding()
+    return false
+}
+
+fn builtin_type(ctx: &Inference, name: String) -> types.TypeIdx {
+    let builtins = builtins_of(&ctx.*)
+    if string_eq(name, "void") { return types.type_index(builtins.void_ty) }
+    if string_eq(name, "bool") { return types.type_index(builtins.bool_ty) }
+    if string_eq(name, "i8") { return types.type_index(builtins.i8_ty) }
+    if string_eq(name, "i16") { return types.type_index(builtins.i16_ty) }
+    if string_eq(name, "i32") { return types.type_index(builtins.i32_ty) }
+    if string_eq(name, "i64") { return types.type_index(builtins.i64_ty) }
+    if string_eq(name, "u8") || string_eq(name, "char") { return types.type_index(builtins.u8_ty) }
+    if string_eq(name, "u16") { return types.type_index(builtins.u16_ty) }
+    if string_eq(name, "u32") { return types.type_index(builtins.u32_ty) }
+    if string_eq(name, "u64") { return types.type_index(builtins.u64_ty) }
+    if string_eq(name, "usize") { return types.type_index(builtins.usize_ty) }
+    if string_eq(name, "isize") { return types.type_index(builtins.isize_ty) }
+    if string_eq(name, "f32") { return types.type_index(builtins.f32_ty) }
+    if string_eq(name, "f64") { return types.type_index(builtins.f64_ty) }
+    if string_eq(name, "String") { return types.type_index(builtins.string_ty) }
+    return types.none_type()
+}
+
+fn append_text(ctx: &mut Inference, out: &mut list.List[u8], value: String) {
+    let result = { string_builder.append(out, value) }
+    if match result { Ok(_) => false, Err(_) => true } { ctx.failed = 1 }
+}
+
+fn append_byte(ctx: &mut Inference, out: &mut list.List[u8], value: u8) {
+    let result = { string_builder.append_byte(out, value) }
+    if match result { Ok(_) => false, Err(_) => true } { ctx.failed = 1 }
+}
+
+fn append_number(ctx: &mut Inference, out: &mut list.List[u8], value: u64) {
+    let result = { string_builder.append_u64(out, value) }
+    if match result { Ok(_) => false, Err(_) => true } { ctx.failed = 1 }
+}
+
+fn write_quoted(ctx: &mut Inference, out: &mut list.List[u8], value: String) {
+    let result = { ast.write_quoted(out, value) }
+    if match result { Ok(_) => false, Err(_) => true } { ctx.failed = 1 }
+}
+
+fn write_canonical(ctx: &mut Inference, graph: &module_graph.ModuleGraph, ty: types.TypeIdx, out: &mut list.List[u8]) {
+    let pool = pool_of(&ctx.*)
+    let nodes = module_graph.nodes_of(&graph.*)
+    let sources = sources_of(&ctx.*)
+    if !types.write_canonical(&pool, ty, &nodes, &sources, out) { ctx.failed = 1 }
+}
+
+fn is_numeric(ctx: &Inference, ty: types.TypeIdx) -> bool {
+    if ty.value == 0 { return false }
+    let pool = pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    return sem.kind == types.int_kind() as u8 || sem.kind == types.float_kind() as u8
+}
+
+fn add_sem_type(ctx: &mut Inference, item: types.SemType) -> types.TypeIdx {
+    mut pool = pool_of(&ctx.*)
+    mut index = types.none_type()
+    let result = { types.add(&mut pool, unsafe { (&item) as usize }, &mut index) }
+    { set_pool(ctx, pool) }
+    match result {
+        Ok(_) => { return index },
+        Err(_) => {
+            ctx.failed = 1
+            return types.none_type()
+        },
+    }
+}
+
+fn add_nominal(ctx: &mut Inference, decl: u32, is_enum: bool) -> types.TypeIdx {
+    mut pool = pool_of(&ctx.*)
+    let result = { types.add_nominal(&mut pool, ast.index(decl), is_enum) }
+    { set_pool(ctx, pool) }
+    return types.type_index(result.value)
+}
+
+fn add_pointer(ctx: &mut Inference, elem: types.TypeIdx, mutable: bool) -> types.TypeIdx {
+    mut pool = pool_of(&ctx.*)
+    let result = { types.add_pointer(&mut pool, elem, mutable) }
+    { set_pool(ctx, pool) }
+    return types.type_index(result.value)
+}
+
+fn add_function(ctx: &mut Inference, params: list.List[types.TypeIdx], return_type: types.TypeIdx) -> types.TypeIdx {
+    mut pool = pool_of(&ctx.*)
+    let result = { types.add_function(&mut pool, params, return_type) }
+    { set_pool(ctx, pool) }
+    return types.type_index(result.value)
+}
+
+fn add_applied(ctx: &mut Inference, decl: u32, args: list.List[types.TypeIdx], kind: types.TypeKind) -> types.TypeIdx {
+    mut pool = pool_of(&ctx.*)
+    let result = { types.add_applied(&mut pool, ast.index(decl), args, kind) }
+    { set_pool(ctx, pool) }
+    return types.type_index(result.value)
+}
+
+fn add_array(ctx: &mut Inference, elem: types.TypeIdx, size: u64, has_size: bool) -> types.TypeIdx {
+    mut pool = pool_of(&ctx.*)
+    let result = { types.add_array(&mut pool, elem, size, has_size) }
+    { set_pool(ctx, pool) }
+    return types.type_index(result.value)
+}
+
+fn add_slice(ctx: &mut Inference, elem: types.TypeIdx) -> types.TypeIdx {
+    mut pool = pool_of(&ctx.*)
+    let result = { types.add_slice(&mut pool, elem) }
+    { set_pool(ctx, pool) }
+    return types.type_index(result.value)
+}
+
+fn add_generic(ctx: &mut Inference, name: ast.StringRef, generic_index: u32) -> types.TypeIdx {
+    mut pool = pool_of(&ctx.*)
+    let result = { types.add_generic_param(&mut pool, name, generic_index) }
+    { set_pool(ctx, pool) }
+    return types.type_index(result.value)
+}
+
+fn infer_type_repr(ctx: &mut Inference, graph: &module_graph.ModuleGraph, idx: u32, repr: u8) -> types.TypeIdx {
+    if repr == 0 { return infer_type(ctx, graph, idx) }
+    let elem = infer_type(ctx, graph, idx)
+    return add_pointer(ctx, elem, repr == 2)
+}
+
+fn infer_type_name(ctx: &mut Inference, graph: &module_graph.ModuleGraph, idx: u32, reference: ast.StringRef) -> types.TypeIdx {
+    let name = name_of(&ctx.*, reference)
+    let builtin = builtin_type(&ctx.*, name)
+    if builtin.value != 0 { return builtin }
+    let generic = generic_type_named(ctx, graph, name)
+    if generic.value != 0 { return generic }
+    mut bound = empty_binding()
+    if !binding_at(graph, idx, &mut bound) || bound.decl_node == 0 { return types.type_index(ctx.inferred_ty) }
+    return ensure_type(ctx, bound.decl_node)
+}
+
+fn generic_type_named(ctx: &mut Inference, graph: &module_graph.ModuleGraph, name: String) -> types.TypeIdx {
+    let nodes = module_graph.nodes_of(&graph.*)
+    mut raw: usize = 1
+    while raw < nodes.len {
+        let node = list.read_at[ast.Node](nodes.data, raw)
+        if node.kind == ast.identifier_kind() as u8 {
+            let ty = stored_type(&ctx.*, raw as u32)
+            if ty.value != 0 {
+                let pool = pool_of(&ctx.*)
+                mut sem = types.new_sem_type(types.void_kind())
+                { types.read_type(&pool, ty, &mut sem) }
+                if sem.kind == types.generic_param_kind() as u8 && string_eq(name_of(&ctx.*, ast.ref0_of(&node)), name) {
+                    return ty
+                }
+            }
+        }
+        raw += 1 as usize
+    }
+    return types.none_type()
+}
+
+fn apply_type(ctx: &mut Inference, graph: &module_graph.ModuleGraph, base: u32, arg_nodes: list.List[ast.NodeIdx]) -> types.TypeIdx {
+    let base_ty = infer_type(ctx, graph, base)
+    mut args = list.new[types.TypeIdx]()
+    mut index: usize = 0
+    while index < arg_nodes.len {
+        let arg_node = list.read_at[ast.NodeIdx](arg_nodes.data, index)
+        let arg = infer_type(ctx, graph, arg_node.value)
+        let appended = { list.append(&mut args, arg) }
+        if match appended { Ok(_) => false, Err(_) => true } { ctx.failed = 1 }
+        index += 1 as usize
+    }
+    let pool = pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, base_ty, &mut sem) }
+    if sem.kind == types.struct_kind() as u8 {
+        return add_applied(ctx, sem.decl, args, types.applied_struct_kind())
+    }
+    if sem.kind == types.enum_kind() as u8 {
+        return add_applied(ctx, sem.decl, args, types.applied_enum_kind())
+    }
+    return types.type_index(ctx.inferred_ty)
+}
+
+fn const_array_size(ctx: &Inference, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u64) -> bool {
+    let node = node_at(graph, idx)
+    if node.kind == ast.int_literal_kind() as u8 {
+        if node.int_value < 0 { return false }
+        out.* = node.int_value as u64
+        return true
+    }
+    if node.kind == ast.paren_expr_kind() as u8 { return const_array_size(ctx, graph, node.child0, out) }
+    return false
+}
+
+fn infer_type(ctx: &mut Inference, graph: &module_graph.ModuleGraph, idx: u32) -> types.TypeIdx {
+    if idx == 0 { return types.type_index(ctx.inferred_ty) }
+    let cached = stored_type(&ctx.*, idx)
+    if cached.value != 0 { return cached }
+    let node = node_at(graph, idx)
+    mut result = types.type_index(ctx.inferred_ty)
+    if node.kind == ast.identifier_kind() as u8 {
+        result = infer_type_name(ctx, graph, idx, ast.ref0_of(&node))
+    } else if node.kind == ast.unary_operation_kind() as u8 {
+        if node.op == ast.ref_op() as u8 || node.op == ast.mut_ref_op() as u8 {
+            let elem = infer_type(ctx, graph, node.child0)
+            result = add_pointer(ctx, elem, node.op == ast.mut_ref_op() as u8)
+        }
+    } else if node.kind == ast.array_type_kind() as u8 {
+        let elem = infer_type(ctx, graph, node.child1)
+        if node.child0 == 0 {
+            result = add_slice(ctx, elem)
+        } else {
+            mut size: u64 = 0
+            let has_size = const_array_size(&ctx.*, graph, node.child0, &mut size)
+            result = add_array(ctx, elem, size, has_size)
+        }
+    } else if node.kind == ast.generic_app_kind() as u8 {
+        result = apply_type(ctx, graph, node.child0, ast.list0_of(&node))
+    } else if node.kind == ast.index_access_kind() as u8 {
+        mut args = list.new[ast.NodeIdx]()
+        { let _ = list.append(&mut args, ast.index(node.child1)) }
+        result = apply_type(ctx, graph, node.child0, args)
+    } else if node.kind == ast.fn_type_kind() as u8 {
+        mut params = list.new[types.TypeIdx]()
+        let param_nodes = ast.list0_of(&node)
+        mut index: usize = 0
+        while index < param_nodes.len {
+            let param_node = list.read_at[ast.NodeIdx](param_nodes.data, index)
+            let param = infer_type(ctx, graph, param_node.value)
+            { let _ = list.append(&mut params, param) }
+            index += 1 as usize
+        }
+        let return_type = infer_type(ctx, graph, node.child0)
+        result = add_function(ctx, params, return_type)
+    }
+    { set_type(ctx, idx, result) }
+    return types.type_index(result.value)
+}
+
+fn enum_for_variant(graph: &module_graph.ModuleGraph, variant: u32) -> u32 {
+    let nodes = module_graph.nodes_of(&graph.*)
+    mut raw: usize = 1
+    while raw < nodes.len {
+        let node = list.read_at[ast.Node](nodes.data, raw)
+        if node.kind == ast.enum_decl_kind() as u8 {
+            let variants = ast.list1_of(&node)
+            mut index: usize = 0
+            while index < variants.len {
+                let candidate = list.read_at[ast.NodeIdx](variants.data, index)
+                if candidate.value == variant { return raw as u32 }
+                index += 1 as usize
+            }
+        }
+        raw += 1 as usize
+    }
+    return 0
+}
+
+fn predeclare(ctx: &mut Inference, graph: &module_graph.ModuleGraph) {
+    let nodes = module_graph.nodes_of(&graph.*)
+    mut raw: usize = 1
+    while raw < nodes.len {
+        let node = list.read_at[ast.Node](nodes.data, raw)
+        let idx = raw as u32
+        if node.kind == ast.struct_decl_kind() as u8 || node.kind == ast.enum_decl_kind() as u8 {
+            let nominal = add_nominal(ctx, idx, node.kind == ast.enum_decl_kind() as u8)
+            { set_type(ctx, idx, nominal) }
+        }
+        if node.kind == ast.fn_decl_kind() as u8 || node.kind == ast.struct_decl_kind() as u8 || node.kind == ast.enum_decl_kind() as u8 {
+            let generic_params = ast.list0_of(&node)
+            mut generic_index: usize = 0
+            while generic_index < generic_params.len {
+                let param_node = list.read_at[ast.NodeIdx](generic_params.data, generic_index)
+                let param = node_at(graph, param_node.value)
+                let generic = add_generic(ctx, ast.ref0_of(&param), generic_index as u32)
+                { set_type(ctx, param_node.value, generic) }
+                generic_index += 1 as usize
+            }
+        }
+        raw += 1 as usize
+    }
+
+    raw = 1
+    while raw < nodes.len {
+        let node = list.read_at[ast.Node](nodes.data, raw)
+        let idx = raw as u32
+        if node.kind == ast.fn_decl_kind() as u8 {
+            mut params = list.new[types.TypeIdx]()
+            let param_nodes = ast.list1_of(&node)
+            mut index: usize = 0
+            while index < param_nodes.len {
+                let param_node = list.read_at[ast.NodeIdx](param_nodes.data, index)
+                let param = node_at(graph, param_node.value)
+                let param_type = infer_type(ctx, graph, param.child0)
+                { set_type(ctx, param_node.value, param_type) }
+                let appended = { list.append(&mut params, param_type) }
+                if match appended { Ok(_) => false, Err(_) => true } { ctx.failed = 1 }
+                index += 1 as usize
+            }
+            let return_type = if node.child0 != 0 { infer_type(ctx, graph, node.child0) } else { types.type_index(builtins_of(&ctx.*).void_ty) }
+            let signature = add_function(ctx, params, return_type)
+            { set_type(ctx, idx, signature) }
+        } else if node.kind == ast.param_kind() as u8 {
+            let param_type = infer_type(ctx, graph, node.child0)
+            { set_type(ctx, idx, param_type) }
+        } else if node.kind == ast.field_kind() as u8 {
+            let field_type = infer_type_repr(ctx, graph, node.child0, node.type_repr)
+            { set_type(ctx, idx, field_type) }
+        } else if node.kind == ast.let_stmt_kind() as u8 && node.child0 != 0 {
+            let declared = infer_type(ctx, graph, node.child0)
+            { set_type(ctx, idx, declared) }
+        }
+        raw += 1 as usize
+    }
+
+    raw = 1
+    while raw < nodes.len {
+        let node = list.read_at[ast.Node](nodes.data, raw)
+        let idx = raw as u32
+        if node.kind == ast.enum_variant_kind() as u8 {
+            let enum_decl = enum_for_variant(graph, idx)
+            if enum_decl != 0 {
+                let enum_ty = ensure_type(ctx, enum_decl)
+                let fields = ast.list0_of(&node)
+                if fields.len == 0 {
+                    { set_type(ctx, idx, enum_ty) }
+                } else {
+                    mut params = list.new[types.TypeIdx]()
+                    mut index: usize = 0
+                    while index < fields.len {
+                        let field = list.read_at[ast.NodeIdx](fields.data, index)
+                        let field_type = infer_type(ctx, graph, field.value)
+                        let appended = { list.append(&mut params, field_type) }
+                        if match appended { Ok(_) => false, Err(_) => true } { ctx.failed = 1 }
+                        index += 1 as usize
+                    }
+                    let constructor = add_function(ctx, params, enum_ty)
+                    { set_type(ctx, idx, constructor) }
+                }
+            }
+        }
+        raw += 1 as usize
+    }
+}
+
+fn position_in_source(source: String, offset: u32, out: &mut SourceLocation) {
+    out.line = 1
+    out.col = 1
+    let limit = if offset as usize < source.len as usize { offset as usize } else { source.len as usize }
+    mut index: usize = 0
+    while index < limit {
+        if source[index] == '\n' {
+            out.line += 1
+            out.col = 1
+        } else {
+            out.col += 1
+        }
+        index += 1 as usize
+    }
+}
+
+fn location_from_ref(ctx: &Inference, reference: ast.StringRef, out: &mut SourceLocation) {
+    mut index: usize = 0
+    while index < ctx.sources_len {
+        let source = list.read_at[types.SourceText](ctx.sources_data, index)
+        if source.source_id == reference.source_id {
+            { position_in_source(mem.raw_slice[u8](source.text_data, source.text_len), reference.start, out) }
+            return
+        }
+        index += 1 as usize
+    }
+    out.line = 0
+    out.col = 0
+}
+
+fn location_for_node(ctx: &Inference, graph: &module_graph.ModuleGraph, idx: u32, out: &mut SourceLocation) {
+    out.line = 0
+    out.col = 0
+    if idx == 0 { return }
+    let node = node_at(graph, idx)
+    let kind = node.kind
+    if kind == ast.return_stmt_kind() as u8 {
+        if node.child0 != 0 { location_for_node(ctx, graph, node.child0, out) }
+        return
+    }
+    if kind == ast.expr_stmt_kind() as u8 || kind == ast.defer_stmt_kind() as u8 || kind == ast.deref_kind() as u8 || kind == ast.paren_expr_kind() as u8 || kind == ast.move_expr_kind() as u8 || kind == ast.comptime_block_kind() as u8 || kind == ast.comptime_expr_kind() as u8 || kind == ast.unsafe_block_kind() as u8 || kind == ast.try_propagate_kind() as u8 || kind == ast.unary_operation_kind() as u8 || kind == ast.call_kind() as u8 || kind == ast.if_expr_kind() as u8 || kind == ast.index_access_kind() as u8 {
+        location_for_node(ctx, graph, node.child0, out)
+        return
+    }
+    if kind == ast.binary_operation_kind() as u8 {
+        location_for_node(ctx, graph, node.child0, out)
+        if out.line == 0 { location_for_node(ctx, graph, node.child1, out) }
+        return
+    }
+    if kind == ast.cast_expr_kind() as u8 {
+        location_for_node(ctx, graph, node.child0, out)
+        if out.line == 0 { location_for_node(ctx, graph, node.child1, out) }
+        return
+    }
+    if kind == ast.range_expr_kind() as u8 {
+        if node.child0 != 0 {
+            location_for_node(ctx, graph, node.child0, out)
+        } else if node.child1 != 0 {
+            location_for_node(ctx, graph, node.child1, out)
+        }
+        return
+    }
+    if kind == ast.array_type_kind() as u8 {
+        location_for_node(ctx, graph, node.child1, out)
+        return
+    }
+    if kind == ast.array_literal_kind() as u8 {
+        let elements = ast.list0_of(&node)
+        if elements.len != 0 {
+            let first = list.read_at[ast.NodeIdx](elements.data, 0 as usize)
+            location_for_node(ctx, graph, first.value, out)
+        }
+        return
+    }
+    if kind == ast.import_decl_kind() as u8 {
+        let path = ast.list0_of(&node)
+        if path.len != 0 {
+            let first = list.read_at[ast.NodeIdx](path.data, 0 as usize)
+            location_for_node(ctx, graph, first.value, out)
+        }
+        return
+    }
+    if kind == ast.while_expr_kind() as u8 && (node.flags & 1) == 0 { return }
+    if kind == ast.for_range_kind() as u8 || kind == ast.for_each_kind() as u8 {
+        let reference = if (node.flags & 1) != 0 { ast.ref0_of(&node) } else { ast.ref1_of(&node) }
+        { location_from_ref(ctx, reference, out) }
+        return
+    }
+    if kind == ast.identifier_kind() as u8 || kind == ast.string_literal_kind() as u8 || kind == ast.char_literal_kind() as u8 || kind == ast.fn_ref_kind() as u8 || kind == ast.let_stmt_kind() as u8 || kind == ast.break_stmt_kind() as u8 || kind == ast.continue_stmt_kind() as u8 || kind == ast.unreachable_stmt_kind() as u8 || kind == ast.fn_decl_kind() as u8 || kind == ast.struct_decl_kind() as u8 || kind == ast.enum_decl_kind() as u8 || kind == ast.field_kind() as u8 || kind == ast.param_kind() as u8 || kind == ast.enum_variant_kind() as u8 || kind == ast.region_expr_kind() as u8 || kind == ast.comptime_call_kind() as u8 || kind == ast.match_expr_kind() as u8 || kind == ast.field_access_kind() as u8 || kind == ast.struct_init_field_kind() as u8 {
+        let reference = ast.ref0_of(&node)
+        { location_from_ref(ctx, reference, out) }
+    }
+}
+
+fn write_type(ctx: &mut Inference, graph: &module_graph.ModuleGraph, idx: u32, out: &mut list.List[u8]) -> types.TypeIdx {
+    let ty = infer_type(ctx, graph, idx)
+    if idx == 0 { return ty }
+    if list.read_at[u8](ctx.written_types_data, idx as usize) != 0 { return ty }
+    list.write_at[u8](ctx.written_types_data, idx as usize, 1)
+    mut location = SourceLocation{ .line = 0, .col = 0 }
+    { location_for_node(&ctx.*, graph, idx, &mut location) }
+    { append_text(ctx, out, "  type at ") }
+    { append_number(ctx, out, location.line as u64) }
+    { append_byte(ctx, out, ':') }
+    { append_number(ctx, out, location.col as u64) }
+    { append_text(ctx, out, " = ") }
+    { write_canonical(ctx, graph, ty, out) }
+    { append_byte(ctx, out, '\n') }
+    return ty
+}
+
+fn write_type_repr(ctx: &mut Inference, graph: &module_graph.ModuleGraph, idx: u32, out: &mut list.List[u8]) -> types.TypeIdx {
+    let node = node_at(graph, idx)
+    let ty = infer_type_repr(ctx, graph, node.child0, node.type_repr)
+    if list.read_at[u8](ctx.written_types_data, idx as usize) != 0 { return ty }
+    list.write_at[u8](ctx.written_types_data, idx as usize, 1)
+    mut location = SourceLocation{ .line = 0, .col = 0 }
+    { location_for_node(&ctx.*, graph, idx, &mut location) }
+    { append_text(ctx, out, "  type at ") }
+    { append_number(ctx, out, location.line as u64) }
+    { append_byte(ctx, out, ':') }
+    { append_number(ctx, out, location.col as u64) }
+    { append_text(ctx, out, " = ") }
+    { write_canonical(ctx, graph, ty, out) }
+    { append_byte(ctx, out, '\n') }
+    return ty
+}
+
+fn write_literal(ctx: &mut Inference, graph: &module_graph.ModuleGraph, idx: u32, ty: types.TypeIdx, out: &mut list.List[u8]) {
+    if list.read_at[u8](ctx.written_literals_data, idx as usize) != 0 { return }
+    list.write_at[u8](ctx.written_literals_data, idx as usize, 1)
+    mut location = SourceLocation{ .line = 0, .col = 0 }
+    { location_for_node(&ctx.*, graph, idx, &mut location) }
+    { append_text(ctx, out, "  literal at ") }
+    { append_number(ctx, out, location.line as u64) }
+    { append_byte(ctx, out, ':') }
+    { append_number(ctx, out, location.col as u64) }
+    { append_text(ctx, out, " = ") }
+    { write_canonical(ctx, graph, ty, out) }
+    { append_byte(ctx, out, '\n') }
+}
+
+fn append_int_name(pool: &types.TypePool, ty: types.TypeIdx, out: &mut list.List[u8]) {
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(pool, ty, &mut sem) }
+    { let _ = string_builder.append(out, if sem.signed != 0 { "i" } else { "u" }) }
+    { let _ = string_builder.append_u64(out, sem.bits as u64) }
+}
+
+fn mismatch(ctx: &mut Inference, graph: &mut module_graph.ModuleGraph, idx: u32, left: types.TypeIdx, right: types.TypeIdx, out: &mut list.List[u8]) {
+    let pool = pool_of(&ctx.*)
+    let kind = types.integer_mismatch(&pool, left, right) as u8
+    if kind == 0 { return }
+    mut location = SourceLocation{ .line = 0, .col = 0 }
+    { location_for_node(&ctx.*, &graph.*, idx, &mut location) }
+    { append_text(ctx, out, if kind == 1 { "  mismatch width at " } else { "  mismatch signedness at " }) }
+    { append_number(ctx, out, location.line as u64) }
+    { append_byte(ctx, out, ':') }
+    { append_number(ctx, out, location.col as u64) }
+    { append_text(ctx, out, " left=") }
+    { write_canonical(ctx, &graph.*, left, out) }
+    { append_text(ctx, out, " right=") }
+    { write_canonical(ctx, &graph.*, right, out) }
+    { append_byte(ctx, out, '\n') }
+
+    mut message = string_builder.new()
+    { let _ = string_builder.append(&mut message, if kind == 1 { "integer widths differ, use `as` to convert explicitly ('" } else { "integer signedness differs, use `as` to convert explicitly ('" }) }
+    { append_int_name(&pool, left, &mut message) }
+    { let _ = string_builder.append(&mut message, "' and '") }
+    { append_int_name(&pool, right, &mut message) }
+    { let _ = string_builder.append(&mut message, "')") }
+    let node = node_at(&graph.*, idx)
+    let span = diagnostics.span(node.span_start, node.span_len, location.line, location.col)
+    mut items = module_graph.diagnostics_of(&graph.*)
+    let code = if kind == 1 { "IntegerWidthMismatch" } else { "IntegerSignednessMismatch" }
+    let text = mem.raw_slice[u8](message.data, message.len)
+    { let _ = diagnostics.append_semantic_error(&mut items, ctx.current_source_id, code, span, text) }
+    { module_graph.set_diagnostics(graph, items) }
+}
+
+fn is_numeric_literal(graph: &module_graph.ModuleGraph, idx: u32) -> bool {
+    let node = node_at(graph, idx)
+    if node.kind == ast.int_literal_kind() as u8 || node.kind == ast.float_literal_kind() as u8 { return true }
+    if node.kind == ast.paren_expr_kind() as u8 { return is_numeric_literal(graph, node.child0) }
+    if node.kind == ast.unary_operation_kind() as u8 {
+        return (node.op == 0 || node.op == 2) && is_numeric_literal(graph, node.child0)
+    }
+    if node.kind == ast.binary_operation_kind() as u8 {
+        return node.op <= 8 && is_numeric_literal(graph, node.child0) && is_numeric_literal(graph, node.child1)
+    }
+    return false
+}
+
+fn infer_value_name(ctx: &mut Inference, graph: &module_graph.ModuleGraph, idx: u32) -> types.TypeIdx {
+    let node = node_at(&graph.*, idx)
+    let reference = ast.ref0_of(&node)
+    let source_name = name_of(&ctx.*, reference)
+    let builtin = builtin_type(&ctx.*, source_name)
+    if builtin.value != 0 { return types.type_index(builtin.value) }
+    mut bound = empty_binding()
+    if !binding_at(graph, idx, &mut bound) || bound.decl_node == 0 { return types.type_index(ctx.inferred_ty) }
+    return ensure_type(ctx, bound.decl_node)
+}
+
+fn infer_binary(ctx: &mut Inference, graph: &mut module_graph.ModuleGraph, idx: u32, expected: types.TypeIdx, out: &mut list.List[u8]) -> types.TypeIdx {
+    let node = node_at(&graph.*, idx)
+    if node.op >= 18 && node.op <= 22 {
+        let left = infer_expr(ctx, graph, node.child0, types.none_type(), out)
+        let right = infer_expr(ctx, graph, node.child1, left, out)
+        { mismatch(ctx, graph, idx, left, right, out) }
+        return left
+    }
+    mut left = types.none_type()
+    mut right = types.none_type()
+    let op = ast.binary_op_from_code(node.op)
+    if expected.value != 0 && types.binary_propagates_expected(op) && is_numeric(&ctx.*, expected) {
+        left = infer_expr(ctx, graph, node.child0, expected, out)
+        right = infer_expr(ctx, graph, node.child1, expected, out)
+    } else {
+        let left_literal = is_numeric_literal(&graph.*, node.child0)
+        let right_literal = is_numeric_literal(&graph.*, node.child1)
+        if left_literal != right_literal {
+            if left_literal {
+                right = infer_expr(ctx, graph, node.child1, types.none_type(), out)
+                left = infer_expr(ctx, graph, node.child0, if is_numeric(&ctx.*, right) { right } else { types.none_type() }, out)
+            } else {
+                left = infer_expr(ctx, graph, node.child0, types.none_type(), out)
+                right = infer_expr(ctx, graph, node.child1, if is_numeric(&ctx.*, left) { left } else { types.none_type() }, out)
+            }
+        } else {
+            left = infer_expr(ctx, graph, node.child0, types.none_type(), out)
+            right = infer_expr(ctx, graph, node.child1, types.none_type(), out)
+        }
+    }
+    { mismatch(ctx, graph, idx, left, right, out) }
+    if node.op >= 10 && node.op <= 17 { return types.type_index(builtins_of(&ctx.*).bool_ty) }
+    if node.op == 23 { return types.type_index(builtins_of(&ctx.*).i32_ty) }
+    return left
+}
+
+fn infer_array(ctx: &mut Inference, graph: &mut module_graph.ModuleGraph, elements: list.List[ast.NodeIdx], expected: types.TypeIdx, out: &mut list.List[u8]) -> types.TypeIdx {
+    if expected.value != 0 {
+        let pool = pool_of(&ctx.*)
+        mut expected_sem = types.new_sem_type(types.void_kind())
+        { types.read_type(&pool, expected, &mut expected_sem) }
+        if expected_sem.kind == types.array_kind() as u8 {
+            let elem = types.type_index(expected_sem.elem)
+            mut index: usize = 0
+            while index < elements.len {
+                let element = list.read_at[ast.NodeIdx](elements.data, index)
+                { let _ = infer_expr(ctx, graph, element.value, elem, out) }
+                index += 1 as usize
+            }
+            return expected
+        }
+    }
+    if elements.len == 0 { return types.type_index(ctx.inferred_ty) }
+    let first = list.read_at[ast.NodeIdx](elements.data, 0 as usize)
+    let elem = infer_expr(ctx, graph, first.value, types.none_type(), out)
+    mut index: usize = 1
+    while index < elements.len {
+        let element = list.read_at[ast.NodeIdx](elements.data, index)
+        { let _ = infer_expr(ctx, graph, element.value, elem, out) }
+        index += 1 as usize
+    }
+    return add_array(ctx, elem, elements.len as u64, true)
+}
+
+fn infer_call(ctx: &mut Inference, graph: &mut module_graph.ModuleGraph, func: u32, args: list.List[ast.NodeIdx], out: &mut list.List[u8]) -> types.TypeIdx {
+    let callee = infer_expr(ctx, graph, func, types.none_type(), out)
+    let pool = pool_of(&ctx.*)
+    mut signature = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, callee, &mut signature) }
+    mut signature_ty = callee
+    if signature.kind == types.applied_fn_kind() as u8 {
+        signature_ty = types.type_index(signature.sig)
+        { types.read_type(&pool, signature_ty, &mut signature) }
+    }
+    if signature.kind == types.function_kind() as u8 {
+        let params = list.List[types.TypeIdx]{ .data = signature.items_data, .len = signature.items_len, .capacity = signature.items_capacity }
+        mut index: usize = 0
+        while index < args.len {
+            let arg = list.read_at[ast.NodeIdx](args.data, index)
+            let expected = if index < params.len { list.read_at[types.TypeIdx](params.data, index) } else { types.none_type() }
+            { let _ = infer_expr(ctx, graph, arg.value, expected, out) }
+            index += 1 as usize
+        }
+        return types.type_index(signature.return_type)
+    }
+    mut index: usize = 0
+    while index < args.len {
+        let arg = list.read_at[ast.NodeIdx](args.data, index)
+        { let _ = infer_expr(ctx, graph, arg.value, types.none_type(), out) }
+        index += 1 as usize
+    }
+    return types.type_index(ctx.inferred_ty)
+}
+
+fn field_type(ctx: &mut Inference, graph: &module_graph.ModuleGraph, object: types.TypeIdx, field_name: String) -> types.TypeIdx {
+    let pool = pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, object, &mut sem) }
+    if sem.kind == types.pointer_kind() as u8 { return field_type(ctx, graph, types.type_index(sem.elem), field_name) }
+    if sem.kind != types.struct_kind() as u8 && sem.kind != types.applied_struct_kind() as u8 {
+        return types.type_index(ctx.inferred_ty)
+    }
+    let decl = node_at(graph, sem.decl)
+    let fields = ast.list1_of(&decl)
+    mut index: usize = 0
+    while index < fields.len {
+        let field_node = list.read_at[ast.NodeIdx](fields.data, index)
+        let field = node_at(graph, field_node.value)
+        if string_eq(name_of(&ctx.*, ast.ref0_of(&field)), field_name) {
+            return ensure_type(ctx, field_node.value)
+        }
+        index += 1 as usize
+    }
+    return types.type_index(ctx.inferred_ty)
+}
+
+fn infer_field(ctx: &mut Inference, graph: &mut module_graph.ModuleGraph, idx: u32, out: &mut list.List[u8]) -> types.TypeIdx {
+    mut bound = empty_binding()
+    if binding_at(&graph.*, idx, &mut bound) && bound.decl_node != 0 {
+        return ensure_type(ctx, bound.decl_node)
+    }
+    let node = node_at(&graph.*, idx)
+    let object = infer_expr(ctx, graph, node.child0, types.none_type(), out)
+    let result = field_type(ctx, &graph.*, object, name_of(&ctx.*, ast.ref0_of(&node)))
+    return types.type_index(result.value)
+}
+
+fn infer_index(ctx: &mut Inference, graph: &mut module_graph.ModuleGraph, idx: u32, out: &mut list.List[u8]) -> types.TypeIdx {
+    let node = node_at(&graph.*, idx)
+    mut bound = empty_binding()
+    if binding_at(&graph.*, node.child0, &mut bound) && (bound.kind == 4 || bound.kind == 5) {
+        return infer_type(ctx, &graph.*, idx)
+    }
+    let object = infer_expr(ctx, graph, node.child0, types.none_type(), out)
+    { let _ = infer_expr(ctx, graph, node.child1, types.none_type(), out) }
+    let pool = pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, object, &mut sem) }
+    if sem.kind == types.array_kind() as u8 || sem.kind == types.slice_kind() as u8 {
+        return types.type_index(sem.elem)
+    }
+    return types.type_index(ctx.inferred_ty)
+}
+
+fn infer_struct_init(ctx: &mut Inference, graph: &mut module_graph.ModuleGraph, idx: u32, out: &mut list.List[u8]) -> types.TypeIdx {
+    let node = node_at(&graph.*, idx)
+    let ty = infer_type(ctx, &graph.*, node.child0)
+    let fields = ast.list0_of(&node)
+    mut index: usize = 0
+    while index < fields.len {
+        let field_node = list.read_at[ast.NodeIdx](fields.data, index)
+        let field = node_at(&graph.*, field_node.value)
+        let expected = field_type(ctx, &graph.*, ty, name_of(&ctx.*, ast.ref0_of(&field)))
+        let expected_handle = types.type_index(expected.value)
+        { let _ = infer_expr(ctx, graph, field.child0, expected_handle, out) }
+        index += 1 as usize
+    }
+    return ty
+}
+
+fn infer_let(ctx: &mut Inference, graph: &mut module_graph.ModuleGraph, idx: u32, out: &mut list.List[u8]) -> types.TypeIdx {
+    let node = node_at(&graph.*, idx)
+    mut declared = types.none_type()
+    if node.child0 != 0 { declared = write_type(ctx, &graph.*, node.child0, out) }
+    if node.child1 != 0 {
+        let actual = infer_expr(ctx, graph, node.child1, declared, out)
+        let result = if declared.value != 0 { declared } else { actual }
+        { set_type(ctx, idx, result) }
+        if declared.value != 0 { mismatch(ctx, graph, idx, declared, actual, out) }
+    }
+    let result = stored_type(&ctx.*, idx)
+    if result.value != 0 { return result }
+    return types.type_index(builtins_of(&ctx.*).void_ty)
+}
+
+fn infer_block(ctx: &mut Inference, graph: &mut module_graph.ModuleGraph, idx: u32, expected: types.TypeIdx, out: &mut list.List[u8]) -> types.TypeIdx {
+    let node = node_at(&graph.*, idx)
+    let statements = ast.list0_of(&node)
+    if statements.len == 0 { return types.type_index(builtins_of(&ctx.*).void_ty) }
+    mut index: usize = 0
+    while index < statements.len {
+        let statement = list.read_at[ast.NodeIdx](statements.data, index)
+        let last = index + 1 as usize == statements.len
+        let statement_node = node_at(&graph.*, statement.value)
+        let statement_expected = if last && statement_node.kind == ast.expr_stmt_kind() as u8 { expected } else { types.none_type() }
+        { let _ = infer_expr(ctx, graph, statement.value, statement_expected, out) }
+        index += 1 as usize
+    }
+    let last = list.read_at[ast.NodeIdx](statements.data, statements.len - 1 as usize)
+    let last_node = node_at(&graph.*, last.value)
+    if last_node.kind == ast.expr_stmt_kind() as u8 {
+        let result = stored_type(&ctx.*, last.value)
+        return types.type_index(result.value)
+    }
+    return types.type_index(builtins_of(&ctx.*).void_ty)
+}
+
+fn infer_closure(ctx: &mut Inference, graph: &mut module_graph.ModuleGraph, idx: u32, expected: types.TypeIdx, out: &mut list.List[u8]) -> types.TypeIdx {
+    let pool = pool_of(&ctx.*)
+    mut expected_sem = types.new_sem_type(types.void_kind())
+    if expected.value != 0 { types.read_type(&pool, expected, &mut expected_sem) }
+    let has_expected = expected.value != 0 && expected_sem.kind == types.function_kind() as u8
+    let node = node_at(&graph.*, idx)
+    let param_nodes = ast.list0_of(&node)
+    mut params = list.new[types.TypeIdx]()
+    mut index: usize = 0
+    while index < param_nodes.len {
+        let param_node = list.read_at[ast.NodeIdx](param_nodes.data, index)
+        let param = node_at(&graph.*, param_node.value)
+        mut param_type = types.type_index(ctx.inferred_ty)
+        if param.child0 != 0 {
+            param_type = infer_type(ctx, &graph.*, param.child0)
+        } else if has_expected && index < expected_sem.items_len {
+            param_type = list.read_at[types.TypeIdx](expected_sem.items_data, index)
+        }
+        { set_type(ctx, param_node.value, param_type) }
+        { let _ = list.append(&mut params, param_type) }
+        index += 1 as usize
+    }
+    let previous = ctx.return_type
+    if has_expected { ctx.return_type = expected_sem.return_type } else { ctx.return_type = ctx.inferred_ty }
+    let expected_return = types.type_index(ctx.return_type)
+    let body = infer_expr(ctx, graph, node.child0, expected_return, out)
+    ctx.return_type = previous
+    if has_expected { return expected }
+    return add_function(ctx, params, body)
+}
+
+fn walk_decl(ctx: &mut Inference, graph: &mut module_graph.ModuleGraph, idx: u32, out: &mut list.List[u8]) {
+    let node = node_at(&graph.*, idx)
+    if node.kind == ast.fn_decl_kind() as u8 {
+        let params = ast.list1_of(&node)
+        mut index: usize = 0
+        while index < params.len {
+            let param_node = list.read_at[ast.NodeIdx](params.data, index)
+            let param = node_at(&graph.*, param_node.value)
+            { let _ = write_type(ctx, &graph.*, param.child0, out) }
+            index += 1 as usize
+        }
+        if node.child0 != 0 { let _ = write_type(ctx, &graph.*, node.child0, out) }
+        if node.child1 != 0 {
+            let previous = ctx.return_type
+            ctx.return_type = if node.child0 != 0 { infer_type(ctx, &graph.*, node.child0).value } else { builtins_of(&ctx.*).void_ty }
+            { let _ = infer_expr(ctx, graph, node.child1, types.type_index(builtins_of(&ctx.*).void_ty), out) }
+            ctx.return_type = previous
+        }
+        return
+    }
+    if node.kind == ast.struct_decl_kind() as u8 {
+        let fields = ast.list1_of(&node)
+        mut index: usize = 0
+        while index < fields.len {
+            let field = list.read_at[ast.NodeIdx](fields.data, index)
+            { let _ = write_type_repr(ctx, &graph.*, field.value, out) }
+            index += 1 as usize
+        }
+        return
+    }
+    if node.kind == ast.enum_decl_kind() as u8 {
+        let variants = ast.list1_of(&node)
+        mut variant_index: usize = 0
+        while variant_index < variants.len {
+            let variant_node = list.read_at[ast.NodeIdx](variants.data, variant_index)
+            let variant = node_at(&graph.*, variant_node.value)
+            let fields = ast.list0_of(&variant)
+            mut field_index: usize = 0
+            while field_index < fields.len {
+                let field = list.read_at[ast.NodeIdx](fields.data, field_index)
+                { let _ = write_type(ctx, &graph.*, field.value, out) }
+                field_index += 1 as usize
+            }
+            variant_index += 1 as usize
+        }
+        return
+    }
+    if node.kind == ast.import_decl_kind() as u8 { return }
+    if node.kind == ast.test_decl_kind() as u8 {
+        let previous = ctx.return_type
+        ctx.return_type = builtins_of(&ctx.*).void_ty
+        { let _ = infer_expr(ctx, graph, node.child0, types.type_index(builtins_of(&ctx.*).void_ty), out) }
+        ctx.return_type = previous
+        return
+    }
+    { let _ = infer_expr(ctx, graph, idx, types.type_index(builtins_of(&ctx.*).void_ty), out) }
+}
+
+fn finish_expr(ctx: &mut Inference, idx: u32, result: types.TypeIdx) -> types.TypeIdx {
+    { set_type(ctx, idx, result) }
+    return types.type_index(result.value)
+}
+
+fn infer_expr_tail(ctx: &mut Inference, graph: &mut module_graph.ModuleGraph, idx: u32, expected: types.TypeIdx, out: &mut list.List[u8]) -> types.TypeIdx {
+    let node = node_at(&graph.*, idx)
+    let kind = node.kind
+    if kind == ast.fn_decl_kind() as u8 || kind == ast.test_decl_kind() as u8 {
+        { walk_decl(ctx, graph, idx, out) }
+        return finish_expr(ctx, idx, types.type_index(builtins_of(&ctx.*).void_ty))
+    }
+    if kind == ast.let_stmt_kind() as u8 {
+        let result = infer_let(ctx, graph, idx, out)
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.return_stmt_kind() as u8 {
+        if node.child0 != 0 {
+            let expected_return = types.type_index(ctx.return_type)
+            let actual = infer_expr(ctx, graph, node.child0, expected_return, out)
+            { mismatch(ctx, graph, idx, expected_return, actual, out) }
+        }
+        return finish_expr(ctx, idx, types.type_index(builtins_of(&ctx.*).void_ty))
+    }
+    if kind == ast.expr_stmt_kind() as u8 {
+        let result = infer_expr(ctx, graph, node.child0, expected, out)
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.defer_stmt_kind() as u8 {
+        { let _ = infer_expr(ctx, graph, node.child0, types.type_index(builtins_of(&ctx.*).void_ty), out) }
+        return finish_expr(ctx, idx, types.type_index(builtins_of(&ctx.*).void_ty))
+    }
+    if kind == ast.block_kind() as u8 {
+        let result = infer_block(ctx, graph, idx, expected, out)
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.if_expr_kind() as u8 {
+        { let _ = infer_expr(ctx, graph, node.child0, types.type_index(builtins_of(&ctx.*).bool_ty), out) }
+        let result = infer_expr(ctx, graph, node.child1, expected, out)
+        if node.child2 != 0 { let _ = infer_expr(ctx, graph, node.child2, expected, out) }
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.while_expr_kind() as u8 {
+        { let _ = infer_expr(ctx, graph, node.child0, types.type_index(builtins_of(&ctx.*).bool_ty), out) }
+        { let _ = infer_expr(ctx, graph, node.child1, types.type_index(builtins_of(&ctx.*).void_ty), out) }
+        return finish_expr(ctx, idx, types.type_index(builtins_of(&ctx.*).void_ty))
+    }
+    if kind == ast.for_range_kind() as u8 {
+        let start = infer_expr(ctx, graph, node.child0, types.none_type(), out)
+        { let _ = infer_expr(ctx, graph, node.child1, start, out) }
+        { let _ = infer_expr(ctx, graph, node.child2, types.type_index(builtins_of(&ctx.*).void_ty), out) }
+        return finish_expr(ctx, idx, types.type_index(builtins_of(&ctx.*).void_ty))
+    }
+    if kind == ast.for_each_kind() as u8 {
+        { let _ = infer_expr(ctx, graph, node.child0, types.none_type(), out) }
+        { let _ = infer_expr(ctx, graph, node.child1, types.type_index(builtins_of(&ctx.*).void_ty), out) }
+        return finish_expr(ctx, idx, types.type_index(builtins_of(&ctx.*).void_ty))
+    }
+    if kind == ast.match_expr_kind() as u8 {
+        let scrutinee = infer_expr(ctx, graph, node.child0, types.none_type(), out)
+        let arms = ast.list0_of(&node)
+        mut result = types.type_index(builtins_of(&ctx.*).void_ty)
+        mut index: usize = 0
+        while index < arms.len {
+            let arm_node = list.read_at[ast.NodeIdx](arms.data, index)
+            let arm = node_at(&graph.*, arm_node.value)
+            { let _ = infer_expr(ctx, graph, arm.child0, scrutinee, out) }
+            if arm.child1 != 0 { let _ = infer_expr(ctx, graph, arm.child1, types.type_index(builtins_of(&ctx.*).bool_ty), out) }
+            result = infer_expr(ctx, graph, arm.child2, expected, out)
+            index += 1 as usize
+        }
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.region_expr_kind() as u8 {
+        { let _ = infer_expr(ctx, graph, node.child1, types.type_index(builtins_of(&ctx.*).void_ty), out) }
+        return finish_expr(ctx, idx, types.type_index(builtins_of(&ctx.*).void_ty))
+    }
+    if kind == ast.closure_kind() as u8 {
+        let result = infer_closure(ctx, graph, idx, expected, out)
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.pipeline_kind() as u8 {
+        { let _ = infer_expr(ctx, graph, node.child0, types.none_type(), out) }
+        let result = infer_expr(ctx, graph, node.child1, types.none_type(), out)
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.comptime_block_kind() as u8 {
+        let result = infer_expr(ctx, graph, node.child0, expected, out)
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.comptime_call_kind() as u8 {
+        let args = ast.list0_of(&node)
+        mut index: usize = 0
+        while index < args.len {
+            let arg = list.read_at[ast.NodeIdx](args.data, index)
+            { let _ = infer_expr(ctx, graph, arg.value, types.none_type(), out) }
+            index += 1 as usize
+        }
+        return finish_expr(ctx, idx, types.type_index(ctx.inferred_ty))
+    }
+    if kind == ast.range_expr_kind() as u8 {
+        if node.child0 != 0 { let _ = infer_expr(ctx, graph, node.child0, types.none_type(), out) }
+        if node.child1 != 0 { let _ = infer_expr(ctx, graph, node.child1, types.none_type(), out) }
+        return finish_expr(ctx, idx, types.type_index(builtins_of(&ctx.*).i32_ty))
+    }
+    if kind == ast.struct_decl_kind() as u8 || kind == ast.enum_decl_kind() as u8 || kind == ast.param_kind() as u8 || kind == ast.field_kind() as u8 || kind == ast.enum_variant_kind() as u8 || kind == ast.match_arm_kind() as u8 || kind == ast.struct_init_field_kind() as u8 {
+        let result = ensure_type(ctx, idx)
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.break_stmt_kind() as u8 || kind == ast.continue_stmt_kind() as u8 || kind == ast.unreachable_stmt_kind() as u8 || kind == ast.import_decl_kind() as u8 || kind == ast.module_kind() as u8 {
+        return finish_expr(ctx, idx, types.type_index(builtins_of(&ctx.*).void_ty))
+    }
+    return finish_expr(ctx, idx, types.type_index(ctx.inferred_ty))
+}
+
+fn infer_expr(ctx: &mut Inference, graph: &mut module_graph.ModuleGraph, idx: u32, expected: types.TypeIdx, out: &mut list.List[u8]) -> types.TypeIdx {
+    if idx == 0 { return types.type_index(builtins_of(&ctx.*).void_ty) }
+    let node = node_at(&graph.*, idx)
+    let kind = node.kind
+    if kind == ast.int_literal_kind() as u8 || kind == ast.float_literal_kind() as u8 {
+        let pool = pool_of(&ctx.*)
+        let builtins = builtins_of(&ctx.*)
+        let literal_kind = if kind == ast.int_literal_kind() as u8 { types.integer_literal_kind() } else { types.floating_literal_kind() }
+        let result = types.infer_literal_type(&pool, &builtins, literal_kind, expected)
+        let result_handle = types.type_index(result.value)
+        { write_literal(ctx, &graph.*, idx, result_handle, out) }
+        return finish_expr(ctx, idx, result_handle)
+    }
+    if kind == ast.string_literal_kind() as u8 {
+        let result = types.type_index(builtins_of(&ctx.*).string_ty)
+        { write_literal(ctx, &graph.*, idx, result, out) }
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.char_literal_kind() as u8 {
+        let result = types.type_index(builtins_of(&ctx.*).u8_ty)
+        { write_literal(ctx, &graph.*, idx, result, out) }
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.bool_literal_kind() as u8 {
+        let result = types.type_index(builtins_of(&ctx.*).bool_ty)
+        { write_literal(ctx, &graph.*, idx, result, out) }
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.null_literal_kind() as u8 { return finish_expr(ctx, idx, types.type_index(builtins_of(&ctx.*).void_ty)) }
+    if kind == ast.identifier_kind() as u8 || kind == ast.fn_ref_kind() as u8 {
+        let result = infer_value_name(ctx, &graph.*, idx)
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.binary_operation_kind() as u8 { return infer_binary(ctx, graph, idx, expected, out) }
+    if kind == ast.unary_operation_kind() as u8 {
+        if node.op == ast.ref_op() as u8 || node.op == ast.mut_ref_op() as u8 {
+            let elem = infer_expr(ctx, graph, node.child0, types.none_type(), out)
+            let result = add_pointer(ctx, elem, node.op == ast.mut_ref_op() as u8)
+            return finish_expr(ctx, idx, result)
+        }
+        if node.op == 1 {
+            { let _ = infer_expr(ctx, graph, node.child0, types.type_index(builtins_of(&ctx.*).bool_ty), out) }
+            return finish_expr(ctx, idx, types.type_index(builtins_of(&ctx.*).bool_ty))
+        }
+        let operand_expected = if (node.op == 0 || node.op == 2) && is_numeric(&ctx.*, expected) { expected } else { types.none_type() }
+        let result = infer_expr(ctx, graph, node.child0, operand_expected, out)
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.deref_kind() as u8 {
+        let operand = infer_expr(ctx, graph, node.child0, types.none_type(), out)
+        let pool = pool_of(&ctx.*)
+        mut sem = types.new_sem_type(types.void_kind())
+        { types.read_type(&pool, operand, &mut sem) }
+        if sem.kind == types.pointer_kind() as u8 {
+            return finish_expr(ctx, idx, types.type_index(sem.elem))
+        }
+        return finish_expr(ctx, idx, types.type_index(ctx.inferred_ty))
+    }
+    if kind == ast.paren_expr_kind() as u8 || kind == ast.move_expr_kind() as u8 || kind == ast.comptime_expr_kind() as u8 || kind == ast.unsafe_block_kind() as u8 {
+        let result = infer_expr(ctx, graph, node.child0, expected, out)
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.try_propagate_kind() as u8 {
+        let result = infer_expr(ctx, graph, node.child0, types.none_type(), out)
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.array_literal_kind() as u8 {
+        let elements = ast.list0_of(&node)
+        let result = infer_array(ctx, graph, elements, expected, out)
+        let result_handle = types.type_index(result.value)
+        return finish_expr(ctx, idx, result_handle)
+    }
+    if kind == ast.array_type_kind() as u8 || kind == ast.generic_app_kind() as u8 || kind == ast.fn_type_kind() as u8 {
+        let result = infer_type(ctx, &graph.*, idx)
+        return finish_expr(ctx, idx, result)
+    }
+    if kind == ast.index_access_kind() as u8 { return infer_index(ctx, graph, idx, out) }
+    if kind == ast.call_kind() as u8 {
+        let args = ast.list0_of(&node)
+        let result = infer_call(ctx, graph, node.child0, args, out)
+        let result_handle = types.type_index(result.value)
+        return finish_expr(ctx, idx, result_handle)
+    }
+    if kind == ast.field_access_kind() as u8 { return infer_field(ctx, graph, idx, out) }
+    if kind == ast.struct_init_kind() as u8 { return infer_struct_init(ctx, graph, idx, out) }
+    if kind == ast.cast_expr_kind() as u8 {
+        { let _ = infer_expr(ctx, graph, node.child0, types.none_type(), out) }
+        let result = infer_type(ctx, &graph.*, node.child1)
+        return finish_expr(ctx, idx, result)
+    }
+    return infer_expr_tail(ctx, graph, idx, expected, out)
+}
+
+fn write_types(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
+    mut pool = types.new()
+    let builtins = { types.init_builtins(&mut pool) }
+    let inferred = { types.add_simple(&mut pool, types.inferred_kind()) }
+    mut node_types = list.new[types.TypeIdx]()
+    mut written_types = list.new[u8]()
+    mut written_literals = list.new[u8]()
+    mut index: usize = 0
+    while index < graph.nodes_len {
+        { let _ = list.append(&mut node_types, types.none_type()) }
+        { let _ = list.append(&mut written_types, 0 as u8) }
+        { let _ = list.append(&mut written_literals, 0 as u8) }
+        index += 1 as usize
+    }
+    mut sources = list.new[types.SourceText]()
+    let modules = module_graph.modules_of(&graph.*)
+    index = 0
+    while index < modules.len {
+        let module = list.read_at[module_graph.Module](modules.data, index)
+        let source = types.source_text(module.source_id, module_graph.source_of(module))
+        { let _ = list.append(&mut sources, source) }
+        index += 1 as usize
+    }
+    let prelude = types.source_text(4294967295, resolve.make_prelude_source())
+    { let _ = list.append(&mut sources, prelude) }
+
+    mut ctx = Inference{
+        .pool_data = pool.types_data,
+        .pool_len = pool.types_len,
+        .pool_capacity = pool.types_capacity,
+        .node_types_data = node_types.data,
+        .node_types_len = node_types.len,
+        .node_types_capacity = node_types.capacity,
+        .written_types_data = written_types.data,
+        .written_types_len = written_types.len,
+        .written_types_capacity = written_types.capacity,
+        .written_literals_data = written_literals.data,
+        .written_literals_len = written_literals.len,
+        .written_literals_capacity = written_literals.capacity,
+        .sources_data = sources.data,
+        .sources_len = sources.len,
+        .sources_capacity = sources.capacity,
+        .builtins_data = unsafe { (&builtins) as usize },
+        .current_source_id = 0,
+        .return_type = builtins.void_ty,
+        .inferred_ty = inferred.value,
+        .failed = 0,
+    }
+    { append_text(&mut ctx, out, "wfr-types 1\nentry ") }
+    let entry = module_graph.display_path(&graph.*, module_graph.entry_path(&graph.*))
+    { write_quoted(&mut ctx, out, entry) }
+    { append_byte(&mut ctx, out, '\n') }
+    { predeclare(&mut ctx, &graph.*) }
+
+    mut module_index: usize = 0
+    while module_index < graph.modules_len {
+        let module = module_graph.module_at(&graph.*, module_index as u32)
+        ctx.current_source_id = module.source_id
+        { append_text(&mut ctx, out, "module ") }
+        { append_number(&mut ctx, out, module_index as u64) }
+        { append_text(&mut ctx, out, " path=") }
+        let path = module_graph.display_path(&graph.*, module_graph.string_of_sid(&graph.*, module.path))
+        { write_quoted(&mut ctx, out, path) }
+        { append_text(&mut ctx, out, " source=") }
+        { append_number(&mut ctx, out, module.source_id as u64) }
+        { append_byte(&mut ctx, out, '\n') }
+        if module.node == 0 {
+            { append_text(&mut ctx, out, "  unavailable\n") }
+        } else {
+            let module_node = node_at(&graph.*, module.node)
+            let declarations = ast.list0_of(&module_node)
+            mut decl_index: usize = 0
+            while decl_index < declarations.len {
+                let decl = list.read_at[ast.NodeIdx](declarations.data, decl_index)
+                { walk_decl(&mut ctx, graph, decl.value, out) }
+                decl_index += 1 as usize
+            }
+        }
+        module_index += 1 as usize
+    }
+    { append_text(&mut ctx, out, "diagnostics\n") }
+    if !module_graph.write_diagnostics(&graph.*, out) { return false }
+    return ctx.failed == 0
+}

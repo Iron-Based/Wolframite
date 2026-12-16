@@ -1,0 +1,15 @@
+wfr-types 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  type at 1:11 = i32
+  type at 1:19 = i32
+  type at 1:27 = i32
+  type at 0:0 = fn(i32, i32) -> i32
+  type at 3:37 = i32
+  type at 3:45 = i32
+  type at 3:53 = i32
+  type at 7:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

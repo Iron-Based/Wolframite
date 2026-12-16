@@ -1,0 +1,70 @@
+// Canonical structural type, literal inference, and width-diagnostic parity.
+
+import module_graph
+import type_inference
+import lib::fs
+import lib::mem
+import lib::string_builder
+
+fn check_case(source_path: String, expected_path: String) -> bool {
+    mut expected: []u8 = mem.raw_slice[u8](0, 0)
+    let expected_read = { fs.slurp_file(expected_path, &mut expected) }
+    if match expected_read { Ok(_) => false, Err(_) => true } {
+        print("type parity: cannot read " + expected_path)
+        return false
+    }
+    mut first = module_graph.new()
+    { let _ = module_graph.load(&mut first, source_path) }
+    mut first_bytes = string_builder.new()
+    if !type_inference.write_types(&mut first, &mut first_bytes) { return false }
+    let first_text = mem.raw_slice[u8](first_bytes.data, first_bytes.len)
+    if !string_eq(first_text, expected) {
+        print("type parity: mismatch in " + source_path)
+        print("type parity: expected:")
+        print(expected)
+        print("type parity: actual:")
+        print(first_text)
+        return false
+    }
+    mut second = module_graph.new()
+    { let _ = module_graph.load(&mut second, source_path) }
+    mut second_bytes = string_builder.new()
+    if !type_inference.write_types(&mut second, &mut second_bytes) { return false }
+    let second_text = mem.raw_slice[u8](second_bytes.data, second_bytes.len)
+    if !string_eq(first_text, second_text) {
+        print("type parity: nondeterministic dump for " + source_path)
+        return false
+    }
+    return true
+}
+
+test "type dump parity over model and inference corpus" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut manifest: []u8 = mem.raw_slice[u8](0, 0)
+        let manifest_read = { fs.slurp_file("compiler/wfr/type_parity.manifest", &mut manifest) }
+        assert(match manifest_read { Ok(_) => true, Err(_) => false })
+        let manifest_len = manifest.len as usize
+        mut cursor: usize = 0
+        mut count: usize = 0
+        while cursor < manifest_len {
+            let line_start = cursor
+            while cursor < manifest_len && manifest[cursor] != '\n' { cursor += 1 as usize }
+            mut line_end = cursor
+            if line_end > line_start && manifest[line_end - 1 as usize] == '\r' { line_end -= 1 as usize }
+            if cursor < manifest_len { cursor += 1 as usize }
+            if line_end == line_start { continue }
+            mut separator = line_start
+            while separator < line_end && manifest[separator] != '|' { separator += 1 as usize }
+            assert(separator < line_end)
+            let source_path = manifest[line_start..separator]
+            let expected_path = manifest[(separator + 1 as usize)..line_end]
+            assert(check_case(source_path, expected_path))
+            count += 1 as usize
+        }
+        assert(count == 112)
+        print("type parity: 112 corpus dumps passed twice")
+    }
+    assert(mem.allocation_count() == baseline)
+}
+

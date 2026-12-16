@@ -1,0 +1,45 @@
+wfr-types 1
+entry "separate_objects.wfr"
+module 0 path="separate_objects.wfr" source=0
+  type at 6:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+module 1 path="separate_left.wfr" source=1
+  type at 3:12 = i32
+  literal at 0:0 = i32
+  type at 5:19 = i32
+  type at 5:27 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 9:15 = []u8
+  literal at 10:12 = []u8
+module 2 path="separate_core.wfr" source=2
+  type at 1:11 = i32
+  literal at 0:0 = i32
+  type at 3:23 = T
+  type at 3:29 = T
+  type at 7:18 = i32
+  type at 7:26 = i32
+  type at 11:20 = i32
+module 3 path="separate_right.wfr" source=3
+  type at 3:19 = i32
+  type at 3:27 = i32
+  literal at 0:0 = i32
+  type at 7:15 = []u8
+  literal at 8:12 = []u8
+module 4 path="separate_util.wfr" source=4
+  type at 3:18 = i32
+  literal at 0:0 = i32
+  type at 7:17 = []u8
+  literal at 8:12 = []u8
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

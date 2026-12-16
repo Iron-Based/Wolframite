@@ -1,0 +1,8 @@
+wfr-types 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  type at 1:31 = u64
+  type at 1:41 = u64
+  type at 2:33 = u64
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

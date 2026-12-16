@@ -1,0 +1,15 @@
+wfr-types 1
+entry "composition_collisions.wfr"
+module 0 path="composition_collisions.wfr" source=0
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+diagnostics
+rejected errors=5 warnings=0 notes=0 infos=0
+error semantic composition_collisions.wfr:1:5
+error semantic composition_collisions.wfr:2:5
+error semantic composition_collisions.wfr:3:5
+error semantic composition_collisions.wfr:4:5
+error semantic composition_collisions.wfr:5:5

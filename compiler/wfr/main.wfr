@@ -16,6 +16,8 @@ import module_graph
 import scope
 import resolve
 import resolution
+import types
+import type_inference
 import lib::diagnostics
 import lib::fs
 import lib::intern

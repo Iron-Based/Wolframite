@@ -1,0 +1,57 @@
+wfr-types 1
+entry "pointers.wfr"
+module 0 path="pointers.wfr" source=0
+  type at 2:5 = i32
+  type at 5:17 = &mut i32
+  type at 5:30 = &mut i32
+  type at 11:13 = &i32
+  type at 11:21 = i32
+  type at 15:20 = &mut i32
+  type at 15:32 = i32
+  type at 19:34 = &mut &mut i32
+  type at 19:46 = i32
+  type at 23:16 = &i32
+  type at 23:31 = i32
+  type at 23:40 = &i32
+  type at 27:16 = &i32
+  type at 27:31 = i32
+  type at 27:40 = &i32
+  type at 31:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 41:11 = []u8
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 50:27 = &mut i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 57:11 = []u8
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 73:11 = []u8
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

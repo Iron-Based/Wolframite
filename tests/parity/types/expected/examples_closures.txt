@@ -1,0 +1,15 @@
+wfr-types 1
+entry "closures.wfr"
+module 0 path="closures.wfr" source=0
+  type at 1:21 = i32
+  type at 0:0 = fn(i32) -> i32
+  type at 0:0 = fn(i32) -> i32
+  type at 5:32 = i32
+  type at 5:40 = i32
+  type at 9:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

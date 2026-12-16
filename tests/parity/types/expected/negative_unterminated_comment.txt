@@ -1,0 +1,7 @@
+wfr-types 1
+entry "unterminated_comment.wfr"
+module 0 path="unterminated_comment.wfr" source=0
+  unavailable
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error lexer unterminated_comment.wfr:2:5

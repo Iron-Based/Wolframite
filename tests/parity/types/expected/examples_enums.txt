@@ -1,0 +1,15 @@
+wfr-types 1
+entry "enums.wfr"
+module 0 path="enums.wfr" source=0
+  type at 7:18 = Color
+  type at 7:28 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 15:25 = Option[i32]
+  type at 15:41 = i32
+  literal at 0:0 = i32
+  type at 22:14 = i32
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

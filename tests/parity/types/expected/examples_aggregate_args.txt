@@ -1,0 +1,64 @@
+wfr-types 1
+entry "aggregate_args.wfr"
+module 0 path="aggregate_args.wfr" source=0
+  type at 2:5 = i32
+  type at 6:5 = i32
+  type at 7:5 = i32
+  type at 11:5 = i32
+  type at 12:5 = i32
+  type at 13:5 = i32
+  type at 16:22 = Single
+  type at 16:33 = i32
+  type at 20:19 = Pair
+  type at 20:28 = i32
+  type at 24:19 = Wide
+  type at 24:28 = i32
+  type at 28:19 = i32
+  type at 28:27 = Pair
+  literal at 0:0 = i32
+  type at 0:0 = fn(Pair) -> i32
+  type at 32:41 = Pair
+  type at 32:50 = i32
+  type at 0:0 = fn(Wide) -> i32
+  type at 36:41 = Wide
+  type at 36:50 = i32
+  type at 40:23 = []i32
+  type at 40:31 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 44:23 = T
+  type at 44:29 = T
+  type at 48:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 53:18 = []i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 73:11 = []u8
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

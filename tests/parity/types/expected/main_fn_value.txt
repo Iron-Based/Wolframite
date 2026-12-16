@@ -1,0 +1,9 @@
+wfr-types 1
+entry "main_fn_value.wfr"
+module 0 path="main_fn_value.wfr" source=0
+  type at 1:16 = i32
+  literal at 0:0 = i32
+  type at 4:14 = i32
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic main_fn_value.wfr:5:13

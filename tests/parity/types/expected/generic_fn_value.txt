@@ -1,0 +1,10 @@
+wfr-types 1
+entry "generic_fn_value.wfr"
+module 0 path="generic_fn_value.wfr" source=0
+  type at 1:19 = T
+  type at 1:25 = T
+  type at 4:14 = i32
+  literal at 0:0 = i32
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic generic_fn_value.wfr:5:13

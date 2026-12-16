@@ -1,0 +1,15 @@
+wfr-types 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  type at 1:35 = []u8
+  type at 1:48 = []u8
+  type at 1:59 = i64
+  type at 2:36 = []u8
+  type at 2:50 = []u8
+  type at 2:61 = i64
+  type at 3:37 = []u8
+  type at 3:48 = i32
+  type at 4:37 = []u8
+  type at 4:48 = i64
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

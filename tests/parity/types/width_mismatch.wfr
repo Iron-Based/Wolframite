@@ -1,0 +1,6 @@
+fn main() {
+    let small: i32 = 1
+    let large: i64 = 2
+    let sum = small + large
+    let less = small < large
+}

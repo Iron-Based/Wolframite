@@ -1,0 +1,18 @@
+wfr-types 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  type at 1:17 = []u8
+  type at 3:13 = Person
+  type at 3:24 = []u8
+  literal at 3:40 = []u8
+  type at 0:0 = fn(Person) -> []u8
+  type at 4:49 = Person
+  type at 4:60 = []u8
+  literal at 5:12 = []u8
+  type at 7:16 = T
+  type at 7:22 = []u8
+  literal at 7:38 = []u8
+  type at 9:20 = Person
+  type at 9:31 = []u8
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

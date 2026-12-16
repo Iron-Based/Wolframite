@@ -1,0 +1,606 @@
+// Semantic types, checked u32 handles, literal inference, and canonical spelling.
+// All storage belongs to the ambient region. Persisted payloads use flat scalar
+// columns so function parameters and generic arguments share one representation.
+
+import ast
+import lib::list
+import lib::mem
+import lib::string_builder
+
+struct TypeIdx {
+    value: u32,
+}
+
+enum TypeKind {
+    VoidType,
+    BoolType,
+    IntType,
+    FloatType,
+    PointerType,
+    FunctionType,
+    StructType,
+    AppliedStructType,
+    EnumType,
+    AppliedEnumType,
+    AppliedFnType,
+    ArrayType,
+    SliceType,
+    GenericParamType,
+    TypeValueType,
+    InferredType,
+}
+
+enum FloatKind { F16, F32, F64 }
+enum LiteralKind { IntegerLiteral, FloatingLiteral }
+enum IntegerMismatch { MismatchNone, WidthMismatch, SignednessMismatch }
+enum TypeError { OutOfMemory, HandleOverflow, InvalidHandle }
+
+fn void_kind() -> TypeKind { return VoidType }
+fn bool_kind() -> TypeKind { return BoolType }
+fn int_kind() -> TypeKind { return IntType }
+fn float_kind() -> TypeKind { return FloatType }
+fn pointer_kind() -> TypeKind { return PointerType }
+fn function_kind() -> TypeKind { return FunctionType }
+fn struct_kind() -> TypeKind { return StructType }
+fn applied_struct_kind() -> TypeKind { return AppliedStructType }
+fn enum_kind() -> TypeKind { return EnumType }
+fn applied_enum_kind() -> TypeKind { return AppliedEnumType }
+fn applied_fn_kind() -> TypeKind { return AppliedFnType }
+fn array_kind() -> TypeKind { return ArrayType }
+fn slice_kind() -> TypeKind { return SliceType }
+fn generic_param_kind() -> TypeKind { return GenericParamType }
+fn type_value_kind() -> TypeKind { return TypeValueType }
+fn inferred_kind() -> TypeKind { return InferredType }
+fn f16_kind() -> FloatKind { return F16 }
+fn f32_kind() -> FloatKind { return F32 }
+fn f64_kind() -> FloatKind { return F64 }
+fn integer_literal_kind() -> LiteralKind { return IntegerLiteral }
+fn floating_literal_kind() -> LiteralKind { return FloatingLiteral }
+fn no_mismatch() -> IntegerMismatch { return MismatchNone }
+fn width_mismatch() -> IntegerMismatch { return WidthMismatch }
+fn signedness_mismatch() -> IntegerMismatch { return SignednessMismatch }
+
+struct SemType {
+    kind: u8,
+    signed: u8,
+    float_kind: u8,
+    mutable: u8,
+    has_size: u8,
+    bits: u16,
+    elem: u32,
+    return_type: u32,
+    decl: u32,
+    sig: u32,
+    generic_index: u32,
+    size: u64,
+    items_data: usize,
+    items_len: usize,
+    items_capacity: usize,
+    name_start: u32,
+    name_end: u32,
+    name_source: u32,
+}
+
+struct TypePool {
+    types_data: usize,
+    types_len: usize,
+    types_capacity: usize,
+}
+
+struct BuiltinTypes {
+    void_ty: u32,
+    bool_ty: u32,
+    i8_ty: u32,
+    i16_ty: u32,
+    i32_ty: u32,
+    i64_ty: u32,
+    u8_ty: u32,
+    u16_ty: u32,
+    u32_ty: u32,
+    u64_ty: u32,
+    usize_ty: u32,
+    isize_ty: u32,
+    f32_ty: u32,
+    f64_ty: u32,
+    string_ty: u32,
+    type_value_ty: u32,
+}
+
+struct SourceText {
+    source_id: u32,
+    text_data: usize,
+    text_len: usize,
+}
+
+fn source_text(source_id: u32, text: String) -> SourceText {
+    mut data: usize = 0
+    if text.len != 0 {
+        let descriptor = unsafe { (&text) as usize }
+        data = unsafe { (descriptor as &u64).* } as usize
+    }
+    return SourceText{ .source_id = source_id, .text_data = data, .text_len = text.len as usize }
+}
+
+fn none_type() -> TypeIdx {
+    return TypeIdx{ .value = 0 }
+}
+
+fn type_index(value: u32) -> TypeIdx {
+    return TypeIdx{ .value = value }
+}
+
+fn new_sem_type(kind: TypeKind) -> SemType {
+    return SemType{
+        .kind = kind as u8,
+        .signed = 0,
+        .float_kind = 0,
+        .mutable = 0,
+        .has_size = 0,
+        .bits = 0,
+        .elem = 0,
+        .return_type = 0,
+        .decl = 0,
+        .sig = 0,
+        .generic_index = 0,
+        .size = 0,
+        .items_data = 0,
+        .items_len = 0,
+        .items_capacity = 0,
+        .name_start = 0,
+        .name_end = 0,
+        .name_source = 0,
+    }
+}
+
+fn types_of(pool: &TypePool) -> list.List[SemType] {
+    return list.List[SemType]{ .data = pool.types_data, .len = pool.types_len, .capacity = pool.types_capacity }
+}
+
+fn set_types(pool: &mut TypePool, items: list.List[SemType]) {
+    pool.types_data = items.data
+    pool.types_len = items.len
+    pool.types_capacity = items.capacity
+}
+
+fn new() -> TypePool {
+    mut pool = TypePool{ .types_data = 0, .types_len = 0, .types_capacity = 0 }
+    mut initial = new_sem_type(VoidType)
+    mut initial_index = none_type()
+    let appended = { add(&mut pool, unsafe { (&initial) as usize }, &mut initial_index) }
+    match appended {
+        Ok(_) => {},
+        Err(_) => { unreachable },
+    }
+    return pool
+}
+
+fn count(pool: &TypePool) -> usize {
+    return pool.types_len
+}
+
+fn add(pool: &mut TypePool, item_addr: usize, out: &mut TypeIdx) -> Result[usize, TypeError] {
+    if pool.types_len > 4294967295 { return Err(HandleOverflow) }
+    mut items = types_of(&pool.*)
+    let appended = { list.append_raw[SemType](&mut items, item_addr) }
+    { set_types(pool, items) }
+    match appended {
+        Ok(index) => {
+            let i: usize = index
+            out.value = i as u32
+            return Ok(index)
+        },
+        Err(_) => {
+            out.value = 0
+            return Err(OutOfMemory)
+        },
+    }
+}
+
+fn checked_type_index(pool: &TypePool, value: u32, out: &mut TypeIdx) -> Result[usize, TypeError] {
+    if value == 0 || value as usize >= pool.types_len {
+        out.value = 0
+        return Err(InvalidHandle)
+    }
+    out.value = value
+    return Ok(value as usize)
+}
+
+fn read_type(pool: &TypePool, index: TypeIdx, out: &mut SemType) {
+    if index.value as usize >= pool.types_len { unreachable }
+    let items = types_of(&pool.*)
+    list.read_into(&items, index.value as usize, out)
+}
+
+fn add_simple(pool: &mut TypePool, kind: TypeKind) -> TypeIdx {
+    mut item = new_sem_type(kind)
+    mut index = none_type()
+    let appended = { add(pool, unsafe { (&item) as usize }, &mut index) }
+    match appended {
+        Ok(_) => { return index },
+        Err(_) => { unreachable },
+    }
+}
+
+fn add_int(pool: &mut TypePool, signed: bool, bits: u16) -> TypeIdx {
+    mut item = new_sem_type(IntType)
+    item.signed = if signed { 1 as u8 } else { 0 as u8 }
+    item.bits = bits
+    mut index = none_type()
+    let appended = { add(pool, unsafe { (&item) as usize }, &mut index) }
+    match appended {
+        Ok(_) => { return index },
+        Err(_) => { unreachable },
+    }
+}
+
+fn add_float(pool: &mut TypePool, kind: FloatKind) -> TypeIdx {
+    mut item = new_sem_type(FloatType)
+    item.float_kind = kind as u8
+    mut index = none_type()
+    let appended = { add(pool, unsafe { (&item) as usize }, &mut index) }
+    match appended {
+        Ok(_) => { return index },
+        Err(_) => { unreachable },
+    }
+}
+
+fn add_pointer(pool: &mut TypePool, elem: TypeIdx, mutable: bool) -> TypeIdx {
+    mut item = new_sem_type(PointerType)
+    item.elem = elem.value
+    item.mutable = if mutable { 1 as u8 } else { 0 as u8 }
+    mut index = none_type()
+    let appended = { add(pool, unsafe { (&item) as usize }, &mut index) }
+    match appended {
+        Ok(_) => { return index },
+        Err(_) => { unreachable },
+    }
+}
+
+fn add_with_items(pool: &mut TypePool, item_value: SemType, items: list.List[TypeIdx]) -> TypeIdx {
+    mut item = item_value
+    item.items_data = items.data
+    item.items_len = items.len
+    item.items_capacity = items.capacity
+    mut index = none_type()
+    let appended = { add(pool, unsafe { (&item) as usize }, &mut index) }
+    match appended {
+        Ok(_) => { return index },
+        Err(_) => { unreachable },
+    }
+}
+
+fn add_function(pool: &mut TypePool, params: list.List[TypeIdx], return_type: TypeIdx) -> TypeIdx {
+    mut item = new_sem_type(FunctionType)
+    item.return_type = return_type.value
+    return add_with_items(pool, item, params)
+}
+
+fn add_nominal(pool: &mut TypePool, decl: ast.NodeIdx, is_enum: bool) -> TypeIdx {
+    mut item = new_sem_type(if is_enum { EnumType } else { StructType })
+    item.decl = decl.value
+    mut index = none_type()
+    let appended = { add(pool, unsafe { (&item) as usize }, &mut index) }
+    match appended {
+        Ok(_) => { return index },
+        Err(_) => { unreachable },
+    }
+}
+
+fn add_applied(pool: &mut TypePool, decl: ast.NodeIdx, args: list.List[TypeIdx], kind: TypeKind) -> TypeIdx {
+    mut item = new_sem_type(kind)
+    item.decl = decl.value
+    return add_with_items(pool, item, args)
+}
+
+fn add_array(pool: &mut TypePool, elem: TypeIdx, size: u64, has_size: bool) -> TypeIdx {
+    mut item = new_sem_type(ArrayType)
+    item.elem = elem.value
+    item.size = size
+    item.has_size = if has_size { 1 as u8 } else { 0 as u8 }
+    mut index = none_type()
+    let appended = { add(pool, unsafe { (&item) as usize }, &mut index) }
+    match appended {
+        Ok(_) => { return index },
+        Err(_) => { unreachable },
+    }
+}
+
+fn add_slice(pool: &mut TypePool, elem: TypeIdx) -> TypeIdx {
+    mut item = new_sem_type(SliceType)
+    item.elem = elem.value
+    mut index = none_type()
+    let appended = { add(pool, unsafe { (&item) as usize }, &mut index) }
+    match appended {
+        Ok(_) => { return index },
+        Err(_) => { unreachable },
+    }
+}
+
+fn add_generic_param(pool: &mut TypePool, name: ast.StringRef, generic_index: u32) -> TypeIdx {
+    mut item = new_sem_type(GenericParamType)
+    item.name_start = name.start
+    item.name_end = name.end
+    item.name_source = name.source_id
+    item.generic_index = generic_index
+    mut index = none_type()
+    let appended = { add(pool, unsafe { (&item) as usize }, &mut index) }
+    match appended {
+        Ok(_) => { return index },
+        Err(_) => { unreachable },
+    }
+}
+
+fn init_builtins(pool: &mut TypePool) -> BuiltinTypes {
+    let u8_ty = add_int(pool, false, 8).value
+    return BuiltinTypes{
+        .void_ty = add_simple(pool, VoidType).value,
+        .bool_ty = add_simple(pool, BoolType).value,
+        .i8_ty = add_int(pool, true, 8).value,
+        .i16_ty = add_int(pool, true, 16).value,
+        .i32_ty = add_int(pool, true, 32).value,
+        .i64_ty = add_int(pool, true, 64).value,
+        .u8_ty = u8_ty,
+        .u16_ty = add_int(pool, false, 16).value,
+        .u32_ty = add_int(pool, false, 32).value,
+        .u64_ty = add_int(pool, false, 64).value,
+        .usize_ty = add_int(pool, false, 64).value,
+        .isize_ty = add_int(pool, true, 64).value,
+        .f32_ty = add_float(pool, F32).value,
+        .f64_ty = add_float(pool, F64).value,
+        .string_ty = add_slice(pool, type_index(u8_ty)).value,
+        .type_value_ty = add_simple(pool, TypeValueType).value,
+    }
+}
+
+fn infer_literal_type(pool: &TypePool, builtins: &BuiltinTypes, kind: LiteralKind, expected: TypeIdx) -> TypeIdx {
+    if expected.value != 0 {
+        mut sem = new_sem_type(VoidType)
+        { read_type(pool, expected, &mut sem) }
+        if ((kind as u8) == 0 && sem.kind == IntType as u8) || ((kind as u8) == 1 && sem.kind == FloatType as u8) {
+            return expected
+        }
+    }
+    if (kind as u8) == 0 { return type_index(builtins.i32_ty) }
+    return type_index(builtins.f64_ty)
+}
+
+fn integer_mismatch(pool: &TypePool, left: TypeIdx, right: TypeIdx) -> IntegerMismatch {
+    if left.value == right.value { return MismatchNone }
+    mut left_sem = new_sem_type(VoidType)
+    mut right_sem = new_sem_type(VoidType)
+    { read_type(pool, left, &mut left_sem) }
+    { read_type(pool, right, &mut right_sem) }
+    if left_sem.kind != IntType as u8 || right_sem.kind != IntType as u8 { return MismatchNone }
+    if left_sem.bits != right_sem.bits { return WidthMismatch }
+    if left_sem.signed != right_sem.signed { return SignednessMismatch }
+    return MismatchNone
+}
+
+fn binary_propagates_expected(op: ast.BinaryOp) -> bool {
+    return (op as u8) <= 8
+}
+
+fn type_items_equal(pool: &TypePool, a: SemType, b: SemType) -> bool {
+    if a.items_len != b.items_len { return false }
+    mut index: usize = 0
+    while index < a.items_len {
+        let left = list.read_at[TypeIdx](a.items_data, index)
+        let right = list.read_at[TypeIdx](b.items_data, index)
+        if !types_equal(pool, left, right) { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn types_equal(pool: &TypePool, a: TypeIdx, b: TypeIdx) -> bool {
+    if a.value == b.value { return true }
+    mut left = new_sem_type(VoidType)
+    mut right = new_sem_type(VoidType)
+    { read_type(pool, a, &mut left) }
+    { read_type(pool, b, &mut right) }
+    if left.kind == AppliedEnumType as u8 && right.kind == EnumType as u8 { return left.decl == right.decl }
+    if left.kind == EnumType as u8 && right.kind == AppliedEnumType as u8 { return left.decl == right.decl }
+    if left.kind == AppliedStructType as u8 && right.kind == StructType as u8 { return left.decl == right.decl }
+    if left.kind == StructType as u8 && right.kind == AppliedStructType as u8 { return left.decl == right.decl }
+    if left.kind != right.kind { return false }
+    if left.kind == VoidType as u8 || left.kind == BoolType as u8 || left.kind == InferredType as u8 || left.kind == TypeValueType as u8 { return true }
+    if left.kind == IntType as u8 { return left.signed == right.signed && left.bits == right.bits }
+    if left.kind == FloatType as u8 { return left.float_kind == right.float_kind }
+    if left.kind == PointerType as u8 {
+        return left.mutable == right.mutable && types_equal(pool, type_index(left.elem), type_index(right.elem))
+    }
+    if left.kind == FunctionType as u8 {
+        return types_equal(pool, type_index(left.return_type), type_index(right.return_type)) && type_items_equal(pool, left, right)
+    }
+    if left.kind == StructType as u8 || left.kind == EnumType as u8 { return left.decl == right.decl }
+    if left.kind == AppliedStructType as u8 || left.kind == AppliedEnumType as u8 {
+        return left.decl == right.decl && type_items_equal(pool, left, right)
+    }
+    if left.kind == AppliedFnType as u8 {
+        return left.decl == right.decl && left.sig == right.sig && type_items_equal(pool, left, right)
+    }
+    if left.kind == ArrayType as u8 {
+        return left.has_size == right.has_size && left.size == right.size && types_equal(pool, type_index(left.elem), type_index(right.elem))
+    }
+    if left.kind == SliceType as u8 { return types_equal(pool, type_index(left.elem), type_index(right.elem)) }
+    if left.kind == GenericParamType as u8 { return left.generic_index == right.generic_index }
+    return false
+}
+
+fn append_text(out: &mut list.List[u8], value: String) -> bool {
+    let result = { string_builder.append(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_byte(out: &mut list.List[u8], value: u8) -> bool {
+    let result = { string_builder.append_byte(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_number(out: &mut list.List[u8], value: u64) -> bool {
+    let result = { string_builder.append_u64(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn source_for(sources: &list.List[SourceText], source_id: u32) -> String {
+    mut index: usize = 0
+    while index < sources.len {
+        let source = list.read_at[SourceText](sources.data, index)
+        if source.source_id == source_id { return mem.raw_slice[u8](source.text_data, source.text_len) }
+        index += 1 as usize
+    }
+    return ""
+}
+
+fn write_decl_name(nodes: &list.List[ast.Node], sources: &list.List[SourceText], decl: ast.NodeIdx, out: &mut list.List[u8]) -> bool {
+    if decl.value == 0 || decl.value as usize >= nodes.len { return append_text(out, "<anonymous>") }
+    mut node = ast.new_node(ast.null_literal_kind())
+    { ast.read_node(nodes, decl, &mut node) }
+    let kind = ast.kind_of(&node) as u8
+    if kind == ast.fn_decl_kind() as u8 || kind == ast.struct_decl_kind() as u8 || kind == ast.enum_decl_kind() as u8 || kind == ast.let_stmt_kind() as u8 || kind == ast.param_kind() as u8 || kind == ast.field_kind() as u8 || kind == ast.identifier_kind() as u8 {
+        let reference = ast.ref0_of(&node)
+        let text = ast.source_slice(reference, source_for(sources, reference.source_id))
+        return append_text(out, text)
+    }
+    return append_text(out, "<anonymous>")
+}
+
+fn write_canonical(pool: &TypePool, index: TypeIdx, nodes: &list.List[ast.Node], sources: &list.List[SourceText], out: &mut list.List[u8]) -> bool {
+    if index.value == 0 { return append_text(out, "none") }
+    mut item = new_sem_type(VoidType)
+    { read_type(pool, index, &mut item) }
+    if item.kind == VoidType as u8 { return append_text(out, "void") }
+    if item.kind == BoolType as u8 { return append_text(out, "bool") }
+    if item.kind == IntType as u8 {
+        if !append_text(out, if item.signed != 0 { "i" } else { "u" }) { return false }
+        return append_number(out, item.bits as u64)
+    }
+    if item.kind == FloatType as u8 {
+        return append_text(out, if item.float_kind == F16 as u8 { "f16" } else if item.float_kind == F32 as u8 { "f32" } else { "f64" })
+    }
+    if item.kind == PointerType as u8 {
+        if !append_text(out, if item.mutable != 0 { "&mut " } else { "&" }) { return false }
+        return write_canonical(pool, type_index(item.elem), nodes, sources, out)
+    }
+    if item.kind == FunctionType as u8 {
+        if !append_text(out, "fn(") { return false }
+        mut param_index: usize = 0
+        while param_index < item.items_len {
+            if param_index != 0 && !append_text(out, ", ") { return false }
+            let param = list.read_at[TypeIdx](item.items_data, param_index)
+            if !write_canonical(pool, param, nodes, sources, out) { return false }
+            param_index += 1 as usize
+        }
+        if !append_text(out, ") -> ") { return false }
+        return write_canonical(pool, type_index(item.return_type), nodes, sources, out)
+    }
+    if item.kind == StructType as u8 || item.kind == EnumType as u8 {
+        return write_decl_name(nodes, sources, ast.index(item.decl), out)
+    }
+    if item.kind == AppliedStructType as u8 || item.kind == AppliedEnumType as u8 || item.kind == AppliedFnType as u8 {
+        if !write_decl_name(nodes, sources, ast.index(item.decl), out) { return false }
+        if !append_byte(out, '[') { return false }
+        mut arg_index: usize = 0
+        while arg_index < item.items_len {
+            if arg_index != 0 && !append_text(out, ", ") { return false }
+            let arg = list.read_at[TypeIdx](item.items_data, arg_index)
+            if !write_canonical(pool, arg, nodes, sources, out) { return false }
+            arg_index += 1 as usize
+        }
+        return append_byte(out, ']')
+    }
+    if item.kind == ArrayType as u8 {
+        if item.has_size != 0 {
+            if !append_byte(out, '[') { return false }
+            if !append_number(out, item.size) { return false }
+            if !append_byte(out, ']') { return false }
+        } else if !append_text(out, "[?]") { return false }
+        return write_canonical(pool, type_index(item.elem), nodes, sources, out)
+    }
+    if item.kind == SliceType as u8 {
+        if !append_text(out, "[]") { return false }
+        return write_canonical(pool, type_index(item.elem), nodes, sources, out)
+    }
+    if item.kind == GenericParamType as u8 {
+        let reference = ast.string_ref(item.name_start, item.name_end, item.name_source)
+        return append_text(out, ast.source_slice(reference, source_for(sources, reference.source_id)))
+    }
+    if item.kind == TypeValueType as u8 { return append_text(out, "type") }
+    return append_text(out, "inferred")
+}
+
+test "type pool lifecycle and checked handles" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut pool = new()
+        { assert(count(&pool) == 1) }
+        let i32_ty = { add_int(&mut pool, true, 32) }
+        let f64_ty = { add_float(&mut pool, F64) }
+        let bool_ty = { add_simple(&mut pool, BoolType) }
+        { assert(count(&pool) == 4) }
+        mut stored = new_sem_type(VoidType)
+        { read_type(&pool, i32_ty, &mut stored) }
+        assert(stored.kind == IntType as u8 && stored.signed != 0 && stored.bits == 32)
+        mut checked = none_type()
+        let valid = { checked_type_index(&pool, i32_ty.value, &mut checked) }
+        assert(match valid { Ok(index) => index == 1, Err(_) => false })
+        let invalid = { checked_type_index(&pool, 99, &mut checked) }
+        assert(match invalid { Ok(_) => false, Err(_) => true })
+        assert(f64_ty.value == 2 && bool_ty.value == 3)
+    }
+    assert(mem.allocation_count() == baseline)
+}
+
+test "literal inference and strict integer mismatches" {
+    region work {
+        mut pool = new()
+        let builtins = { init_builtins(&mut pool) }
+        { assert(count(&pool) == 17) }
+        { assert(infer_literal_type(&pool, &builtins, IntegerLiteral, none_type()).value == builtins.i32_ty) }
+        { assert(infer_literal_type(&pool, &builtins, FloatingLiteral, none_type()).value == builtins.f64_ty) }
+        { assert(infer_literal_type(&pool, &builtins, IntegerLiteral, type_index(builtins.u16_ty)).value == builtins.u16_ty) }
+        { assert(infer_literal_type(&pool, &builtins, FloatingLiteral, type_index(builtins.f32_ty)).value == builtins.f32_ty) }
+        { assert(infer_literal_type(&pool, &builtins, IntegerLiteral, type_index(builtins.f64_ty)).value == builtins.i32_ty) }
+        { assert((integer_mismatch(&pool, type_index(builtins.i32_ty), type_index(builtins.i64_ty)) as u8) == 1) }
+        { assert((integer_mismatch(&pool, type_index(builtins.i32_ty), type_index(builtins.u32_ty)) as u8) == 2) }
+        { assert((integer_mismatch(&pool, type_index(builtins.i32_ty), type_index(builtins.i32_ty)) as u8) == 0) }
+        { assert((integer_mismatch(&pool, type_index(builtins.i32_ty), type_index(builtins.f32_ty)) as u8) == 0) }
+    }
+}
+
+test "canonical spelling and structural equality retain nested types" {
+    region work {
+        mut nodes = list.new[ast.Node]()
+        { let _ = ast.init(&mut nodes) }
+        mut sources = list.new[SourceText]()
+        { let _ = list.append(&mut sources, source_text(0, "Pair")) }
+        mut decl_node = ast.new_node(ast.struct_decl_kind())
+        { ast.ref_to_node(&mut decl_node, 0, ast.string_ref(0, 4, 0)) }
+        mut pair_decl = ast.none()
+        { let _ = ast.append_node(&mut nodes, unsafe { (&decl_node) as usize }, &mut pair_decl) }
+
+        mut pool = new()
+        let builtins = { init_builtins(&mut pool) }
+        let pair_ty = { add_nominal(&mut pool, pair_decl, false) }
+        mut args = list.new[TypeIdx]()
+        { let _ = list.append(&mut args, type_index(builtins.i32_ty)) }
+        { let _ = list.append(&mut args, type_index(builtins.f64_ty)) }
+        let applied_ty = { add_applied(&mut pool, pair_decl, args, AppliedStructType) }
+        let array_ty = { add_array(&mut pool, type_index(builtins.i16_ty), 3, true) }
+        mut params = list.new[TypeIdx]()
+        { let _ = list.append(&mut params, applied_ty) }
+        { let _ = list.append(&mut params, array_ty) }
+        let fn_ty = { add_function(&mut pool, params, type_index(builtins.string_ty)) }
+        let pointer_ty = { add_pointer(&mut pool, fn_ty, true) }
+        { assert(types_equal(&pool, pair_ty, applied_ty)) }
+
+        mut out = string_builder.new()
+        { assert(write_canonical(&pool, pair_ty, &nodes, &sources, &mut out)) }
+        { let _ = string_builder.append_byte(&mut out, '\n') }
+        { assert(write_canonical(&pool, pointer_ty, &nodes, &sources, &mut out)) }
+        { let _ = string_builder.append_byte(&mut out, '\n') }
+        { assert(write_canonical(&pool, type_index(builtins.string_ty), &nodes, &sources, &mut out)) }
+        let text = mem.raw_slice[u8](out.data, out.len)
+        assert(string_eq(text, "Pair\n&mut fn(Pair[i32, f64], [3]i16) -> []u8\n[]u8"))
+    }
+}

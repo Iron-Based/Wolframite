@@ -1,0 +1,33 @@
+wfr-types 1
+entry "type_model.wfr"
+module 0 path="type_model.wfr" source=0
+  type at 2:5 = A
+  type at 3:5 = B
+  type at 7:10 = T
+  type at 11:23 = A
+  type at 11:34 = &B
+  type at 0:0 = fn(A, &B) -> A
+  type at 11:66 = A
+  type at 15:14 = i32
+  type at 16:17 = u64
+  literal at 0:0 = u64
+  type at 17:21 = u64
+  literal at 0:0 = u64
+  literal at 0:0 = u64
+  literal at 0:0 = u64
+  type at 18:17 = i16
+  literal at 0:0 = i16
+  type at 19:20 = [3]u16
+  literal at 0:0 = u16
+  literal at 0:0 = u16
+  literal at 0:0 = u16
+  type at 0:0 = Pair[i32, u64]
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 21:16 = Maybe[i32]
+  literal at 0:0 = i32
+  type at 22:17 = []u8
+  literal at 22:22 = []u8
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -9,6 +9,7 @@ const builtin = @import("builtin");
 const compiler = @import("compiler");
 const Tungsten = @import("Tungsten");
 const link_mod = @import("ore/link.zig");
+const type_parity = @import("type_parity.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -158,6 +159,9 @@ fn runMain(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     if (args.len > 0 and std.mem.eql(u8, args[0], "resolution")) {
         return runResolutionCommand(gpa, io, args[1..]);
     }
+    if (args.len > 0 and std.mem.eql(u8, args[0], "types")) {
+        return runTypesCommand(gpa, io, args[1..]);
+    }
 
     var options: Options = .{ .target = hostTarget() };
     var i: usize = 0;
@@ -230,6 +234,15 @@ fn produceResolutionDump(gpa: Allocator, io: Io, source_path: []const u8) ![]con
     var graph = module_graph_mod.ModuleGraph.init(gpa, &diagnostics);
     try graph.load(io, directory, entry_path);
     return writeResolutionDump(gpa, &graph, &diagnostics, entry_path);
+}
+
+fn runTypesCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
+    if (args.len != 2) return usageError(io, "types requires a source path and output file");
+    const first = try type_parity.produce(gpa, io, args[0]);
+    const second = try type_parity.produce(gpa, io, args[0]);
+    try expectEqualBytes(first, second, error.TypeDumpNotDeterministic);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[1], .data = first });
+    return 0;
 }
 
 fn runSnapshotCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
@@ -1064,6 +1077,8 @@ fn printHelp(io: Io) void {
         \\Usage:
         \\  zig build parity [-- --update] [--compiler <path|seed>] [--target <triple>] [--only <filter>]
         \\  zig build parity -- module-graph <source> <output-file>
+        \\  zig build parity -- resolution <source> <output-file>
+        \\  zig build parity -- types <source> <output-file>
         \\  <compiler> snapshot <source> <output-dir> [--target <triple>] [--run|--no-run]
         \\                  [--stdin <path>] [--expect accept|reject]
         \\

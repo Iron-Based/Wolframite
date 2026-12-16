@@ -1,0 +1,12 @@
+wfr-types 1
+entry "duplicate_extern.wfr"
+module 0 path="duplicate_extern.wfr" source=0
+  type at 1:31 = []u8
+  type at 1:42 = i64
+  type at 2:31 = []u8
+  type at 2:42 = i64
+  type at 3:14 = i32
+  literal at 0:0 = i32
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic duplicate_extern.wfr:2:11

@@ -1,0 +1,33 @@
+wfr-types 1
+entry "prelude_binder_collisions.wfr"
+module 0 path="prelude_binder_collisions.wfr" source=0
+  type at 1:17 = i32
+  type at 1:25 = i32
+  type at 2:22 = T
+  type at 2:28 = i32
+  literal at 0:0 = i32
+  type at 3:15 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 7:14 = i32
+  literal at 8:17 = []u8
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 12:17 = i32
+  literal at 0:0 = i32
+  type at 16:19 = Option[i32]
+  type at 16:35 = i32
+  literal at 0:0 = i32
+diagnostics
+rejected errors=10 warnings=0 notes=0 infos=0
+error semantic prelude_binder_collisions.wfr:1:10
+error semantic prelude_binder_collisions.wfr:1:38
+error semantic prelude_binder_collisions.wfr:2:15
+error semantic prelude_binder_collisions.wfr:4:9
+error semantic prelude_binder_collisions.wfr:9:9
+error semantic prelude_binder_collisions.wfr:13:14
+error semantic prelude_binder_collisions.wfr:13:26
+error semantic prelude_binder_collisions.wfr:18:14
+error semantic prelude_binder_collisions.wfr:18:14
+error semantic prelude_binder_collisions.wfr:18:24

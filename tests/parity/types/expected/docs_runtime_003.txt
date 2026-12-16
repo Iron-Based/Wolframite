@@ -1,0 +1,13 @@
+wfr-types 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  type at 1:36 = &mut u8
+  type at 1:46 = &u8
+  type at 1:55 = u64
+  type at 1:65 = i64
+  type at 2:36 = &mut u8
+  type at 2:47 = u8
+  type at 2:56 = u64
+  type at 2:66 = i64
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

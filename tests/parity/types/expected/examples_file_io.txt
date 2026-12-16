@@ -1,0 +1,54 @@
+wfr-types 1
+entry "file_io.wfr"
+module 0 path="file_io.wfr" source=0
+  type at 11:31 = u64
+  type at 11:41 = u64
+  type at 12:33 = u64
+  type at 13:35 = []u8
+  type at 13:48 = []u8
+  type at 13:59 = i64
+  type at 14:36 = []u8
+  type at 14:50 = []u8
+  type at 14:61 = i64
+  type at 15:37 = []u8
+  type at 15:48 = i32
+  type at 16:37 = []u8
+  type at 16:48 = i64
+  type at 18:14 = i32
+  literal at 19:16 = []u8
+  literal at 20:19 = []u8
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 33:14 = u64
+  literal at 0:0 = u64
+  literal at 0:0 = u64
+  literal at 0:0 = i32
+  literal at 0:0 = u64
+  literal at 0:0 = u64
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 51:12 = u64
+  literal at 0:0 = u64
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = u64
+  literal at 0:0 = i64
+  literal at 0:0 = i32
+  literal at 70:19 = []u8
+  literal at 0:0 = i64
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i64
+  literal at 0:0 = i32
+  literal at 0:0 = i64
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 90:11 = []u8
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

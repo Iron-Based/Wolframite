@@ -1,0 +1,24 @@
+struct Pair[A, B] {
+    first: A,
+    second: B,
+}
+
+enum Maybe[T] {
+    Just(T),
+    Nothing,
+}
+
+fn apply[A, B](value: A, other: &B, callback: fn(A, &B) -> A) -> A {
+    return callback(value, other)
+}
+
+fn main() -> i32 {
+    let direct: u64 = 42
+    let expression: u64 = 1 + 2 * 3
+    let nested: i16 = (-4)
+    let values: [3]u16 = [1, 2, 3]
+    let pair: Pair[i32, u64] = Pair[i32, u64]{ .first = 1, .second = 2 }
+    let maybe: Maybe[i32] = Just(7)
+    let text: []u8 = "abc"
+    return values[0] as i32
+}

@@ -1,0 +1,15 @@
+wfr-types 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  type at 1:15 = f64
+  type at 1:23 = f64
+  type at 3:12 = Vec2
+  type at 3:22 = Vec2
+  type at 3:31 = Vec2
+  type at 4:11 = Vec2
+  type at 4:20 = f64
+  type at 5:14 = Vec2
+  literal at 0:0 = f64
+  literal at 0:0 = f64
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

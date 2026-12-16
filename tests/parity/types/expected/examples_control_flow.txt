@@ -1,0 +1,56 @@
+wfr-types 1
+entry "control_flow.wfr"
+module 0 path="control_flow.wfr" source=0
+  type at 1:16 = i32
+  type at 1:24 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 11:17 = i32
+  type at 11:25 = i32
+  type at 12:16 = i32
+  literal at 0:0 = i32
+  type at 13:12 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 21:23 = i32
+  type at 22:12 = i32
+  literal at 0:0 = i32
+  type at 23:16 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 35:24 = i32
+  type at 36:16 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 45:24 = i32
+  type at 46:16 = i32
+  literal at 0:0 = i32
+  type at 47:12 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 60:14 = i32
+  type at 61:17 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -1,0 +1,12 @@
+wfr-types 1
+entry "extern_fn_value.wfr"
+module 0 path="extern_fn_value.wfr" source=0
+  type at 1:31 = []u8
+  type at 1:42 = i64
+  type at 2:14 = i32
+  literal at 4:14 = []u8
+  mismatch width at 4:12 left=i32 right=i64
+diagnostics
+rejected errors=2 warnings=0 notes=0 infos=0
+error semantic extern_fn_value.wfr:3:13
+error semantic extern_fn_value.wfr:4:12

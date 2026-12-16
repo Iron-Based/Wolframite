@@ -1,0 +1,21 @@
+wfr-types 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  type at 5:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+module 1 path="math.wfr" source=1
+  type at 1:15 = i32
+  type at 1:23 = i32
+  literal at 0:0 = i32
+module 2 path="os/path.wfr" source=2
+  type at 1:21 = i32
+  type at 1:29 = i32
+  literal at 0:0 = i32
+module 3 path="util/helpers.wfr" source=3
+  type at 1:21 = i32
+  type at 1:29 = i32
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

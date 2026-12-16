@@ -1,0 +1,38 @@
+wfr-types 1
+entry "unsafe.wfr"
+module 0 path="unsafe.wfr" source=0
+  type at 7:22 = &mut i32
+  type at 7:34 = i32
+  type at 7:45 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 17:19 = &i32
+  type at 17:31 = i32
+  type at 17:39 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 27:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 52:11 = []u8
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

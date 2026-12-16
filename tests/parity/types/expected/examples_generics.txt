@@ -1,0 +1,14 @@
+wfr-types 1
+entry "generics.wfr"
+module 0 path="generics.wfr" source=0
+  type at 2:5 = A
+  type at 3:5 = B
+  type at 0:0 = Pair[A, B]
+  type at 6:34 = A
+  type at 0:0 = Pair[A, B]
+  type at 0:0 = Pair[B, A]
+  type at 14:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

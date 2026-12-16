@@ -1,0 +1,14 @@
+wfr-types 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  type at 1:13 = i32
+  type at 1:21 = i32
+  type at 2:12 = i32
+  type at 2:21 = i32
+  type at 2:29 = i32
+  type at 4:21 = i32
+  type at 4:30 = i32
+  type at 4:39 = i32
+  type at 4:47 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

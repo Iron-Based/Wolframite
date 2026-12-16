@@ -1,0 +1,44 @@
+wfr-types 1
+entry "runtime.wfr"
+module 0 path="runtime.wfr" source=0
+  type at 1:31 = u64
+  type at 1:41 = u64
+  type at 2:33 = u64
+  type at 3:36 = &mut u8
+  type at 3:46 = &u8
+  type at 3:55 = u64
+  type at 3:65 = i64
+  type at 4:36 = &mut u8
+  type at 4:47 = u8
+  type at 4:56 = u64
+  type at 4:66 = i64
+  type at 5:29 = i64
+  type at 5:40 = &u8
+  type at 5:49 = u64
+  type at 5:59 = i64
+  type at 6:28 = i64
+  type at 6:43 = &mut u8
+  type at 6:52 = u64
+  type at 6:62 = i64
+  type at 7:30 = i32
+  type at 9:14 = i32
+  type at 10:14 = u64
+  literal at 0:0 = u64
+  literal at 0:0 = u64
+  literal at 0:0 = u64
+  literal at 0:0 = i32
+  literal at 0:0 = u64
+  literal at 0:0 = i32
+  literal at 0:0 = u64
+  literal at 0:0 = i32
+  literal at 0:0 = u64
+  literal at 0:0 = i32
+  literal at 0:0 = i64
+  literal at 0:0 = u64
+  literal at 0:0 = i64
+  literal at 0:0 = i32
+  literal at 0:0 = i64
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

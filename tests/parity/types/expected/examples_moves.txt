@@ -1,0 +1,18 @@
+wfr-types 1
+entry "moves.wfr"
+module 0 path="moves.wfr" source=0
+  type at 2:5 = i32
+  type at 3:5 = &mut i32
+  type at 6:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 22:11 = []u8
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

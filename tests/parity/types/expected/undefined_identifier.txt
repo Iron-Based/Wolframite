@@ -1,0 +1,7 @@
+wfr-types 1
+entry "undefined_identifier.wfr"
+module 0 path="undefined_identifier.wfr" source=0
+  type at 1:14 = i32
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic undefined_identifier.wfr:2:12

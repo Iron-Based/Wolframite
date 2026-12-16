@@ -1,0 +1,51 @@
+wfr-types 1
+entry "slices.wfr"
+module 0 path="slices.wfr" source=0
+  type at 1:23 = []T
+  type at 1:29 = T
+  literal at 0:0 = i32
+  type at 5:18 = []i32
+  type at 5:26 = i32
+  literal at 0:0 = i32
+  type at 13:21 = []i32
+  type at 13:31 = []i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 17:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 19:16 = []i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 49:16 = []u8
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 50:36 = u8
+  literal at 0:0 = i32
+  literal at 54:11 = []u8
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

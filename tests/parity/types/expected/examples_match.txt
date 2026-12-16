@@ -1,0 +1,18 @@
+wfr-types 1
+entry "match.wfr"
+module 0 path="match.wfr" source=0
+  type at 0:0 = Result[i32, []u8]
+  type at 1:40 = i32
+  literal at 0:0 = i32
+  type at 8:16 = i32
+  type at 8:24 = []u8
+  literal at 0:0 = i32
+  literal at 10:14 = []u8
+  literal at 0:0 = i32
+  literal at 11:14 = []u8
+  literal at 12:14 = []u8
+  type at 16:14 = i32
+  literal at 0:0 = i32
+  literal at 18:18 = []u8
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

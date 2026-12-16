@@ -1,0 +1,12 @@
+wfr-types 1
+entry "main.wfr"
+module 0 path="main.wfr" source=0
+  type at 1:14 = i32
+  type at 3:34 = &mut &mut i32
+  type at 3:46 = i32
+  type at 5:19 = Box
+  type at 5:32 = &mut i32
+  type at 5:43 = []u8
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

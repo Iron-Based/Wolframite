@@ -1,0 +1,9 @@
+wfr-types 1
+entry "prelude_function_collision.wfr"
+module 0 path="prelude_function_collision.wfr" source=0
+  type at 1:13 = []u8
+  type at 4:14 = i32
+  literal at 0:0 = i32
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic prelude_function_collision.wfr:1:4

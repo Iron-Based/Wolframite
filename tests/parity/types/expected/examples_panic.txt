@@ -1,0 +1,8 @@
+wfr-types 1
+entry "panic.wfr"
+module 0 path="panic.wfr" source=0
+  type at 1:14 = i32
+  literal at 2:11 = []u8
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

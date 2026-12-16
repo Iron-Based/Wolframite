@@ -79,7 +79,7 @@ map. Rows marked *seed-only* stay in Zig by decision.
 | `parser/parser.zig`, `parser/decls.zig`, `parser/types.zig`, `parser/stmts.zig`, `parser/exprs.zig` | `parser.wfr` + `parser_core.wfr`, `parser_decls.wfr`, `parser_types.wfr`, `parser_stmts.wfr`, `parser_exprs.wfr` | one recursive-descent driver; precedence table in exactly one place; one recovery policy (sync-token sets) |
 | `semantic/module_graph.zig` | `module_graph.wfr` | import graph, load order, one-load-per-normalized-path |
 | `semantic/resolve.zig`, `semantic/scope.zig` | `resolve.wfr`, `scope.wfr` | decl resolution, shadowing, compiler-implicit `Option`/`Result` |
-| `semantic/types.zig` | `types.wfr` | type representation; u32-index newtype handles |
+| `semantic/types.zig` | `types.wfr`, `type_inference.wfr` | structural type representation; checked u32 handles; literal and strict-width inference; canonical type dumps |
 | `semantic/typecheck.zig` | `check_expr.wfr`, `check_calls.wfr`, `check_match.wfr`, `check_casts.wfr` | four independent passes over a shared checker context |
 | `semantic/generics.zig` | `generics.wfr` | constraints, instance cache |
 | `semantic/definite_init.zig` | `definite_init.wfr` | flow analysis |
@@ -428,6 +428,38 @@ names and runtime symbols are reserved at every declaration and binding site;
 import aliases expose only the target module's root scope. The manifest run
 also verifies that its ambient region releases all allocations.
 
+The structural type and literal-inference checks are run from the repository
+root:
+
+```text
+zig build parity
+zig build ore -- test compiler/wfr/type_parity.wfr
+zig build ore -- test compiler/wfr/type_diagnostic_parity.wfr
+```
+
+`compiler/wfr/type_parity.manifest` selects **112** entries: the same 108
+ordinary example, negative, bootstrap, resolver-focused, and documentation
+entries as the resolver corpus, plus four focused type fixtures. Every
+`wfr-types 1` record matches the seed byte-for-byte on two independent loads,
+and the manifest run verifies ambient-region release. Records contain canonical
+structural spellings for declaration types, literal types after expected-type
+propagation, strict integer width/signedness mismatch records, and diagnostic
+acceptance, counts, and locations. The focused fixtures cover named, applied
+generic, function, reference, array, slice, and generic-parameter types;
+literal-only expressions and typed siblings; explicit casts; and the exact
+`integer widths differ, use \`as\`` / `integer signedness differs, use \`as\``
+messages.
+
+The seed producer writes one deterministic record with
+`zig build parity -- types <source> <output-file>`. The dump is deliberately
+not a full typechecker: call/ABI rules, match exhaustiveness, the cast legality
+matrix, monomorphization, comptime evaluation, and memory-safety checks remain
+in their dedicated semantic passes. Types that require those rules are emitted
+as `inferred`; no guessed diagnostics are added. Type-pool storage and source
+records use flat region-owned descriptors, nominal identity comes from resolver
+bindings, and canonical spellings retain nested parameters, arguments,
+elements, mutability, and return types rather than diagnostic abbreviations.
+
 ### 4.2 Explicit baseline divergences
 
 The following current behaviors are recorded, not hidden by the green harness:
@@ -619,3 +651,16 @@ collisions at every binder kind, composition-name reservations, duplicate
 fields/variants/parameters/externs, and missing module members. These records
 check binding sites and resolver-stage diagnostics; they do not include later
 typechecking or lowering artifacts.
+
+### 5.11 Structural type and inference inputs
+
+`compiler/wfr/type_parity.manifest` maps each entry to a seed-generated
+`wfr-types 1` record under `tests/parity/types/expected/`. Its 108 ordinary
+entries mirror the resolver manifest so module graphs, negative inputs, and all
+documentation fences exercise the same resolved ASTs. The four additional
+entries under `tests/parity/types/` are `type_model.wfr` (every structural type
+family and expected-literal propagation), `width_mismatch.wfr` (binary and
+comparison width errors), `signedness_mismatch.wfr` (equal-width signedness),
+and `explicit_casts.wfr` (explicit conversions without implicit-width errors).
+These records check structural types and literal/integer inference only; they
+do not claim full expression-typechecking or lowering parity.

@@ -1,0 +1,17 @@
+wfr-types 1
+entry "structs.wfr"
+module 0 path="structs.wfr" source=0
+  type at 2:5 = i32
+  type at 3:5 = i32
+  type at 6:11 = Vec2
+  type at 6:20 = Vec2
+  type at 6:29 = Vec2
+  type at 10:18 = Vec2
+  type at 10:27 = i32
+  type at 14:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

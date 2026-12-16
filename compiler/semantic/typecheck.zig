@@ -176,24 +176,7 @@ pub const ModuleContext = struct {
     node: NodeIdx,
 };
 
-const BuiltinTypes = struct {
-    void_ty: TypeIdx,
-    bool_ty: TypeIdx,
-    i8_ty: TypeIdx,
-    i16_ty: TypeIdx,
-    i32_ty: TypeIdx,
-    i64_ty: TypeIdx,
-    u8_ty: TypeIdx,
-    u16_ty: TypeIdx,
-    u32_ty: TypeIdx,
-    u64_ty: TypeIdx,
-    usize_ty: TypeIdx,
-    isize_ty: TypeIdx,
-    f32_ty: TypeIdx,
-    f64_ty: TypeIdx,
-    string_ty: TypeIdx,
-    type_value_ty: TypeIdx,
-};
+const BuiltinTypes = types_mod.BuiltinTypes;
 
 /// Semantic state shared by every checker in a module graph. Declaration nodes
 /// are globally unique in the shared AST arena, so node types, type
@@ -434,25 +417,7 @@ pub const TypeChecker = struct {
             break :blk owned;
         };
         const builtins = state.builtins orelse blk: {
-            const u8_ty = type_pool.add(.{ .int = .{ .signed = false, .bits = 8 } }) catch @panic("OOM");
-            const created = BuiltinTypes{
-                .void_ty = type_pool.add(.void) catch @panic("OOM"),
-                .bool_ty = type_pool.add(.bool_type) catch @panic("OOM"),
-                .i8_ty = type_pool.add(.{ .int = .{ .signed = true, .bits = 8 } }) catch @panic("OOM"),
-                .i16_ty = type_pool.add(.{ .int = .{ .signed = true, .bits = 16 } }) catch @panic("OOM"),
-                .i32_ty = type_pool.add(.{ .int = .{ .signed = true, .bits = 32 } }) catch @panic("OOM"),
-                .i64_ty = type_pool.add(.{ .int = .{ .signed = true, .bits = 64 } }) catch @panic("OOM"),
-                .u8_ty = u8_ty,
-                .u16_ty = type_pool.add(.{ .int = .{ .signed = false, .bits = 16 } }) catch @panic("OOM"),
-                .u32_ty = type_pool.add(.{ .int = .{ .signed = false, .bits = 32 } }) catch @panic("OOM"),
-                .u64_ty = type_pool.add(.{ .int = .{ .signed = false, .bits = 64 } }) catch @panic("OOM"),
-                .usize_ty = type_pool.add(.{ .int = .{ .signed = false, .bits = 64 } }) catch @panic("OOM"),
-                .isize_ty = type_pool.add(.{ .int = .{ .signed = true, .bits = 64 } }) catch @panic("OOM"),
-                .f32_ty = type_pool.add(.{ .float = .f32 }) catch @panic("OOM"),
-                .f64_ty = type_pool.add(.{ .float = .f64 }) catch @panic("OOM"),
-                .string_ty = type_pool.add(.{ .slice = u8_ty }) catch @panic("OOM"),
-                .type_value_ty = type_pool.add(.type_value) catch @panic("OOM"),
-            };
+            const created = types_mod.initBuiltins(type_pool) catch @panic("OOM");
             state.builtins = created;
             break :blk created;
         };
@@ -3392,19 +3357,20 @@ pub const TypeChecker = struct {
         right_ty: TypeIdx,
         comptime fallback_fmt: []const u8,
     ) void {
-        const left_sem = self.type_pool.get(left_ty);
-        const right_sem = self.type_pool.get(right_ty);
-        if (left_sem == .int and right_sem == .int) {
-            if (left_sem.int.bits != right_sem.int.bits) {
+        switch (types_mod.integerMismatch(self.type_pool, left_ty, right_ty)) {
+            .width => {
                 self.errorAt(expr_idx, "integer widths differ, use `as` to convert explicitly ('{s}' and '{s}')", .{
                     self.typeName(left_ty), self.typeName(right_ty),
                 });
-            } else {
+                return;
+            },
+            .signedness => {
                 self.errorAt(expr_idx, "integer signedness differs, use `as` to convert explicitly ('{s}' and '{s}')", .{
                     self.typeName(left_ty), self.typeName(right_ty),
                 });
-            }
-            return;
+                return;
+            },
+            .none => {},
         }
         self.errorAt(expr_idx, fallback_fmt, .{ self.typeName(left_ty), self.typeName(right_ty) });
     }
@@ -6172,20 +6138,7 @@ fn enumPayloadSlots(arena: *const AstArena, decl_idx: NodeIdx) u64 {
 
 /// Numeric operators whose operands and result share one expected type.
 fn binaryPropagatesExpected(op: BinaryOp) bool {
-    return switch (op) {
-        .add,
-        .sub,
-        .mul,
-        .div,
-        .mod,
-        .bit_and,
-        .bit_or,
-        .bit_xor,
-        .shift_left,
-        .shift_right,
-        => true,
-        else => false,
-    };
+    return types_mod.binaryPropagatesExpected(op);
 }
 
 /// The source spelling of a binary operator, for a diagnostic that shows a

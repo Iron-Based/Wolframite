@@ -1,0 +1,24 @@
+import module_graph
+import type_inference
+import lib::diagnostics
+import lib::list
+import lib::mem
+import lib::string_builder
+
+test "width diagnostics retain their improved message text" {
+    region work {
+        mut graph = module_graph.new()
+        { let _ = module_graph.load(&mut graph, "tests/parity/types/width_mismatch.wfr") }
+        mut bytes = string_builder.new()
+        let wrote = { type_inference.write_types(&mut graph, &mut bytes) }
+        assert(wrote)
+        let items = module_graph.diagnostics_of(&graph)
+        assert(items.len == 2)
+        let first_item = list.read_at[diagnostics.Diagnostic](items.data, 0 as usize)
+        let second_item = list.read_at[diagnostics.Diagnostic](items.data, 1 as usize)
+        let first = mem.raw_slice[u8](first_item.message_data, first_item.message_len)
+        let second = mem.raw_slice[u8](second_item.message_data, second_item.message_len)
+        assert(string_eq(first, "integer widths differ, use `as` to convert explicitly ('i32' and 'i64')"))
+        assert(string_eq(second, "integer widths differ, use `as` to convert explicitly ('i32' and 'i64')"))
+    }
+}

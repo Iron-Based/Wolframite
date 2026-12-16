@@ -1,0 +1,13 @@
+wfr-types 1
+entry "non_exhaustive_match.wfr"
+module 0 path="non_exhaustive_match.wfr" source=0
+  type at 1:20 = i32
+  type at 1:28 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  type at 8:14 = i32
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

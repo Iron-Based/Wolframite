@@ -1,0 +1,5 @@
+fn main() {
+    let signed: i32 = 1
+    let unsigned: u32 = 2
+    let sum = signed + unsigned
+}

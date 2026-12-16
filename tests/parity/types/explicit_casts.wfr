@@ -1,0 +1,15 @@
+fn widen(small: i32, large: i64) -> i64 {
+    return small as i64 + large
+}
+
+fn narrow(large: i64) -> i32 {
+    return large as i32
+}
+
+fn main() -> i32 {
+    let small: i32 = 3
+    let large: i64 = 4
+    if widen(small, large) != 7 { return 1 }
+    if narrow(large) != 4 { return 2 }
+    return small + 5
+}

@@ -1,0 +1,14 @@
+wfr-types 1
+entry "externs.wfr"
+module 0 path="externs.wfr" source=0
+  type at 1:37 = []u8
+  type at 1:48 = i64
+  type at 3:32 = []u8
+  type at 5:14 = i32
+  literal at 6:28 = []u8
+  literal at 0:0 = i64
+  literal at 0:0 = i32
+  literal at 9:19 = []u8
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

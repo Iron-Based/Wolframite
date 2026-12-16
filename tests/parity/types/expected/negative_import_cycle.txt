@@ -1,0 +1,10 @@
+wfr-types 1
+entry "import_cycle.wfr"
+module 0 path="import_cycle.wfr" source=0
+  type at 3:14 = i32
+module 1 path="import_cycle_other.wfr" source=1
+  type at 3:15 = i32
+  literal at 0:0 = i32
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic import_cycle_other.wfr:1:8

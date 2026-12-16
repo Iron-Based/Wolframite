@@ -1,0 +1,19 @@
+wfr-types 1
+entry "link_description.wfr"
+module 0 path="link_description.wfr" source=0
+  type at 28:5 = []u8
+  type at 29:5 = []u8
+  type at 30:5 = []u8
+  type at 31:5 = []u8
+  type at 32:5 = []u8
+  type at 33:5 = []u8
+  type at 34:5 = bool
+  literal at 38:15 = []u8
+  literal at 39:15 = []u8
+  literal at 40:14 = []u8
+  literal at 41:18 = []u8
+  literal at 42:20 = []u8
+  literal at 43:14 = []u8
+  literal at 0:0 = bool
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

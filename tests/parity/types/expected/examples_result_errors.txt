@@ -1,0 +1,20 @@
+wfr-types 1
+entry "result_errors.wfr"
+module 0 path="result_errors.wfr" source=0
+  type at 1:14 = i32
+  type at 1:22 = i32
+  type at 0:0 = Result[i32, []u8]
+  literal at 0:0 = i32
+  literal at 3:20 = []u8
+  type at 8:15 = i32
+  type at 8:23 = i32
+  type at 8:31 = i32
+  type at 0:0 = Result[i32, []u8]
+  literal at 0:0 = i32
+  type at 14:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

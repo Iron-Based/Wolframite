@@ -1,0 +1,22 @@
+wfr-types 1
+entry "pipeline.wfr"
+module 0 path="pipeline.wfr" source=0
+  type at 1:11 = i32
+  type at 1:19 = i32
+  literal at 0:0 = i32
+  type at 3:14 = i32
+  type at 3:22 = i32
+  literal at 0:0 = i32
+  type at 5:11 = i32
+  type at 5:19 = i32
+  type at 5:27 = i32
+  type at 7:14 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+  literal at 0:0 = i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0
