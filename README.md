@@ -17,12 +17,12 @@ Key features:
 
 ### Linux
 ```sh
-curl -sSL https://fkm.is-a.dev/Wolframite/dev-install.sh | sh
+curl -sSL https://iron-based.github.io/Wolframite/dev-install.sh | sh
 ```
 
 ### Windows
 ```ps1
-irm https://fkm.is-a.dev/Wolframite/dev-install.ps1 | iex
+irm https://iron-based.github.io/Wolframite/dev-install.ps1 | iex
 ```
 
 ## When 0.1.0?
