@@ -1,0 +1,24 @@
+wfr-generics 1
+entry "mangle_matrix.wfr"
+instances
+m0:identity__arr_3_i32
+m0:identity__b
+m0:identity__f32
+m0:identity__f64
+m0:identity__fn_i32__i32
+m0:identity__i16
+m0:identity__i32
+m0:identity__i64
+m0:identity__i8
+m0:identity__m0_Choice_i32
+m0:identity__m0_Pair_i32_f64
+m0:identity__pm_i32
+m0:identity__pt_i32
+m0:identity__sl_i32
+m0:identity__sl_u8
+m0:identity__u16
+m0:identity__u32
+m0:identity__u64
+m0:identity__u8
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

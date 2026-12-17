@@ -2,6 +2,7 @@
 
 import ast
 import check_context
+import generics
 import module_graph
 import types
 import lib::list
@@ -69,54 +70,7 @@ fn mentions_generic(ctx: &check_context.Checker, ty: types.TypeIdx) -> bool {
 }
 
 fn substitute(ctx: &mut check_context.Checker, ty: types.TypeIdx, args: list.List[types.TypeIdx]) -> types.TypeIdx {
-    if args.len == 0 { return ty }
-    let pool = check_context.pool_of(&ctx.*)
-    mut sem = types.new_sem_type(types.void_kind())
-    { types.read_type(&pool, ty, &mut sem) }
-    if sem.kind == types.generic_param_kind() as u8 {
-        let index = sem.generic_index as usize
-        if index < args.len { return list.read_at[types.TypeIdx](args.data, index) }
-        return ty
-    }
-    if sem.kind == types.pointer_kind() as u8 {
-        let elem = substitute(ctx, types.type_index(sem.elem), args)
-        return check_context.add_pointer(ctx, elem, sem.mutable != 0)
-    }
-    if sem.kind == types.array_kind() as u8 {
-        let elem = substitute(ctx, types.type_index(sem.elem), args)
-        return check_context.add_array(ctx, elem, sem.size, sem.has_size != 0)
-    }
-    if sem.kind == types.slice_kind() as u8 {
-        let elem = substitute(ctx, types.type_index(sem.elem), args)
-        return check_context.add_slice(ctx, elem)
-    }
-    if sem.kind == types.function_kind() as u8 {
-        mut params = list.new[types.TypeIdx]()
-        let old_params = list.List[types.TypeIdx]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
-        mut index: usize = 0
-        while index < old_params.len {
-            let old_param = list.read_at[types.TypeIdx](old_params.data, index)
-            let param = substitute(ctx, old_param, args)
-            { let _ = list.append(&mut params, param) }
-            index += 1 as usize
-        }
-        let return_type = substitute(ctx, types.type_index(sem.return_type), args)
-        return check_context.add_function(ctx, params, return_type)
-    }
-    if sem.kind == types.applied_struct_kind() as u8 || sem.kind == types.applied_enum_kind() as u8 {
-        mut replaced = list.new[types.TypeIdx]()
-        let old_args = list.List[types.TypeIdx]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
-        mut index: usize = 0
-        while index < old_args.len {
-            let old_arg = list.read_at[types.TypeIdx](old_args.data, index)
-            let arg = substitute(ctx, old_arg, args)
-            { let _ = list.append(&mut replaced, arg) }
-            index += 1 as usize
-        }
-        let kind = if sem.kind == types.applied_struct_kind() as u8 { types.applied_struct_kind() } else { types.applied_enum_kind() }
-        return check_context.add_applied(ctx, sem.decl, replaced, kind)
-    }
-    return ty
+    return check_context.substitute_type(ctx, ty, args)
 }
 
 fn payload_type(ctx: &mut check_context.Checker, field_idx: u32, args: list.List[types.TypeIdx]) -> types.TypeIdx {
@@ -177,35 +131,15 @@ fn variant_template_params(ctx: &mut check_context.Checker, graph: &module_graph
 
 fn unify_template(ctx: &check_context.Checker, template: types.TypeIdx, actual: types.TypeIdx, inferred: &mut list.List[types.TypeIdx], conflict: &mut u32) {
     let pool = check_context.pool_of(&ctx.*)
-    mut left = types.new_sem_type(types.void_kind())
-    mut right = types.new_sem_type(types.void_kind())
-    { types.read_type(&pool, template, &mut left) }
-    { types.read_type(&pool, actual, &mut right) }
-    if left.kind == types.generic_param_kind() as u8 {
-        let index = left.generic_index as usize
-        if index >= inferred.len { return }
-        let previous = list.read_at[types.TypeIdx](inferred.data, index)
-        if previous.value == 0 {
-            list.write_at[types.TypeIdx](inferred.data, index, actual)
-        } else if !types.types_equal(&pool, previous, actual) && conflict.* == 4294967295 {
-            conflict.* = left.generic_index
-        }
-        return
+    mut bindings = generics.Bindings{
+        .bound_data = inferred.data,
+        .bound_len = inferred.len,
+        .bound_capacity = inferred.capacity,
+        .conflict = 0,
+        .conflict_index = 0,
     }
-    if (left.kind == types.pointer_kind() as u8 || left.kind == types.array_kind() as u8 || left.kind == types.slice_kind() as u8) && left.kind == right.kind {
-        unify_template(&ctx.*, types.type_index(left.elem), types.type_index(right.elem), inferred, conflict)
-    }
-    if left.kind == types.function_kind() as u8 && right.kind == types.function_kind() as u8 {
-        unify_template(&ctx.*, types.type_index(left.return_type), types.type_index(right.return_type), inferred, conflict)
-    }
-    if left.items_len != right.items_len { return }
-    mut index: usize = 0
-    while index < left.items_len {
-        let left_item = list.read_at[types.TypeIdx](left.items_data, index)
-        let right_item = list.read_at[types.TypeIdx](right.items_data, index)
-        unify_template(&ctx.*, left_item, right_item, inferred, conflict)
-        index += 1 as usize
-    }
+    { generics.unify_template(&pool, template, actual, &mut bindings) }
+    if bindings.conflict != 0 && conflict.* == 4294967295 { conflict.* = bindings.conflict_index }
 }
 
 fn check_variant_call(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, variant_idx: u32, params: list.List[types.TypeIdx], arg_types: list.List[types.TypeIdx]) -> types.TypeIdx {
@@ -280,7 +214,7 @@ fn check_variant_call(ctx: &mut check_context.Checker, graph: &mut module_graph.
         if sem.kind == types.inferred_kind() as u8 { return check_context.ensure_type(ctx, enum_decl) }
         index += 1 as usize
     }
-    return check_context.add_applied(ctx, enum_decl, inferred, types.applied_enum_kind())
+    return check_context.apply_concrete(ctx, enum_decl, inferred, true)
 }
 
 fn propagation_payload(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, enum_decl: u32, args: list.List[types.TypeIdx], out: &mut types.TypeIdx) -> bool {

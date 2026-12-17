@@ -1,0 +1,843 @@
+// Generic type identity, substitution, inference, and instance storage.
+// One graph-wide cache owns every function and aggregate instance. All keys
+// compare type structure, never the identity of a particular TypeIdx.
+
+import ast
+import types
+import lib::list
+import lib::map
+import lib::mem
+import lib::string_builder
+
+let no_instance: u32 = 4294967295
+
+fn no_instance_index() -> u32 { return no_instance }
+
+struct GenericInfo {
+    decl: u32,
+    param_nodes_data: usize,
+    param_nodes_len: usize,
+    param_nodes_capacity: usize,
+    template_params_data: usize,
+    template_params_len: usize,
+    template_params_capacity: usize,
+    template_return: u32,
+}
+
+fn empty_generic_info() -> GenericInfo {
+    return GenericInfo{
+        .decl = 0,
+        .param_nodes_data = 0,
+        .param_nodes_len = 0,
+        .param_nodes_capacity = 0,
+        .template_params_data = 0,
+        .template_params_len = 0,
+        .template_params_capacity = 0,
+        .template_return = 0,
+    }
+}
+
+struct GenericInstance {
+    decl: u32,
+    module: u32,
+    generic_params_data: usize,
+    generic_params_len: usize,
+    generic_params_capacity: usize,
+    args_data: usize,
+    args_len: usize,
+    args_capacity: usize,
+    mangled_data: usize,
+    mangled_len: usize,
+    clone: u32,
+    clone_limit: u32,
+    sig: u32,
+    return_type: u32,
+    hash: u64,
+    next_with_hash: u32,
+}
+
+struct TypeApplication {
+    decl: u32,
+    args_data: usize,
+    args_len: usize,
+    args_capacity: usize,
+    ty: u32,
+    hash: u64,
+    next_with_hash: u32,
+}
+
+struct Cache {
+    instances_data: usize,
+    instances_len: usize,
+    instances_capacity: usize,
+    instance_states: usize,
+    instance_keys: usize,
+    instance_values: usize,
+    instance_capacity: usize,
+    instance_count: usize,
+    instance_tombstones: usize,
+    applications_data: usize,
+    applications_len: usize,
+    applications_capacity: usize,
+    application_states: usize,
+    application_keys: usize,
+    application_values: usize,
+    application_capacity: usize,
+    application_count: usize,
+    application_tombstones: usize,
+}
+
+fn new_cache() -> Cache {
+    return Cache{
+        .instances_data = 0,
+        .instances_len = 0,
+        .instances_capacity = 0,
+        .instance_states = 0,
+        .instance_keys = 0,
+        .instance_values = 0,
+        .instance_capacity = 0,
+        .instance_count = 0,
+        .instance_tombstones = 0,
+        .applications_data = 0,
+        .applications_len = 0,
+        .applications_capacity = 0,
+        .application_states = 0,
+        .application_keys = 0,
+        .application_values = 0,
+        .application_capacity = 0,
+        .application_count = 0,
+        .application_tombstones = 0,
+    }
+}
+
+fn instance_args(instance: GenericInstance) -> list.List[types.TypeIdx] {
+    return list.List[types.TypeIdx]{ .data = instance.args_data, .len = instance.args_len, .capacity = instance.args_capacity }
+}
+
+fn instance_params(instance: GenericInstance) -> list.List[ast.NodeIdx] {
+    return list.List[ast.NodeIdx]{ .data = instance.generic_params_data, .len = instance.generic_params_len, .capacity = instance.generic_params_capacity }
+}
+
+fn instance_name(instance: GenericInstance) -> String {
+    return mem.raw_slice[u8](instance.mangled_data, instance.mangled_len)
+}
+
+fn mix(hash: u64, value: u64) -> u64 {
+    return (hash ^ value) * 1099511628211
+}
+
+fn hash_type(pool: &types.TypePool, ty: types.TypeIdx, hash: &mut u64, depth: u32) {
+    if depth > 8 {
+        hash.* = mix(hash.*, 57005)
+        return
+    }
+    mut item = types.new_sem_type(types.void_kind())
+    { types.read_type(pool, ty, &mut item) }
+    if item.kind == types.void_kind() as u8 { hash.* = mix(hash.*, 1); return }
+    if item.kind == types.bool_kind() as u8 { hash.* = mix(hash.*, 2); return }
+    if item.kind == types.int_kind() as u8 {
+        hash.* = mix(hash.*, 3)
+        hash.* = mix(hash.*, if item.signed != 0 { 1 as u64 } else { 0 as u64 })
+        hash.* = mix(hash.*, item.bits as u64)
+        return
+    }
+    if item.kind == types.float_kind() as u8 {
+        hash.* = mix(hash.*, 4)
+        hash.* = mix(hash.*, item.float_kind as u64)
+        return
+    }
+    if item.kind == types.pointer_kind() as u8 {
+        hash.* = mix(hash.*, 6)
+        hash.* = mix(hash.*, if item.mutable != 0 { 1 as u64 } else { 0 as u64 })
+        hash_type(pool, types.type_index(item.elem), hash, depth + 1)
+        return
+    }
+    if item.kind == types.function_kind() as u8 {
+        hash.* = mix(hash.*, 7)
+        hash_type(pool, types.type_index(item.return_type), hash, depth + 1)
+    } else if item.kind == types.struct_kind() as u8 {
+        hash.* = mix(hash.*, 8)
+        hash.* = mix(hash.*, item.decl as u64)
+        return
+    } else if item.kind == types.applied_struct_kind() as u8 {
+        hash.* = mix(hash.*, 9)
+        hash.* = mix(hash.*, item.decl as u64)
+    } else if item.kind == types.enum_kind() as u8 {
+        hash.* = mix(hash.*, 10)
+        hash.* = mix(hash.*, item.decl as u64)
+        return
+    } else if item.kind == types.applied_enum_kind() as u8 {
+        hash.* = mix(hash.*, 11)
+        hash.* = mix(hash.*, item.decl as u64)
+    } else if item.kind == types.applied_fn_kind() as u8 {
+        hash.* = mix(hash.*, 12)
+        hash.* = mix(hash.*, item.decl as u64)
+    } else if item.kind == types.array_kind() as u8 {
+        hash.* = mix(hash.*, 13)
+        hash_type(pool, types.type_index(item.elem), hash, depth + 1)
+        hash.* = mix(hash.*, if item.has_size != 0 { item.size } else { 0 as u64 })
+        return
+    } else if item.kind == types.slice_kind() as u8 {
+        hash.* = mix(hash.*, 14)
+        hash_type(pool, types.type_index(item.elem), hash, depth + 1)
+        return
+    } else if item.kind == types.generic_param_kind() as u8 {
+        hash.* = mix(hash.*, 15)
+        hash.* = mix(hash.*, item.generic_index as u64)
+        return
+    } else if item.kind == types.type_value_kind() as u8 {
+        hash.* = mix(hash.*, 17)
+        return
+    } else {
+        hash.* = mix(hash.*, 16)
+        return
+    }
+    mut index: usize = 0
+    while index < item.items_len {
+        let child = list.read_at[types.TypeIdx](item.items_data, index)
+        hash_type(pool, child, hash, depth + 1)
+        index += 1 as usize
+    }
+    if item.kind == types.applied_fn_kind() as u8 {
+        hash_type(pool, types.type_index(item.sig), hash, depth + 1)
+    }
+}
+
+fn type_hash(pool: &types.TypePool, ty: types.TypeIdx) -> u64 {
+    mut hash: u64 = 1469598103934665603 * 10 + 7
+    hash_type(pool, ty, &mut hash, 0)
+    return hash
+}
+
+fn instance_key(pool: &types.TypePool, decl: u32, args: list.List[types.TypeIdx]) -> u64 {
+    mut hash: u64 = 1469598103934665603 * 10 + 7
+    hash = mix(hash, decl as u64)
+    mut index: usize = 0
+    while index < args.len {
+        let arg = list.read_at[types.TypeIdx](args.data, index)
+        hash = mix(hash, type_hash(pool, arg))
+        index += 1 as usize
+    }
+    return hash
+}
+
+fn copy_types(args: list.List[types.TypeIdx]) -> list.List[types.TypeIdx] {
+    mut copied = list.new[types.TypeIdx]()
+    mut index: usize = 0
+    while index < args.len {
+        let arg = list.read_at[types.TypeIdx](args.data, index)
+        { let _ = list.append(&mut copied, arg) }
+        index += 1 as usize
+    }
+    return copied
+}
+
+fn subst_type(pool: &mut types.TypePool, ty: types.TypeIdx, args: list.List[types.TypeIdx]) -> types.TypeIdx {
+    mut item = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool.*, ty, &mut item) }
+    if item.kind == types.generic_param_kind() as u8 {
+        if item.generic_index as usize < args.len {
+            return list.read_at[types.TypeIdx](args.data, item.generic_index as usize)
+        }
+        return ty
+    }
+    if item.kind == types.pointer_kind() as u8 {
+        let elem = subst_type(pool, types.type_index(item.elem), args)
+        if elem.value == item.elem { return ty }
+        return types.add_pointer(pool, elem, item.mutable != 0)
+    }
+    if item.kind == types.array_kind() as u8 {
+        let elem = subst_type(pool, types.type_index(item.elem), args)
+        if elem.value == item.elem { return ty }
+        return types.add_array(pool, elem, item.size, item.has_size != 0)
+    }
+    if item.kind == types.slice_kind() as u8 {
+        let elem = subst_type(pool, types.type_index(item.elem), args)
+        if elem.value == item.elem { return ty }
+        return types.add_slice(pool, elem)
+    }
+    if item.kind != types.function_kind() as u8 && item.kind != types.applied_struct_kind() as u8 && item.kind != types.applied_enum_kind() as u8 && item.kind != types.applied_fn_kind() as u8 {
+        return ty
+    }
+
+    mut replaced = list.new[types.TypeIdx]()
+    mut changed = false
+    mut index: usize = 0
+    while index < item.items_len {
+        let previous = list.read_at[types.TypeIdx](item.items_data, index)
+        let next = subst_type(pool, previous, args)
+        if next.value != previous.value { changed = true }
+        { let _ = list.append(&mut replaced, next) }
+        index += 1 as usize
+    }
+    if item.kind == types.function_kind() as u8 {
+        let return_type = subst_type(pool, types.type_index(item.return_type), args)
+        if !changed && return_type.value == item.return_type { return ty }
+        return types.add_function(pool, replaced, return_type)
+    }
+    if item.kind == types.applied_fn_kind() as u8 {
+        let signature = subst_type(pool, types.type_index(item.sig), args)
+        if !changed && signature.value == item.sig { return ty }
+        mut applied = types.new_sem_type(types.applied_fn_kind())
+        applied.decl = item.decl
+        applied.sig = signature.value
+        return types.add_with_items(pool, applied, replaced)
+    }
+    if !changed { return ty }
+    let kind = if item.kind == types.applied_struct_kind() as u8 { types.applied_struct_kind() } else { types.applied_enum_kind() }
+    return types.add_applied(pool, ast.index(item.decl), replaced, kind)
+}
+
+fn append_text(out: &mut list.List[u8], text: String) -> bool {
+    let appended = { string_builder.append(out, text) }
+    return match appended { Ok(_) => true, Err(_) => false }
+}
+
+fn append_byte(out: &mut list.List[u8], byte: u8) -> bool {
+    let appended = { string_builder.append_byte(out, byte) }
+    return match appended { Ok(_) => true, Err(_) => false }
+}
+
+fn append_number(out: &mut list.List[u8], number: u64) -> bool {
+    let appended = { string_builder.append_u64(out, number) }
+    return match appended { Ok(_) => true, Err(_) => false }
+}
+
+fn mangle_nominal(
+    nodes: &list.List[ast.Node],
+    sources: &list.List[types.SourceText],
+    decl: u32,
+    out: &mut list.List[u8],
+) -> bool {
+    if decl == 0 || decl as usize >= nodes.len { return append_text(out, "anon") }
+    mut node = ast.new_node(ast.null_literal_kind())
+    { ast.read_node(nodes, ast.index(decl), &mut node) }
+    if node.kind != ast.struct_decl_kind() as u8 && node.kind != ast.enum_decl_kind() as u8 {
+        return append_text(out, "anon")
+    }
+    let reference = ast.ref0_of(&node)
+    if !append_text(out, "m") { return false }
+    if !append_number(out, reference.source_id as u64) { return false }
+    if !append_byte(out, '_') { return false }
+    let source = types.source_for(sources, reference.source_id)
+    return append_text(out, ast.source_slice(reference, source))
+}
+
+fn mangle_type(
+    pool: &types.TypePool,
+    nodes: &list.List[ast.Node],
+    sources: &list.List[types.SourceText],
+    ty: types.TypeIdx,
+    out: &mut list.List[u8],
+) -> bool {
+    mut item = types.new_sem_type(types.void_kind())
+    { types.read_type(pool, ty, &mut item) }
+    if item.kind == types.void_kind() as u8 { return append_text(out, "void") }
+    if item.kind == types.bool_kind() as u8 { return append_text(out, "b") }
+    if item.kind == types.int_kind() as u8 {
+        if !append_text(out, if item.signed != 0 { "i" } else { "u" }) { return false }
+        return append_number(out, item.bits as u64)
+    }
+    if item.kind == types.float_kind() as u8 {
+        return append_text(out, if item.float_kind == types.f16_kind() as u8 { "f16" } else if item.float_kind == types.f32_kind() as u8 { "f32" } else { "f64" })
+    }
+    if item.kind == types.pointer_kind() as u8 {
+        if !append_text(out, if item.mutable != 0 { "pm_" } else { "pt_" }) { return false }
+        return mangle_type(pool, nodes, sources, types.type_index(item.elem), out)
+    }
+    if item.kind == types.function_kind() as u8 {
+        if !append_text(out, "fn_") { return false }
+        if !mangle_type(pool, nodes, sources, types.type_index(item.return_type), out) { return false }
+        if !append_text(out, "__") { return false }
+        mut param_index: usize = 0
+        while param_index < item.items_len {
+            if param_index != 0 && !append_byte(out, '_') { return false }
+            let param = list.read_at[types.TypeIdx](item.items_data, param_index)
+            if !mangle_type(pool, nodes, sources, param, out) { return false }
+            param_index += 1 as usize
+        }
+        return true
+    }
+    if item.kind == types.struct_kind() as u8 || item.kind == types.enum_kind() as u8 {
+        return mangle_nominal(nodes, sources, item.decl, out)
+    }
+    if item.kind == types.applied_struct_kind() as u8 || item.kind == types.applied_enum_kind() as u8 {
+        if !mangle_nominal(nodes, sources, item.decl, out) { return false }
+    } else if item.kind == types.applied_fn_kind() as u8 {
+        return mangle_type(pool, nodes, sources, types.type_index(item.sig), out)
+    } else if item.kind == types.array_kind() as u8 {
+        if !append_text(out, "arr_") { return false }
+        if !append_number(out, if item.has_size != 0 { item.size } else { 0 as u64 }) { return false }
+        if !append_byte(out, '_') { return false }
+        return mangle_type(pool, nodes, sources, types.type_index(item.elem), out)
+    } else if item.kind == types.slice_kind() as u8 {
+        if !append_text(out, "sl_") { return false }
+        return mangle_type(pool, nodes, sources, types.type_index(item.elem), out)
+    } else if item.kind == types.generic_param_kind() as u8 {
+        if !append_text(out, "gp_") { return false }
+        return append_number(out, item.generic_index as u64)
+    } else if item.kind == types.type_value_kind() as u8 {
+        return append_text(out, "tv")
+    } else {
+        return append_text(out, "inf")
+    }
+    mut arg_index: usize = 0
+    while arg_index < item.items_len {
+        if !append_byte(out, '_') { return false }
+        let arg = list.read_at[types.TypeIdx](item.items_data, arg_index)
+        if !mangle_type(pool, nodes, sources, arg, out) { return false }
+        arg_index += 1 as usize
+    }
+    return true
+}
+
+fn mangle_instance(
+    pool: &types.TypePool,
+    nodes: &list.List[ast.Node],
+    sources: &list.List[types.SourceText],
+    base: String,
+    args: list.List[types.TypeIdx],
+    out: &mut list.List[u8],
+) -> bool {
+    if !append_text(out, base) || !append_text(out, "__") { return false }
+    mut index: usize = 0
+    while index < args.len {
+        if index != 0 && !append_byte(out, '_') { return false }
+        let arg = list.read_at[types.TypeIdx](args.data, index)
+        if !mangle_type(pool, nodes, sources, arg, out) { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+struct Bindings {
+    bound_data: usize,
+    bound_len: usize,
+    bound_capacity: usize,
+    conflict: u8,
+    conflict_index: u32,
+}
+
+fn new_bindings(count: usize) -> Bindings {
+    mut bound = list.new[types.TypeIdx]()
+    mut index: usize = 0
+    while index < count {
+        { let _ = list.append(&mut bound, types.none_type()) }
+        index += 1 as usize
+    }
+    return Bindings{ .bound_data = bound.data, .bound_len = bound.len, .bound_capacity = bound.capacity, .conflict = 0, .conflict_index = 0 }
+}
+
+fn bound_types(bindings: &Bindings) -> list.List[types.TypeIdx] {
+    return list.List[types.TypeIdx]{ .data = bindings.bound_data, .len = bindings.bound_len, .capacity = bindings.bound_capacity }
+}
+
+fn bind(pool: &types.TypePool, bindings: &mut Bindings, index: u32, ty: types.TypeIdx) {
+    if index as usize >= bindings.bound_len { return }
+    let previous = list.read_at[types.TypeIdx](bindings.bound_data, index as usize)
+    if previous.value == 0 {
+        list.write_at[types.TypeIdx](bindings.bound_data, index as usize, ty)
+    } else if !types.types_equal(pool, previous, ty) {
+        bindings.conflict = 1
+        bindings.conflict_index = index
+    }
+}
+
+fn unify_template(pool: &types.TypePool, template: types.TypeIdx, actual: types.TypeIdx, bindings: &mut Bindings) {
+    mut left = types.new_sem_type(types.void_kind())
+    mut right = types.new_sem_type(types.void_kind())
+    { types.read_type(pool, template, &mut left) }
+    { types.read_type(pool, actual, &mut right) }
+    if left.kind == types.generic_param_kind() as u8 {
+        bind(pool, bindings, left.generic_index, actual)
+        return
+    }
+    if left.kind == types.pointer_kind() as u8 {
+        if right.kind == types.pointer_kind() as u8 && left.mutable == right.mutable {
+            unify_template(pool, types.type_index(left.elem), types.type_index(right.elem), bindings)
+        }
+        return
+    }
+    if left.kind == types.array_kind() as u8 {
+        if right.kind == types.array_kind() as u8 && left.has_size == right.has_size && left.size == right.size {
+            unify_template(pool, types.type_index(left.elem), types.type_index(right.elem), bindings)
+        }
+        return
+    }
+    if left.kind == types.slice_kind() as u8 {
+        if right.kind == types.slice_kind() as u8 {
+            unify_template(pool, types.type_index(left.elem), types.type_index(right.elem), bindings)
+        }
+        return
+    }
+    if left.kind == types.function_kind() as u8 && right.kind != types.function_kind() as u8 { return }
+    if left.kind == types.applied_struct_kind() as u8 && right.kind != types.applied_struct_kind() as u8 { return }
+    if left.kind == types.applied_enum_kind() as u8 && right.kind != types.applied_enum_kind() as u8 { return }
+    if left.items_len != right.items_len { return }
+    mut index: usize = 0
+    while index < left.items_len {
+        let left_item = list.read_at[types.TypeIdx](left.items_data, index)
+        let right_item = list.read_at[types.TypeIdx](right.items_data, index)
+        unify_template(pool, left_item, right_item, bindings)
+        index += 1 as usize
+    }
+    if left.kind == types.function_kind() as u8 {
+        unify_template(pool, types.type_index(left.return_type), types.type_index(right.return_type), bindings)
+    }
+}
+
+fn hash_key(key: u64) -> u64 { return map.hash_u64(key) }
+fn eq_key(left: u64, right: u64) -> bool { return map.eq_u64(left, right) }
+
+fn instances_of(cache: &Cache) -> list.List[GenericInstance] {
+    return list.List[GenericInstance]{ .data = cache.instances_data, .len = cache.instances_len, .capacity = cache.instances_capacity }
+}
+
+fn set_instances(cache: &mut Cache, items: list.List[GenericInstance]) {
+    cache.instances_data = items.data
+    cache.instances_len = items.len
+    cache.instances_capacity = items.capacity
+}
+
+fn instance_heads_of(cache: &Cache) -> map.Map[u64, u32] {
+    return map.Map[u64, u32]{
+        .states = cache.instance_states,
+        .keys = cache.instance_keys,
+        .values = cache.instance_values,
+        .capacity = cache.instance_capacity,
+        .count = cache.instance_count,
+        .tombstones = cache.instance_tombstones,
+    }
+}
+
+fn set_instance_heads(cache: &mut Cache, items: map.Map[u64, u32]) {
+    cache.instance_states = items.states
+    cache.instance_keys = items.keys
+    cache.instance_values = items.values
+    cache.instance_capacity = items.capacity
+    cache.instance_count = items.count
+    cache.instance_tombstones = items.tombstones
+}
+
+fn type_lists_equal(pool: &types.TypePool, left_data: usize, left_len: usize, right: list.List[types.TypeIdx]) -> bool {
+    if left_len != right.len { return false }
+    mut index: usize = 0
+    while index < left_len {
+        let left = list.read_at[types.TypeIdx](left_data, index)
+        let right_item = list.read_at[types.TypeIdx](right.data, index)
+        if !types.types_equal(pool, left, right_item) { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn find_instance(cache: &Cache, pool: &types.TypePool, decl: u32, args: list.List[types.TypeIdx], out: &mut u32) -> bool {
+    let key = instance_key(pool, decl, args)
+    let heads = instance_heads_of(cache)
+    let found = { map.get(&heads, key, hash_key, eq_key) }
+    mut current = no_instance
+    match found {
+        Some(head) => { current = head },
+        None => { return false },
+    }
+    while current != no_instance {
+        if current as usize >= cache.instances_len { return false }
+        let candidate = list.read_at[GenericInstance](cache.instances_data, current as usize)
+        if candidate.decl == decl && type_lists_equal(pool, candidate.args_data, candidate.args_len, args) {
+            out.* = current
+            return true
+        }
+        current = candidate.next_with_hash
+    }
+    return false
+}
+
+fn publish_instance(cache: &mut Cache, pool: &types.TypePool, instance: GenericInstance, out: &mut u32) -> bool {
+    if find_instance(&cache.*, pool, instance.decl, instance_args(instance), out) { return true }
+    let key = instance_key(pool, instance.decl, instance_args(instance))
+    mut stored = instance
+    stored.hash = key
+    stored.next_with_hash = no_instance
+    let old_heads = instance_heads_of(&cache.*)
+    let previous = { map.get(&old_heads, key, hash_key, eq_key) }
+    match previous {
+        Some(head) => { stored.next_with_hash = head },
+        None => {},
+    }
+    mut instances = instances_of(&cache.*)
+    let appended = { list.append(&mut instances, stored) }
+    { set_instances(cache, instances) }
+    match appended {
+        Ok(index) => {
+            let i: usize = index
+            mut heads = instance_heads_of(&cache.*)
+            let inserted = { map.set(&mut heads, key, i as u32, hash_key, eq_key) }
+            { set_instance_heads(cache, heads) }
+            if match inserted { Ok(_) => false, Err(_) => true } { return false }
+            out.* = i as u32
+            return true
+        },
+        Err(_) => { return false },
+    }
+}
+
+fn checked_instance(cache: &Cache, index: u32, out: &mut GenericInstance) -> bool {
+    if index == no_instance || index as usize >= cache.instances_len { return false }
+    out.* = list.read_at[GenericInstance](cache.instances_data, index as usize)
+    return true
+}
+
+fn instance_count(cache: &Cache) -> usize { return cache.instances_len }
+
+fn string_less(left: String, right: String) -> bool {
+    let left_len = left.len as usize
+    let right_len = right.len as usize
+    let shared = if left_len < right_len { left_len } else { right_len }
+    mut index: usize = 0
+    while index < shared {
+        if left[index] < right[index] { return true }
+        if left[index] > right[index] { return false }
+        index += 1 as usize
+    }
+    return left_len < right_len
+}
+
+fn write_instance_set(cache: &Cache, nodes: &list.List[ast.Node], out: &mut list.List[u8]) -> bool {
+    mut lines = list.new[String]()
+    mut index: usize = 0
+    while index < cache.instances_len {
+        let instance = list.read_at[GenericInstance](cache.instances_data, index)
+        if instance.decl != 0 && instance.decl as usize < nodes.len {
+            mut declaration = ast.new_node(ast.null_literal_kind())
+            { ast.read_node(nodes, ast.index(instance.decl), &mut declaration) }
+            let source_id = ast.ref0_of(&declaration).source_id
+            mut line = string_builder.new()
+            let module_ok = { append_text(&mut line, "m") }
+            if !module_ok { return false }
+            let id_ok = { append_number(&mut line, source_id as u64) }
+            if !id_ok { return false }
+            let separator_ok = { append_byte(&mut line, ':') }
+            if !separator_ok { return false }
+            let name_ok = { append_text(&mut line, instance_name(instance)) }
+            if !name_ok { return false }
+            let appended = { list.append(&mut lines, mem.raw_slice[u8](line.data, line.len)) }
+            if match appended { Ok(_) => false, Err(_) => true } { return false }
+        }
+        index += 1 as usize
+    }
+    mut ordered: usize = 1
+    while ordered < lines.len {
+        let current = list.read_at[String](lines.data, ordered)
+        mut position = ordered
+        while position > 0 {
+            let previous = list.read_at[String](lines.data, position - 1 as usize)
+            if !string_less(current, previous) { break }
+            list.write_at[String](lines.data, position, previous)
+            position -= 1 as usize
+        }
+        list.write_at[String](lines.data, position, current)
+        ordered += 1 as usize
+    }
+    index = 0
+    while index < lines.len {
+        let line = list.read_at[String](lines.data, index)
+        if index == 0 || !string_eq(line, list.read_at[String](lines.data, index - 1 as usize)) {
+            if !append_text(out, line) || !append_byte(out, '\n') { return false }
+        }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn applications_of(cache: &Cache) -> list.List[TypeApplication] {
+    return list.List[TypeApplication]{ .data = cache.applications_data, .len = cache.applications_len, .capacity = cache.applications_capacity }
+}
+
+fn set_applications(cache: &mut Cache, items: list.List[TypeApplication]) {
+    cache.applications_data = items.data
+    cache.applications_len = items.len
+    cache.applications_capacity = items.capacity
+}
+
+fn application_heads_of(cache: &Cache) -> map.Map[u64, u32] {
+    return map.Map[u64, u32]{
+        .states = cache.application_states,
+        .keys = cache.application_keys,
+        .values = cache.application_values,
+        .capacity = cache.application_capacity,
+        .count = cache.application_count,
+        .tombstones = cache.application_tombstones,
+    }
+}
+
+fn set_application_heads(cache: &mut Cache, items: map.Map[u64, u32]) {
+    cache.application_states = items.states
+    cache.application_keys = items.keys
+    cache.application_values = items.values
+    cache.application_capacity = items.capacity
+    cache.application_count = items.count
+    cache.application_tombstones = items.tombstones
+}
+
+fn find_application(cache: &Cache, pool: &types.TypePool, decl: u32, args: list.List[types.TypeIdx], out: &mut types.TypeIdx) -> bool {
+    let key = instance_key(pool, decl, args)
+    let heads = application_heads_of(cache)
+    let found = { map.get(&heads, key, hash_key, eq_key) }
+    mut current = no_instance
+    match found {
+        Some(head) => { current = head },
+        None => { return false },
+    }
+    while current != no_instance {
+        if current as usize >= cache.applications_len { return false }
+        let candidate = list.read_at[TypeApplication](cache.applications_data, current as usize)
+        if candidate.decl == decl && type_lists_equal(pool, candidate.args_data, candidate.args_len, args) {
+            out.* = types.type_index(candidate.ty)
+            return true
+        }
+        current = candidate.next_with_hash
+    }
+    return false
+}
+
+fn apply_type(cache: &mut Cache, pool: &mut types.TypePool, decl: u32, args: list.List[types.TypeIdx], is_enum: bool, out: &mut types.TypeIdx) -> bool {
+    if find_application(&cache.*, &pool.*, decl, args, out) { return true }
+    let key = instance_key(&pool.*, decl, args)
+    let owned = copy_types(args)
+    let kind = if is_enum { types.applied_enum_kind() } else { types.applied_struct_kind() }
+    let applied = { types.add_applied(pool, ast.index(decl), owned, kind) }
+    mut record = TypeApplication{
+        .decl = decl,
+        .args_data = owned.data,
+        .args_len = owned.len,
+        .args_capacity = owned.capacity,
+        .ty = applied.value,
+        .hash = key,
+        .next_with_hash = no_instance,
+    }
+    let old_heads = application_heads_of(&cache.*)
+    let previous = { map.get(&old_heads, key, hash_key, eq_key) }
+    match previous {
+        Some(head) => { record.next_with_hash = head },
+        None => {},
+    }
+    mut applications = applications_of(&cache.*)
+    let appended = { list.append(&mut applications, record) }
+    { set_applications(cache, applications) }
+    match appended {
+        Ok(index) => {
+            let i: usize = index
+            mut heads = application_heads_of(&cache.*)
+            let inserted = { map.set(&mut heads, key, i as u32, hash_key, eq_key) }
+            { set_application_heads(cache, heads) }
+            if match inserted { Ok(_) => false, Err(_) => true } { return false }
+            out.* = applied
+            return true
+        },
+        Err(_) => { return false },
+    }
+}
+
+test "R22 names and one-way generic inference" {
+    region work {
+        mut nodes = list.new[ast.Node]()
+        { let _ = ast.init(&mut nodes) }
+        mut sources = list.new[types.SourceText]()
+        { let _ = list.append(&mut sources, types.source_text(0, "Pair")) }
+        mut pair_node = ast.new_node(ast.struct_decl_kind())
+        { ast.ref_to_node(&mut pair_node, 0, ast.string_ref(0, 4, 0)) }
+        mut pair_decl = ast.none()
+        { let _ = ast.append_node(&mut nodes, unsafe { (&pair_node) as usize }, &mut pair_decl) }
+
+        mut pool = types.new()
+        let builtins = { types.init_builtins(&mut pool) }
+        mut args = list.new[types.TypeIdx]()
+        { let _ = list.append(&mut args, types.type_index(builtins.i32_ty)) }
+        { let _ = list.append(&mut args, types.type_index(builtins.f64_ty)) }
+        mut mangled = string_builder.new()
+        { assert(mangle_instance(&pool, &nodes, &sources, "pair", args, &mut mangled)) }
+        { assert(string_eq(string_builder.to_string(&mangled), "pair__i32_f64")) }
+
+        let pair_ty = { types.add_nominal(&mut pool, pair_decl, false) }
+        let pair_args = { copy_types(args) }
+        let applied = { types.add_applied(&mut pool, pair_decl, pair_args, types.applied_struct_kind()) }
+        mut nominal_args = list.new[types.TypeIdx]()
+        { let _ = list.append(&mut nominal_args, applied) }
+        { let _ = list.clear(&mut mangled) }
+        { assert(mangle_instance(&pool, &nodes, &sources, "identity", nominal_args, &mut mangled)) }
+        assert(string_eq(string_builder.to_string(&mangled), "identity__m0_Pair_i32_f64"))
+
+        let generic = { types.add_generic_param(&mut pool, ast.string_ref(0, 1, 0), 0) }
+        mut bindings = { new_bindings(1) }
+        { unify_template(&pool, generic, types.type_index(builtins.i32_ty), &mut bindings) }
+        { unify_template(&pool, generic, types.type_index(builtins.f64_ty), &mut bindings) }
+        assert(bindings.conflict != 0 && bindings.conflict_index == 0)
+    }
+}
+
+test "instance and application caches use structural identity globally" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut pool = types.new()
+        let builtins = { types.init_builtins(&mut pool) }
+        let other_i32 = { types.add_int(&mut pool, true, 32) }
+        mut first_args = list.new[types.TypeIdx]()
+        { let _ = list.append(&mut first_args, types.type_index(builtins.i32_ty)) }
+        mut equal_args = list.new[types.TypeIdx]()
+        { let _ = list.append(&mut equal_args, other_i32) }
+        mut cache = { new_cache() }
+        let first = GenericInstance{
+            .decl = 40,
+            .module = 1,
+            .generic_params_data = 0,
+            .generic_params_len = 0,
+            .generic_params_capacity = 0,
+            .args_data = first_args.data,
+            .args_len = first_args.len,
+            .args_capacity = first_args.capacity,
+            .mangled_data = 0,
+            .mangled_len = 0,
+            .clone = 100,
+            .clone_limit = 0,
+            .sig = 0,
+            .return_type = 0,
+            .hash = 0,
+            .next_with_hash = no_instance,
+        }
+        mut first_index = no_instance
+        { assert(publish_instance(&mut cache, &pool, first, &mut first_index)) }
+        mut found_index = no_instance
+        { assert(find_instance(&cache, &pool, 40, equal_args, &mut found_index)) }
+        { assert(found_index == first_index && instance_count(&cache) == 1) }
+        mut second_index = no_instance
+        { assert(publish_instance(&mut cache, &pool, first, &mut second_index)) }
+        { assert(second_index == first_index && instance_count(&cache) == 1) }
+
+        mut applied = types.none_type()
+        { assert(apply_type(&mut cache, &mut pool, 50, first_args, false, &mut applied)) }
+        mut equal_applied = types.none_type()
+        { assert(apply_type(&mut cache, &mut pool, 50, equal_args, false, &mut equal_applied)) }
+        assert(applied.value == equal_applied.value && cache.applications_len == 1)
+    }
+    assert(mem.allocation_count() == baseline)
+}
+
+test "structural hashes and substitution reach nested types" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut pool = types.new()
+        let builtins = { types.init_builtins(&mut pool) }
+        let first_i32 = { types.add_int(&mut pool, true, 32) }
+        let second_i32 = { types.add_int(&mut pool, true, 32) }
+        { assert(type_hash(&pool, first_i32) == type_hash(&pool, second_i32)) }
+        let i64_hash = { type_hash(&pool, types.type_index(builtins.i64_ty)) }
+        { assert(type_hash(&pool, first_i32) != i64_hash) }
+        let generic = { types.add_generic_param(&mut pool, ast.string_ref(0, 1, 0), 0) }
+        let pointer = { types.add_pointer(&mut pool, generic, true) }
+        let substituted = { subst_type(&mut pool, pointer, list.List[types.TypeIdx]{ .data = unsafe { (&first_i32) as usize }, .len = 1, .capacity = 1 }) }
+        mut stored = types.new_sem_type(types.void_kind())
+        { types.read_type(&pool, substituted, &mut stored) }
+        assert(stored.kind == types.pointer_kind() as u8 && stored.mutable != 0 && stored.elem == first_i32.value)
+    }
+    assert(mem.allocation_count() == baseline)
+}

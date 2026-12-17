@@ -489,9 +489,9 @@ On the seed side, `semantic/check/expr.zig` owns operator and mismatch rules,
 owns pattern and guard checking, and `semantic/check/casts.zig` owns conversion
 classification and safety checks. The Wolframite modules use the same 16-byte
 aggregate boundary and one region-owned checker context. `check_match.wfr`
-also owns structural enum payload substitution and propagation rules;
-`check_casts.wfr` shares conversion classification with computed-pointer
-tracking.
+owns pattern and propagation rules over the shared generic substitution
+implementation; `check_casts.wfr` shares conversion classification with
+computed-pointer tracking.
 
 This is pass-scoped parity, not a claim of whole-semantic coverage. The memory-
 safety-only `bad_escape.wfr` and `definite_init.wfr` negatives remain outside the
@@ -502,6 +502,36 @@ record. Inputs requiring behavior outside these passes are explicitly excluded:
 `moves.wfr` and `wfr_abi_host.wfr` are also excluded rather than counting their
 current checker crashes as parity. These inputs retain their ordinary harness
 snapshots; no excluded result is silently treated as accepted or rejected.
+
+Generic instantiation and R22 mangle-set parity are run from the repository
+root:
+
+```text
+zig build parity
+zig build ore -- test compiler/wfr/generics_parity.wfr
+```
+
+`compiler/wfr/generics_parity.manifest` selects **118** inputs: all 110
+semantic-core inputs plus eight focused generic cases. The focused cases are the
+two ordinary generic examples, recursive self-instantiation, conflicting and
+missing type-argument inference, explicit type-argument arity,
+post-substitution argument checking, and a 19-instance R22 matrix. Every
+`wfr-generics 1` record matches the seed byte-for-byte on two independent graph
+loads and verifies ambient-region release. The matrix covers signed and unsigned
+integers, floats, bool,
+references, arrays, slices, function types, and applied struct/enum nominal
+types. Cross-module coverage requires one shared `identity__i32` and distinct
+`identity__m2_Token` / `identity__m3_Token` instances. The seed producer is
+`zig build parity -- generics <source> <output-file>`.
+
+`generics.wfr` owns structural type hashing and equality-driven cache lookup,
+substitution, one-way template unification, R22 spelling, and graph-wide
+function/aggregate caches. Hash collisions follow per-hash chains and compare
+every argument structurally, so identity never depends on a `TypeIdx` or on the
+hash alone. Function instances own fresh AST clones and are published before
+their bodies are checked; clone-origin links resolve names in the defining
+module and recursive requests reuse the published entry. The same cache and
+substitution implementation also serves enum payload and match checking.
 
 Non-exhaustive matches remain **accepted** by typechecking. Missing integer
 wildcards, missing enum variants, and guards that all fail are covered by

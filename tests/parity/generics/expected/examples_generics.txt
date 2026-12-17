@@ -1,0 +1,7 @@
+wfr-generics 1
+entry "generics.wfr"
+instances
+m0:first__i32_i32
+m0:swap__i32_i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

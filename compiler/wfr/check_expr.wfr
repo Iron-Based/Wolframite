@@ -5,6 +5,7 @@ import check_calls
 import check_casts
 import check_context
 import check_match
+import generics
 import module_graph
 import resolve
 import types
@@ -71,7 +72,7 @@ fn infer_value_name(ctx: &mut check_context.Checker, graph: &mut module_graph.Mo
     let builtin = check_context.builtin_type(&ctx.*, source_name)
     if builtin.value != 0 { return types.type_index(builtin.value) }
     mut bound = check_context.empty_binding()
-    if !check_context.binding_at(&graph.*, idx, &mut bound) || bound.decl_node == 0 {
+    if !check_context.binding_at(&ctx.*, &graph.*, idx, &mut bound) || bound.decl_node == 0 {
         return types.type_index(ctx.inferred_ty)
     }
     return check_context.ensure_type(ctx, bound.decl_node)
@@ -88,7 +89,7 @@ fn infer_binary(ctx: &mut check_context.Checker, graph: &mut module_graph.Module
             let target_node = check_context.node_at(&graph.*, node.child0)
             if target_node.kind == ast.identifier_kind() as u8 {
                 mut bound = check_context.empty_binding()
-                if check_context.binding_at(&graph.*, node.child0, &mut bound) {
+                if check_context.binding_at(&ctx.*, &graph.*, node.child0, &mut bound) {
                     check_context.mark_computed(ctx, bound.decl_node)
                 }
             }
@@ -242,7 +243,13 @@ fn field_type(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph,
         let field_node = list.read_at[ast.NodeIdx](fields.data, index)
         let field = check_context.node_at(graph, field_node.value)
         if string_eq(check_context.name_of(&ctx.*, check_context.ref0_value(field)), field_name) {
-            out.* = check_context.ensure_type(ctx, field_node.value)
+            let declared = check_context.ensure_type(ctx, field_node.value)
+            if sem.kind == types.applied_struct_kind() as u8 {
+                let args = list.List[types.TypeIdx]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+                out.* = check_context.substitute_type(ctx, declared, args)
+            } else {
+                out.* = declared
+            }
             return true
         }
         index += 1 as usize
@@ -253,7 +260,7 @@ fn field_type(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph,
 
 fn infer_field(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) -> types.TypeIdx {
     mut bound = check_context.empty_binding()
-    if check_context.binding_at(&graph.*, idx, &mut bound) && bound.decl_node != 0 {
+    if check_context.binding_at(&ctx.*, &graph.*, idx, &mut bound) && bound.decl_node != 0 {
         let resolved = check_context.ensure_type(ctx, bound.decl_node)
         return finish(ctx, idx, resolved)
     }
@@ -280,7 +287,7 @@ fn infer_field(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleG
 fn infer_index(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) -> types.TypeIdx {
     let node = check_context.node_at(&graph.*, idx)
     mut bound = check_context.empty_binding()
-    if check_context.binding_at(&graph.*, node.child0, &mut bound) && (bound.kind == 4 || bound.kind == 5) {
+    if check_context.binding_at(&ctx.*, &graph.*, node.child0, &mut bound) && (bound.kind == 4 || bound.kind == 5) {
         let applied = check_context.infer_type(ctx, &graph.*, idx)
         return finish(ctx, idx, applied)
     }
@@ -320,9 +327,17 @@ fn infer_index(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleG
 
 fn infer_struct_init(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) -> types.TypeIdx {
     let node = check_context.node_at(&graph.*, idx)
-    let ty = check_context.infer_type(ctx, &graph.*, node.child0)
+    mut ty = check_context.infer_type(ctx, &graph.*, node.child0)
     let fields = check_context.list0_value(node)
-    let pool = check_context.pool_of(&ctx.*)
+    let initial_pool = check_context.pool_of(&ctx.*)
+    mut initial_sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&initial_pool, ty, &mut initial_sem) }
+    let declaration = if initial_sem.kind == types.struct_kind() as u8 { check_context.node_at(&graph.*, initial_sem.decl) } else { ast.new_node(ast.null_literal_kind()) }
+    let generic_params = if initial_sem.kind == types.struct_kind() as u8 { check_context.list0_value(declaration) } else { list.new[ast.NodeIdx]() }
+    let infer_application = initial_sem.kind == types.struct_kind() as u8 && generic_params.len != 0
+    mut bindings = generics.new_bindings(generic_params.len)
+    mut actual_types = list.new[types.TypeIdx]()
+
     mut index: usize = 0
     while index < fields.len {
         let field_node = list.read_at[ast.NodeIdx](fields.data, index)
@@ -330,16 +345,70 @@ fn infer_struct_init(ctx: &mut check_context.Checker, graph: &mut module_graph.M
         let field_name = check_context.name_of(&ctx.*, check_context.ref0_value(field))
         mut expected = types.none_type()
         if field_type(ctx, &graph.*, ty, field_name, &mut expected) {
-            let actual = infer_expr_expected(ctx, graph, field.child0, expected)
-            if !types.types_equal(&pool, expected, actual) {
+            let actual = if infer_application {
+                infer_expr(ctx, graph, field.child0, types.none_type())
+            } else {
+                infer_expr_expected(ctx, graph, field.child0, expected)
+            }
+            { let _ = list.append(&mut actual_types, actual) }
+            if infer_application {
+                let pool = check_context.pool_of(&ctx.*)
+                { generics.unify_template(&pool, expected, actual, &mut bindings) }
+            }
+        } else {
+            let actual = infer_expr(ctx, graph, field.child0, types.none_type())
+            { let _ = list.append(&mut actual_types, actual) }
+            { check_context.error_at(ctx, graph, idx, "UnknownStructField", "struct has no field '" + field_name + "'") }
+        }
+        index += 1 as usize
+    }
+
+    if infer_application && bindings.conflict != 0 {
+        let param = list.read_at[ast.NodeIdx](generic_params.data, bindings.conflict_index as usize)
+        let param_node = check_context.node_at(&graph.*, param.value)
+        let param_name = check_context.name_of(&ctx.*, check_context.ref0_value(param_node))
+        let decl_name = check_context.name_of(&ctx.*, check_context.ref0_value(declaration))
+        { check_context.error_at(ctx, graph, idx, "GenericArgumentConflict", "conflicting types for generic parameter '" + param_name + "' of '" + decl_name + "'") }
+    } else if infer_application {
+        let bound = generics.bound_types(&bindings)
+        mut concrete = true
+        index = 0
+        while index < bound.len {
+            let argument = list.read_at[types.TypeIdx](bound.data, index)
+            if argument.value == 0 {
+                concrete = false
+                break
+            }
+            let pool = check_context.pool_of(&ctx.*)
+            mut sem = types.new_sem_type(types.void_kind())
+            { types.read_type(&pool, argument, &mut sem) }
+            if sem.kind == types.inferred_kind() as u8 || sem.kind == types.generic_param_kind() as u8 {
+                concrete = false
+                break
+            }
+            index += 1 as usize
+        }
+        if concrete {
+            let applied = { check_context.apply_concrete(ctx, initial_sem.decl, bound, false) }
+            ty = types.type_index(applied.value)
+        }
+    }
+
+    index = 0
+    while index < fields.len {
+        let field_node = list.read_at[ast.NodeIdx](fields.data, index)
+        let field = check_context.node_at(&graph.*, field_node.value)
+        let field_name = check_context.name_of(&ctx.*, check_context.ref0_value(field))
+        mut expected = types.none_type()
+        if field_type(ctx, &graph.*, ty, field_name, &mut expected) {
+            let actual = list.read_at[types.TypeIdx](actual_types.data, index)
+            let pool = check_context.pool_of(&ctx.*)
+            if !check_match.mentions_generic(&ctx.*, expected) && !types.types_equal(&pool, expected, actual) {
                 let expected_name = check_context.type_name(&ctx.*, &graph.*, expected)
                 let actual_name = check_context.type_name(&ctx.*, &graph.*, actual)
                 let message = "field '" + field_name + "' expects '" + expected_name + "' but got '" + actual_name + "'"
                 { check_context.error_at(ctx, graph, idx, "StructFieldType", message) }
             }
-        } else {
-            { let _ = infer_expr(ctx, graph, field.child0, types.none_type()) }
-            { check_context.error_at(ctx, graph, idx, "UnknownStructField", "struct has no field '" + field_name + "'") }
         }
         index += 1 as usize
     }
@@ -357,6 +426,254 @@ fn signature_parts(ctx: &check_context.Checker, signature: types.TypeIdx, out_pa
     out_params.* = list.List[types.TypeIdx]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
     out_return.* = types.type_index(sem.return_type)
     return true
+}
+
+fn generic_info_for(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, decl: u32, out: &mut generics.GenericInfo) -> bool {
+    let declaration = check_context.node_at(graph, decl)
+    if declaration.kind != ast.fn_decl_kind() as u8 { return false }
+    let generic_params = check_context.list0_value(declaration)
+    if generic_params.len == 0 { return false }
+    let signature = check_context.stored_type(&ctx.*, decl)
+    mut params = list.new[types.TypeIdx]()
+    mut return_type = types.none_type()
+    if !signature_parts(&ctx.*, signature, &mut params, &mut return_type) { return false }
+    out.* = generics.GenericInfo{
+        .decl = decl,
+        .param_nodes_data = generic_params.data,
+        .param_nodes_len = generic_params.len,
+        .param_nodes_capacity = generic_params.capacity,
+        .template_params_data = params.data,
+        .template_params_len = params.len,
+        .template_params_capacity = params.capacity,
+        .template_return = return_type.value,
+    }
+    return true
+}
+
+fn generic_callee_decl(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, callee_node: u32, out: &mut u32) -> bool {
+    let callee = check_context.node_at(graph, callee_node)
+    if callee.kind != ast.generic_app_kind() as u8 && callee.kind != ast.index_access_kind() as u8 { return false }
+    mut bound = check_context.empty_binding()
+    if !check_context.binding_at(&ctx.*, graph, callee.child0, &mut bound) || bound.kind != 3 || bound.decl_node == 0 { return false }
+    let declaration = check_context.node_at(graph, bound.decl_node)
+    if declaration.kind != ast.fn_decl_kind() as u8 || check_context.list0_value(declaration).len == 0 { return false }
+    out.* = bound.decl_node
+    return true
+}
+
+fn explicit_type_args(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, callee_node: u32) -> list.List[types.TypeIdx] {
+    let callee = check_context.node_at(graph, callee_node)
+    mut arg_nodes = list.new[ast.NodeIdx]()
+    if callee.kind == ast.generic_app_kind() as u8 {
+        arg_nodes = check_context.list0_value(callee)
+    } else if callee.kind == ast.index_access_kind() as u8 {
+        { let _ = list.append(&mut arg_nodes, ast.index(callee.child1)) }
+    }
+    mut result = list.new[types.TypeIdx]()
+    mut index: usize = 0
+    while index < arg_nodes.len {
+        let arg_node = list.read_at[ast.NodeIdx](arg_nodes.data, index)
+        let arg = check_context.infer_type(ctx, graph, arg_node.value)
+        { let _ = list.append(&mut result, arg) }
+        index += 1 as usize
+    }
+    return result
+}
+
+fn infer_generic_args(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    idx: u32,
+    info: generics.GenericInfo,
+    arg_types: list.List[types.TypeIdx],
+    out: &mut list.List[types.TypeIdx],
+) -> bool {
+    let pool = check_context.pool_of(&ctx.*)
+    mut bindings = generics.new_bindings(info.param_nodes_len)
+    let templates = list.List[types.TypeIdx]{ .data = info.template_params_data, .len = info.template_params_len, .capacity = info.template_params_capacity }
+    mut index: usize = 0
+    while index < templates.len && index < arg_types.len {
+        let template = list.read_at[types.TypeIdx](templates.data, index)
+        let actual = list.read_at[types.TypeIdx](arg_types.data, index)
+        { generics.unify_template(&pool, template, actual, &mut bindings) }
+        index += 1 as usize
+    }
+    let declaration = check_context.node_at(&graph.*, info.decl)
+    let decl_name = check_context.name_of(&ctx.*, check_context.ref0_value(declaration))
+    if bindings.conflict != 0 {
+        let generic_nodes = list.List[ast.NodeIdx]{ .data = info.param_nodes_data, .len = info.param_nodes_len, .capacity = info.param_nodes_capacity }
+        let param = list.read_at[ast.NodeIdx](generic_nodes.data, bindings.conflict_index as usize)
+        let param_node = check_context.node_at(&graph.*, param.value)
+        let param_name = check_context.name_of(&ctx.*, check_context.ref0_value(param_node))
+        { check_context.error_at(ctx, graph, idx, "GenericArgumentConflict", "conflicting types for generic parameter '" + param_name + "' of '" + decl_name + "'") }
+        return false
+    }
+    let bound = generics.bound_types(&bindings)
+    index = 0
+    while index < bound.len {
+        let argument = list.read_at[types.TypeIdx](bound.data, index)
+        let generic_nodes = list.List[ast.NodeIdx]{ .data = info.param_nodes_data, .len = info.param_nodes_len, .capacity = info.param_nodes_capacity }
+        let param = list.read_at[ast.NodeIdx](generic_nodes.data, index)
+        let param_node = check_context.node_at(&graph.*, param.value)
+        let param_name = check_context.name_of(&ctx.*, check_context.ref0_value(param_node))
+        if argument.value == 0 {
+            { check_context.error_at(ctx, graph, idx, "GenericArgumentInference", "cannot infer generic parameter '" + param_name + "' of '" + decl_name + "'; write it out") }
+            return false
+        }
+        mut sem = types.new_sem_type(types.void_kind())
+        { types.read_type(&pool, argument, &mut sem) }
+        if sem.kind == types.inferred_kind() as u8 || sem.kind == types.generic_param_kind() as u8 {
+            { check_context.error_at(ctx, graph, idx, "GenericArgumentInference", "cannot infer a concrete type for generic parameter '" + param_name + "' of '" + decl_name + "'") }
+            return false
+        }
+        index += 1 as usize
+    }
+    out.* = list.new[types.TypeIdx]()
+    index = 0
+    while index < bound.len {
+        let argument = list.read_at[types.TypeIdx](bound.data, index)
+        let appended = { list.append(out, argument) }
+        if match appended { Ok(_) => false, Err(_) => true } { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn module_for_decl(graph: &module_graph.ModuleGraph, decl: u32) -> u32 {
+    let declaration = check_context.node_at(graph, decl)
+    let source_id = check_context.ref0_value(declaration).source_id
+    let modules = module_graph.modules_of(&graph.*)
+    mut index: usize = 0
+    while index < modules.len {
+        let module = list.read_at[module_graph.Module](modules.data, index)
+        if module.source_id == source_id { return module.node }
+        index += 1 as usize
+    }
+    return 0
+}
+
+fn check_generic_instance(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, instance_index: u32) {
+    let cache = check_context.cache_of(&ctx.*)
+    if instance_index as usize >= cache.instances_len {
+        ctx.failed = 1
+        return
+    }
+    let instance = list.read_at[generics.GenericInstance](cache.instances_data, instance_index as usize)
+    if check_context.is_checked(&ctx.*, instance.clone) { return }
+    let declaration = check_context.node_at(&graph.*, instance.clone)
+    let previous_return = ctx.return_type
+    let previous_in_function = ctx.in_function
+    let previous_instance = ctx.active_instance
+    let previous_source = ctx.current_source_id
+    ctx.return_type = instance.return_type
+    ctx.in_function = 1
+    ctx.active_instance = instance_index
+    ctx.current_source_id = check_context.ref0_value(declaration).source_id
+
+    let generic_params = check_context.list0_value(declaration)
+    let args = generics.instance_args(instance)
+    mut index: usize = 0
+    while index < generic_params.len && index < args.len {
+        let param = list.read_at[ast.NodeIdx](generic_params.data, index)
+        let arg = list.read_at[types.TypeIdx](args.data, index)
+        { check_context.set_type(ctx, param.value, arg) }
+        index += 1 as usize
+    }
+    let params = check_context.list1_value(declaration)
+    index = 0
+    while index < params.len {
+        let param_idx = list.read_at[ast.NodeIdx](params.data, index)
+        let param = check_context.node_at(&graph.*, param_idx.value)
+        let param_type = check_context.infer_type(ctx, &graph.*, param.child0)
+        { check_context.set_type(ctx, param_idx.value, param_type) }
+        index += 1 as usize
+    }
+    { check_context.set_type(ctx, instance.clone, types.type_index(instance.sig)) }
+    if declaration.child1 != 0 { check_stmt(ctx, graph, declaration.child1) }
+    { let _ = check_context.finish_type(ctx, instance.clone, types.type_index(instance.sig)) }
+    ctx.return_type = previous_return
+    ctx.in_function = previous_in_function
+    ctx.active_instance = previous_instance
+    ctx.current_source_id = previous_source
+}
+
+fn instance_for(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    decl: u32,
+    args: list.List[types.TypeIdx],
+    out: &mut u32,
+) -> bool {
+    let initial_pool = check_context.pool_of(&ctx.*)
+    let initial_cache = check_context.cache_of(&ctx.*)
+    if generics.find_instance(&initial_cache, &initial_pool, decl, args, out) { return true }
+    mut info = generics.empty_generic_info()
+    if !generic_info_for(ctx, &graph.*, decl, &mut info) { return false }
+
+    mut nodes = module_graph.nodes_of(&graph.*)
+    mut origins = check_context.origins_of(&ctx.*)
+    mut clone = ast.none()
+    let cloned = { ast.clone_subtree(&mut nodes, ast.index(decl), &mut origins, &mut clone) }
+    { module_graph.set_nodes(graph, nodes) }
+    { check_context.set_origins(ctx, origins) }
+    if !cloned || !check_context.grow_node_caches(ctx, nodes.len) {
+        ctx.failed = 1
+        return false
+    }
+
+    let owned_args = generics.copy_types(args)
+    let templates = list.List[types.TypeIdx]{ .data = info.template_params_data, .len = info.template_params_len, .capacity = info.template_params_capacity }
+    mut params = list.new[types.TypeIdx]()
+    mut index: usize = 0
+    while index < templates.len {
+        let template = list.read_at[types.TypeIdx](templates.data, index)
+        let concrete = check_context.substitute_type(ctx, template, owned_args)
+        { let _ = list.append(&mut params, concrete) }
+        index += 1 as usize
+    }
+    let return_type = check_context.substitute_type(ctx, types.type_index(info.template_return), owned_args)
+    let signature = check_context.add_function(ctx, params, return_type)
+
+    let declaration = check_context.node_at(&graph.*, decl)
+    let base = check_context.name_of(&ctx.*, check_context.ref0_value(declaration))
+    let pool = check_context.pool_of(&ctx.*)
+    let current_nodes = module_graph.nodes_of(&graph.*)
+    let sources = check_context.sources_of(&ctx.*)
+    mut mangled = string_builder.new()
+    if !generics.mangle_instance(&pool, &current_nodes, &sources, base, owned_args, &mut mangled) {
+        ctx.failed = 1
+        return false
+    }
+    let record = generics.GenericInstance{
+        .decl = decl,
+        .module = module_for_decl(&graph.*, decl),
+        .generic_params_data = info.param_nodes_data,
+        .generic_params_len = info.param_nodes_len,
+        .generic_params_capacity = info.param_nodes_capacity,
+        .args_data = owned_args.data,
+        .args_len = owned_args.len,
+        .args_capacity = owned_args.capacity,
+        .mangled_data = mangled.data,
+        .mangled_len = mangled.len,
+        .clone = clone.value,
+        .clone_limit = nodes.len as u32,
+        .sig = signature.value,
+        .return_type = return_type.value,
+        .hash = 0,
+        .next_with_hash = generics.no_instance_index(),
+    }
+    mut cache = check_context.cache_of(&ctx.*)
+    let previous_count = cache.instances_len
+    let current_pool = check_context.pool_of(&ctx.*)
+    let published = { generics.publish_instance(&mut cache, &current_pool, record, out) }
+    let is_new = cache.instances_len != previous_count
+    { check_context.set_cache(ctx, cache) }
+    if !published {
+        ctx.failed = 1
+        return false
+    }
+    if is_new { check_generic_instance(ctx, graph, out.*) }
+    return ctx.failed == 0
 }
 
 fn infer_args(
@@ -419,11 +736,60 @@ fn infer_prelude_call(ctx: &mut check_context.Checker, graph: &mut module_graph.
     return finish(ctx, idx, result)
 }
 
+fn infer_generic_call(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    idx: u32,
+    callee_node: u32,
+    decl: u32,
+    args: list.List[ast.NodeIdx],
+    has_explicit: bool,
+    explicit_args: list.List[types.TypeIdx],
+) -> types.TypeIdx {
+    mut info = generics.empty_generic_info()
+    if !generic_info_for(ctx, &graph.*, decl, &mut info) {
+        return finish(ctx, idx, types.type_index(ctx.inferred_ty))
+    }
+    let declaration = check_context.node_at(&graph.*, decl)
+    let name = check_context.name_of(&ctx.*, check_context.ref0_value(declaration))
+    let arg_types = infer_args(ctx, graph, args, list.new[types.TypeIdx](), false)
+    mut concrete = explicit_args
+    if has_explicit {
+        if explicit_args.len != info.param_nodes_len {
+            mut message = string_builder.new()
+            { let _ = check_context.append_text(&mut message, "generic '" + name + "' expects ") }
+            { let _ = check_context.append_number(&mut message, info.param_nodes_len as u64) }
+            { let _ = check_context.append_text(&mut message, " type argument(s), got ") }
+            { let _ = check_context.append_number(&mut message, explicit_args.len as u64) }
+            { check_context.error_at(ctx, graph, idx, "GenericArgumentArity", string_builder.to_string(&message)) }
+            return finish(ctx, idx, types.type_index(check_context.builtins_of(&ctx.*).void_ty))
+        }
+    } else if !infer_generic_args(ctx, graph, idx, info, arg_types, &mut concrete) {
+        return finish(ctx, idx, types.type_index(check_context.builtins_of(&ctx.*).void_ty))
+    }
+
+    mut instance_index = generics.no_instance_index()
+    if !instance_for(ctx, graph, decl, concrete, &mut instance_index) {
+        { check_context.error_at(ctx, graph, idx, "GenericInstantiation", "cannot instantiate generic '" + name + "'") }
+        return finish(ctx, idx, types.type_index(check_context.builtins_of(&ctx.*).void_ty))
+    }
+    let cache = check_context.cache_of(&ctx.*)
+    let instance = list.read_at[generics.GenericInstance](cache.instances_data, instance_index as usize)
+    { check_context.set_type(ctx, callee_node, types.type_index(instance.sig)) }
+    mut params = list.new[types.TypeIdx]()
+    mut result = types.type_index(instance.return_type)
+    if signature_parts(&ctx.*, types.type_index(instance.sig), &mut params, &mut result) {
+        { check_calls.check_arity(ctx, graph, idx, params.len, args.len) }
+        { check_calls.check_arguments(ctx, graph, idx, params, arg_types) }
+    }
+    return finish(ctx, idx, result)
+}
+
 fn infer_call(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) -> types.TypeIdx {
     let node = check_context.node_at(&graph.*, idx)
     let args = check_context.list0_value(node)
     mut bound = check_context.empty_binding()
-    if check_context.binding_at(&graph.*, node.child0, &mut bound) {
+    if check_context.binding_at(&ctx.*, &graph.*, node.child0, &mut bound) {
         if bound.kind == 8 {
             return infer_prelude_call(ctx, graph, idx, bound.prelude, args)
         }
@@ -436,8 +802,7 @@ fn infer_call(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
         if bound.kind == 3 && bound.decl_node != 0 {
             let decl = check_context.node_at(&graph.*, bound.decl_node)
             if check_context.list0_value(decl).len != 0 {
-                { let _ = infer_args(ctx, graph, args, list.new[types.TypeIdx](), false) }
-                return finish(ctx, idx, types.type_index(ctx.inferred_ty))
+                return infer_generic_call(ctx, graph, idx, node.child0, bound.decl_node, args, false, list.new[types.TypeIdx]())
             }
             let signature = check_context.ensure_type(ctx, bound.decl_node)
             mut params = list.new[types.TypeIdx]()
@@ -451,6 +816,11 @@ fn infer_call(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
         }
     }
 
+    mut generic_decl: u32 = 0
+    if generic_callee_decl(ctx, &graph.*, node.child0, &mut generic_decl) {
+        let explicit = explicit_type_args(ctx, &graph.*, node.child0)
+        return infer_generic_call(ctx, graph, idx, node.child0, generic_decl, args, true, explicit)
+    }
     let callee = infer_expr(ctx, graph, node.child0, types.none_type())
     mut params = list.new[types.TypeIdx]()
     mut result = types.type_index(ctx.inferred_ty)
@@ -491,8 +861,19 @@ fn infer_pipeline(ctx: &mut check_context.Checker, graph: &mut module_graph.Modu
 
 fn infer_call_parts(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, callee_node: u32, args: list.List[ast.NodeIdx]) -> types.TypeIdx {
     mut bound = check_context.empty_binding()
-    if check_context.binding_at(&graph.*, callee_node, &mut bound) && bound.kind == 8 {
-        return infer_prelude_call(ctx, graph, idx, bound.prelude, args)
+    if check_context.binding_at(&ctx.*, &graph.*, callee_node, &mut bound) {
+        if bound.kind == 8 { return infer_prelude_call(ctx, graph, idx, bound.prelude, args) }
+        if bound.kind == 3 && bound.decl_node != 0 {
+            let declaration = check_context.node_at(&graph.*, bound.decl_node)
+            if check_context.list0_value(declaration).len != 0 {
+                return infer_generic_call(ctx, graph, idx, callee_node, bound.decl_node, args, false, list.new[types.TypeIdx]())
+            }
+        }
+    }
+    mut generic_decl: u32 = 0
+    if generic_callee_decl(ctx, &graph.*, callee_node, &mut generic_decl) {
+        let explicit = explicit_type_args(ctx, &graph.*, callee_node)
+        return infer_generic_call(ctx, graph, idx, callee_node, generic_decl, args, true, explicit)
     }
     let callee = infer_expr(ctx, graph, callee_node, types.none_type())
     mut params = list.new[types.TypeIdx]()
@@ -584,7 +965,7 @@ fn is_computed_pointer(ctx: &mut check_context.Checker, graph: &mut module_graph
     let node = check_context.node_at(&graph.*, idx)
     if node.kind == ast.identifier_kind() as u8 {
         mut bound = check_context.empty_binding()
-        return check_context.binding_at(&graph.*, idx, &mut bound) && check_context.is_computed_binding(&ctx.*, bound.decl_node)
+        return check_context.binding_at(&ctx.*, &graph.*, idx, &mut bound) && check_context.is_computed_binding(&ctx.*, bound.decl_node)
     }
     if node.kind == ast.binary_operation_kind() as u8 {
         return (node.op == 0 || node.op == 1) && is_pointer_type(&ctx.*, check_context.stored_type(&ctx.*, idx))
@@ -1065,13 +1446,15 @@ fn check_decl(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
     }
 }
 
-fn write_semantic_core(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
+fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], generic_only: bool) -> bool {
     mut pool = types.new()
     let builtins = { types.init_builtins(&mut pool) }
     let inferred = { types.add_simple(&mut pool, types.inferred_kind()) }
     mut node_types = list.new[types.TypeIdx]()
     mut checked = list.new[u8]()
     mut computed = list.new[u32]()
+    mut origins = list.new[ast.CloneOrigin]()
+    mut generic_cache = generics.new_cache()
     mut index: usize = 0
     while index < graph.nodes_len {
         { let _ = list.append(&mut node_types, types.none_type()) }
@@ -1104,7 +1487,12 @@ fn write_semantic_core(graph: &mut module_graph.ModuleGraph, out: &mut list.List
         .computed_data = computed.data,
         .computed_len = computed.len,
         .computed_capacity = computed.capacity,
+        .origins_data = origins.data,
+        .origins_len = origins.len,
+        .origins_capacity = origins.capacity,
         .builtins_data = unsafe { (&builtins) as usize },
+        .generics_data = unsafe { (&generic_cache) as usize },
+        .active_instance = generics.no_instance_index(),
         .current_source_id = 0,
         .return_type = builtins.void_ty,
         .inferred_ty = inferred.value,
@@ -1112,7 +1500,7 @@ fn write_semantic_core(graph: &mut module_graph.ModuleGraph, out: &mut list.List
         .in_function = 0,
         .failed = 0,
     }
-    if !check_context.append_text(out, "wfr-semantic-core 1\nentry ") { return false }
+    if !check_context.append_text(out, if generic_only { "wfr-generics 1\nentry " } else { "wfr-semantic-core 1\nentry " }) { return false }
     let entry = module_graph.display_path(&graph.*, module_graph.entry_path(&graph.*))
     let quoted = { ast.write_quoted(out, entry) }
     if match quoted { Ok(_) => false, Err(_) => true } { return false }
@@ -1120,8 +1508,10 @@ fn write_semantic_core(graph: &mut module_graph.ModuleGraph, out: &mut list.List
     let initial = module_graph.diagnostics_of(&graph.*)
     if !diagnostics.has_errors(&initial) {
         { check_context.predeclare(&mut ctx, &graph.*) }
-        let abi_written = { check_calls.write_abi(&mut ctx, &graph.*, out) }
-        if !abi_written { return false }
+        if !generic_only {
+            let abi_written = { check_calls.write_abi(&mut ctx, &graph.*, out) }
+            if !abi_written { return false }
+        }
         let module_items = module_graph.modules_of(&graph.*)
         mut module_index: usize = 0
         while module_index < module_items.len {
@@ -1140,7 +1530,21 @@ fn write_semantic_core(graph: &mut module_graph.ModuleGraph, out: &mut list.List
             module_index += 1 as usize
         }
     }
+    if generic_only {
+        if !check_context.append_text(out, "instances\n") { return false }
+        let cache = check_context.cache_of(&ctx)
+        let nodes = module_graph.nodes_of(&graph.*)
+        if !generics.write_instance_set(&cache, &nodes, out) { return false }
+    }
     if !check_context.append_text(out, "diagnostics\n") { return false }
     if !module_graph.write_diagnostics(&graph.*, out) { return false }
     return ctx.failed == 0
+}
+
+fn write_semantic_core(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
+    return write_report(graph, out, false)
+}
+
+fn write_generics(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
+    return write_report(graph, out, true)
 }

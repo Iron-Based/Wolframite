@@ -1,0 +1,8 @@
+fn empty[T]() -> T {
+    unreachable
+}
+
+fn main() -> i32 {
+    let value = empty()
+    return 0
+}

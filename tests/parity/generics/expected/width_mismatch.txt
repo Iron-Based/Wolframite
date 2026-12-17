@@ -1,0 +1,7 @@
+wfr-generics 1
+entry "width_mismatch.wfr"
+instances
+diagnostics
+rejected errors=2 warnings=0 notes=0 infos=0
+error semantic width_mismatch.wfr:4:15
+error semantic width_mismatch.wfr:5:16

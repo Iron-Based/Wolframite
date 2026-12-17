@@ -11,6 +11,7 @@ const Tungsten = @import("Tungsten");
 const link_mod = @import("ore/link.zig");
 const type_parity = @import("type_parity.zig");
 const semantic_core_parity = @import("semantic_core_parity.zig");
+const generics_parity = @import("generics_parity.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -166,6 +167,9 @@ fn runMain(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     if (args.len > 0 and std.mem.eql(u8, args[0], "semantic-core")) {
         return runSemanticCoreCommand(gpa, io, args[1..]);
     }
+    if (args.len > 0 and std.mem.eql(u8, args[0], "generics")) {
+        return runGenericsCommand(gpa, io, args[1..]);
+    }
 
     var options: Options = .{ .target = hostTarget() };
     var i: usize = 0;
@@ -254,6 +258,15 @@ fn runSemanticCoreCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 
     const first = try semantic_core_parity.produce(gpa, io, args[0]);
     const second = try semantic_core_parity.produce(gpa, io, args[0]);
     try expectEqualBytes(first, second, error.SemanticCoreDumpNotDeterministic);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[1], .data = first });
+    return 0;
+}
+
+fn runGenericsCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
+    if (args.len != 2) return usageError(io, "generics requires a source path and output file");
+    const first = try generics_parity.produce(gpa, io, args[0]);
+    const second = try generics_parity.produce(gpa, io, args[0]);
+    try expectEqualBytes(first, second, error.GenericDumpNotDeterministic);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[1], .data = first });
     return 0;
 }
@@ -1093,6 +1106,7 @@ fn printHelp(io: Io) void {
         \\  zig build parity -- resolution <source> <output-file>
         \\  zig build parity -- types <source> <output-file>
         \\  zig build parity -- semantic-core <source> <output-file>
+        \\  zig build parity -- generics <source> <output-file>
         \\  <compiler> snapshot <source> <output-dir> [--target <triple>] [--run|--no-run]
         \\                  [--stdin <path>] [--expect accept|reject]
         \\

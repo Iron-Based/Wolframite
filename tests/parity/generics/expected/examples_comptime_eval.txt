@@ -1,0 +1,6 @@
+wfr-generics 1
+entry "comptime_eval.wfr"
+instances
+m0:sum_to__i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

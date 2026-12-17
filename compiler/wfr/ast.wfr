@@ -29,6 +29,11 @@ struct NodeIdx {
     value: u32,
 }
 
+struct CloneOrigin {
+    original: u32,
+    clone: u32,
+}
+
 enum AstError { OutOfMemory, HandleOverflow, InvalidHandle }
 
 enum BinaryOp {
@@ -421,6 +426,114 @@ fn set_node(nodes: &mut list.List[Node], index: NodeIdx, item_addr: usize) {
     if index.value == 0 || index.value as usize >= nodes.len { unreachable }
     let offset = index.value as usize * (@sizeOf(Node) as usize)
     if !mem.copy_bytes(nodes.data + offset, item_addr, @sizeOf(Node) as usize) { unreachable }
+}
+
+fn cloned_index(mapping: &list.List[CloneOrigin], original: u32, out: &mut u32) -> bool {
+    mut index = mapping.len
+    while index > 0 {
+        index -= 1 as usize
+        let link = list.read_at[CloneOrigin](mapping.data, index)
+        if link.original == original {
+            out.* = link.clone
+            return true
+        }
+    }
+    return false
+}
+
+fn original_node(origins: &list.List[CloneOrigin], clone: u32) -> u32 {
+    mut index = origins.len
+    while index > 0 {
+        index -= 1 as usize
+        let link = list.read_at[CloneOrigin](origins.data, index)
+        if link.clone == clone { return link.original }
+    }
+    return clone
+}
+
+fn clone_node_list(
+    nodes: &mut list.List[Node],
+    values: list.List[NodeIdx],
+    mapping: &mut list.List[CloneOrigin],
+    out: &mut list.List[NodeIdx],
+) -> bool {
+    mut cloned = list.new[NodeIdx]()
+    mut item_index: usize = 0
+    while item_index < values.len {
+        let child = list.read_at[NodeIdx](values.data, item_index)
+        mut child_clone: u32 = 0
+        if !clone_node(nodes, child.value, mapping, &mut child_clone) { return false }
+        let appended = { list.append(&mut cloned, index(child_clone)) }
+        if match appended { Ok(_) => false, Err(_) => true } { return false }
+        item_index += 1 as usize
+    }
+    out.* = cloned
+    return true
+}
+
+fn clone_node(
+    nodes: &mut list.List[Node],
+    original: u32,
+    mapping: &mut list.List[CloneOrigin],
+    out: &mut u32,
+) -> bool {
+    if original == 0 {
+        out.* = 0
+        return true
+    }
+    if cloned_index(&mapping.*, original, out) { return true }
+    if original as usize >= nodes.len { return false }
+    mut source = new_node(null_literal_kind())
+    { read_node(&nodes.*, index(original), &mut source) }
+    mut cloned = source
+    mut clone_idx = none()
+    let appended = { append_node(nodes, unsafe { (&cloned) as usize }, &mut clone_idx) }
+    if match appended { Ok(_) => false, Err(_) => true } { return false }
+    let link = CloneOrigin{ .original = original, .clone = clone_idx.value }
+    let linked = { list.append(mapping, link) }
+    if match linked { Ok(_) => false, Err(_) => true } { return false }
+
+    mut slot: u32 = 0
+    while slot < 5 {
+        let child = if slot == 0 { source.child0 } else if slot == 1 { source.child1 } else if slot == 2 { source.child2 } else if slot == 3 { source.child3 } else { source.child4 }
+        if child != 0 {
+            mut child_clone: u32 = 0
+            if !clone_node(nodes, child, mapping, &mut child_clone) { return false }
+            child_to_node(&mut cloned, slot, index(child_clone))
+        }
+        slot += 1
+    }
+    slot = 0
+    while slot < 3 {
+        let values = if slot == 0 { list0_of(&source) } else if slot == 1 { list1_of(&source) } else { list2_of(&source) }
+        if values.len != 0 {
+            mut cloned_values = list.new[NodeIdx]()
+            if !clone_node_list(nodes, values, mapping, &mut cloned_values) { return false }
+            list_to_node(&mut cloned, slot, cloned_values)
+        }
+        slot += 1
+    }
+    { set_node(nodes, clone_idx, unsafe { (&cloned) as usize }) }
+    out.* = clone_idx.value
+    return true
+}
+
+fn clone_subtree(
+    nodes: &mut list.List[Node],
+    root: NodeIdx,
+    origins: &mut list.List[CloneOrigin],
+    out: &mut NodeIdx,
+) -> bool {
+    mut mapping = list.new[CloneOrigin]()
+    if !clone_node(nodes, root.value, &mut mapping, &mut out.value) { return false }
+    mut index: usize = 0
+    while index < mapping.len {
+        let link = list.read_at[CloneOrigin](mapping.data, index)
+        let appended = { list.append(origins, link) }
+        if match appended { Ok(_) => false, Err(_) => true } { return false }
+        index += 1 as usize
+    }
+    return true
 }
 
 fn empty_nodes() -> list.List[NodeIdx] {

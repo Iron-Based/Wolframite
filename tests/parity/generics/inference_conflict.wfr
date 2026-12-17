@@ -1,0 +1,8 @@
+fn same[T](left: T, right: T) -> T {
+    return left
+}
+
+fn main() -> i32 {
+    let value = same(1, 2.0)
+    return 0
+}

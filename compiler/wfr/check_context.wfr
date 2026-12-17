@@ -3,6 +3,7 @@
 // caller's ambient region and use flat region-owned descriptors.
 
 import ast
+import generics
 import module_graph
 import resolve
 import types
@@ -27,7 +28,12 @@ struct Checker {
     computed_data: usize,
     computed_len: usize,
     computed_capacity: usize,
+    origins_data: usize,
+    origins_len: usize,
+    origins_capacity: usize,
     builtins_data: usize,
+    generics_data: usize,
+    active_instance: u32,
     current_source_id: u32,
     return_type: u32,
     inferred_ty: u32,
@@ -57,6 +63,24 @@ fn sources_of(ctx: &Checker) -> list.List[types.SourceText] {
 
 fn builtins_of(ctx: &Checker) -> types.BuiltinTypes {
     return unsafe { (ctx.builtins_data as &types.BuiltinTypes).* }
+}
+
+fn cache_of(ctx: &Checker) -> generics.Cache {
+    return unsafe { (ctx.generics_data as &generics.Cache).* }
+}
+
+fn set_cache(ctx: &mut Checker, cache: generics.Cache) {
+    unsafe { (ctx.generics_data as &mut generics.Cache).* = cache }
+}
+
+fn origins_of(ctx: &Checker) -> list.List[ast.CloneOrigin] {
+    return list.List[ast.CloneOrigin]{ .data = ctx.origins_data, .len = ctx.origins_len, .capacity = ctx.origins_capacity }
+}
+
+fn set_origins(ctx: &mut Checker, origins: list.List[ast.CloneOrigin]) {
+    ctx.origins_data = origins.data
+    ctx.origins_len = origins.len
+    ctx.origins_capacity = origins.capacity
 }
 
 fn node_at(graph: &module_graph.ModuleGraph, idx: u32) -> ast.Node {
@@ -110,7 +134,43 @@ fn is_computed_binding(ctx: &Checker, decl: u32) -> bool {
     return false
 }
 
+fn active_argument(ctx: &Checker, decl: u32) -> types.TypeIdx {
+    if ctx.active_instance == generics.no_instance_index() { return types.none_type() }
+    let cache = cache_of(&ctx.*)
+    if ctx.active_instance as usize >= cache.instances_len { return types.none_type() }
+    let instance = list.read_at[generics.GenericInstance](cache.instances_data, ctx.active_instance as usize)
+    let params = generics.instance_params(instance)
+    let args = generics.instance_args(instance)
+    mut index: usize = 0
+    while index < params.len && index < args.len {
+        let param = list.read_at[ast.NodeIdx](params.data, index)
+        if param.value == decl { return list.read_at[types.TypeIdx](args.data, index) }
+        index += 1 as usize
+    }
+    return types.none_type()
+}
+
+fn active_clone(ctx: &Checker, decl: u32) -> u32 {
+    if ctx.active_instance == generics.no_instance_index() { return decl }
+    let cache = cache_of(&ctx.*)
+    if ctx.active_instance as usize >= cache.instances_len { return decl }
+    let instance = list.read_at[generics.GenericInstance](cache.instances_data, ctx.active_instance as usize)
+    if decl >= instance.clone && decl < instance.clone_limit { return decl }
+    let origins = origins_of(&ctx.*)
+    mut index: usize = 0
+    while index < origins.len {
+        let link = list.read_at[ast.CloneOrigin](origins.data, index)
+        if link.original == decl && link.clone >= instance.clone && link.clone < instance.clone_limit { return link.clone }
+        index += 1 as usize
+    }
+    return decl
+}
+
 fn ensure_type(ctx: &mut Checker, idx: u32) -> types.TypeIdx {
+    let argument = active_argument(&ctx.*, idx)
+    if argument.value != 0 { return argument }
+    let clone = active_clone(&ctx.*, idx)
+    if clone != idx { return ensure_type(ctx, clone) }
     let existing = stored_type(&ctx.*, idx)
     if existing.value != 0 { return existing }
     let inferred = types.type_index(ctx.inferred_ty)
@@ -121,6 +181,26 @@ fn ensure_type(ctx: &mut Checker, idx: u32) -> types.TypeIdx {
 fn is_checked(ctx: &Checker, idx: u32) -> bool {
     if idx as usize >= ctx.checked_len { return false }
     return list.read_at[u8](ctx.checked_data, idx as usize) != 0
+}
+
+fn grow_node_caches(ctx: &mut Checker, target: usize) -> bool {
+    mut node_types = list.List[types.TypeIdx]{ .data = ctx.node_types_data, .len = ctx.node_types_len, .capacity = ctx.node_types_capacity }
+    mut checked = list.List[u8]{ .data = ctx.checked_data, .len = ctx.checked_len, .capacity = ctx.checked_capacity }
+    while node_types.len < target {
+        let appended = { list.append(&mut node_types, types.none_type()) }
+        if match appended { Ok(_) => false, Err(_) => true } { return false }
+    }
+    while checked.len < target {
+        let appended = { list.append(&mut checked, 0 as u8) }
+        if match appended { Ok(_) => false, Err(_) => true } { return false }
+    }
+    ctx.node_types_data = node_types.data
+    ctx.node_types_len = node_types.len
+    ctx.node_types_capacity = node_types.capacity
+    ctx.checked_data = checked.data
+    ctx.checked_len = checked.len
+    ctx.checked_capacity = checked.capacity
+    return true
 }
 
 fn resolve_placeholder(ctx: &mut Checker, placeholder: types.TypeIdx, concrete: types.TypeIdx) -> types.TypeIdx {
@@ -178,7 +258,7 @@ fn empty_binding() -> resolve.Binding {
     }
 }
 
-fn binding_at(graph: &module_graph.ModuleGraph, idx: u32, out: &mut resolve.Binding) -> bool {
+fn direct_binding_at(graph: &module_graph.ModuleGraph, idx: u32, out: &mut resolve.Binding) -> bool {
     let bindings = module_graph.bindings_of(&graph.*)
     mut index: usize = 0
     while index < bindings.len {
@@ -188,6 +268,17 @@ fn binding_at(graph: &module_graph.ModuleGraph, idx: u32, out: &mut resolve.Bind
             return true
         }
         index += 1 as usize
+    }
+    return false
+}
+
+fn binding_at(ctx: &Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut resolve.Binding) -> bool {
+    if direct_binding_at(graph, idx, out) { return true }
+    let origins = origins_of(&ctx.*)
+    let original = ast.original_node(&origins, idx)
+    if original != idx && direct_binding_at(graph, original, out) {
+        out.use_node = idx
+        return true
     }
     out.* = empty_binding()
     return false
@@ -323,7 +414,7 @@ fn infer_type_name(ctx: &mut Checker, graph: &module_graph.ModuleGraph, idx: u32
     let builtin = builtin_type(&ctx.*, name)
     if builtin.value != 0 { return builtin }
     mut bound = empty_binding()
-    if binding_at(graph, idx, &mut bound) && bound.decl_node != 0 {
+    if binding_at(&ctx.*, graph, idx, &mut bound) && bound.decl_node != 0 {
         return ensure_type(ctx, bound.decl_node)
     }
     let generic = generic_type_named(&ctx.*, graph, name)
@@ -356,13 +447,36 @@ fn apply_type(ctx: &mut Checker, graph: &module_graph.ModuleGraph, base: u32, ar
     let pool = pool_of(&ctx.*)
     mut sem = types.new_sem_type(types.void_kind())
     { types.read_type(&pool, base_ty, &mut sem) }
-    if sem.kind == types.struct_kind() as u8 {
-        return add_applied(ctx, sem.decl, args, types.applied_struct_kind())
+    if sem.kind != types.struct_kind() as u8 && sem.kind != types.enum_kind() as u8 {
+        return types.type_index(ctx.inferred_ty)
     }
-    if sem.kind == types.enum_kind() as u8 {
-        return add_applied(ctx, sem.decl, args, types.applied_enum_kind())
+    let declaration = node_at(graph, sem.decl)
+    if list0_value(declaration).len != args.len {
+        return types.type_index(builtins_of(&ctx.*).void_ty)
     }
-    return types.type_index(ctx.inferred_ty)
+    return apply_concrete(ctx, sem.decl, args, sem.kind == types.enum_kind() as u8)
+}
+
+fn apply_concrete(ctx: &mut Checker, decl: u32, args: list.List[types.TypeIdx], is_enum: bool) -> types.TypeIdx {
+    let pool = pool_of(&ctx.*)
+    mut cache = cache_of(&ctx.*)
+    mut mutable_pool = pool
+    mut result = types.none_type()
+    let applied = { generics.apply_type(&mut cache, &mut mutable_pool, decl, args, is_enum, &mut result) }
+    { set_pool(ctx, mutable_pool) }
+    { set_cache(ctx, cache) }
+    if !applied {
+        ctx.failed = 1
+        return types.none_type()
+    }
+    return result
+}
+
+fn substitute_type(ctx: &mut Checker, ty: types.TypeIdx, args: list.List[types.TypeIdx]) -> types.TypeIdx {
+    mut pool = pool_of(&ctx.*)
+    let result = { generics.subst_type(&mut pool, ty, args) }
+    { set_pool(ctx, pool) }
+    return types.type_index(result.value)
 }
 
 fn const_array_size(ctx: &Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u64) -> bool {
@@ -384,6 +498,11 @@ fn infer_type(ctx: &mut Checker, graph: &module_graph.ModuleGraph, idx: u32) -> 
     mut result = types.type_index(ctx.inferred_ty)
     if node.kind == ast.identifier_kind() as u8 {
         result = infer_type_name(ctx, graph, idx, ref0_value(node))
+    } else if node.kind == ast.field_access_kind() as u8 {
+        mut bound = empty_binding()
+        if binding_at(&ctx.*, graph, idx, &mut bound) && bound.decl_node != 0 {
+            result = ensure_type(ctx, bound.decl_node)
+        }
     } else if node.kind == ast.unary_operation_kind() as u8 {
         if node.op == ast.ref_op() as u8 || node.op == ast.mut_ref_op() as u8 {
             let elem = infer_type(ctx, graph, node.child0)

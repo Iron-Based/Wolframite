@@ -23,6 +23,7 @@ import check_expr
 import check_calls
 import check_match
 import check_casts
+import generics
 import lib::diagnostics
 import lib::fs
 import lib::intern

@@ -1,0 +1,6 @@
+wfr-generics 1
+entry "main.wfr"
+instances
+m0:greet__m0_Person
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

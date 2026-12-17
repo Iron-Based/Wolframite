@@ -1,0 +1,6 @@
+wfr-generics 1
+entry "explicit_arity.wfr"
+instances
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic explicit_arity.wfr:0:0

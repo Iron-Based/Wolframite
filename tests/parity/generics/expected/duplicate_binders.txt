@@ -1,0 +1,7 @@
+wfr-generics 1
+entry "duplicate_binders.wfr"
+instances
+diagnostics
+rejected errors=2 warnings=0 notes=0 infos=0
+error semantic duplicate_binders.wfr:1:26
+error semantic duplicate_binders.wfr:2:22

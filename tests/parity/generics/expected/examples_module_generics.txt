@@ -1,0 +1,9 @@
+wfr-generics 1
+entry "module_generics.wfr"
+instances
+m1:identity__i32
+m1:identity__m2_Token
+m1:identity__m3_Token
+m1:make_pair__i32_i32
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

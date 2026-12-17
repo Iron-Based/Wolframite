@@ -1,0 +1,43 @@
+struct Pair[A, B] {
+    first: A,
+    second: B,
+}
+
+enum Choice[T] {
+    Some(T),
+    None,
+}
+
+fn identity[T](value: T) -> T {
+    return value
+}
+
+fn apply_i32(value: i32) -> i32 {
+    return value + 1
+}
+
+fn main() -> i32 {
+    let boolean = identity(true)
+    let i8_value = identity(1 as i8)
+    let i16_value = identity(1 as i16)
+    let i32_value = identity(1)
+    let i64_value = identity(1 as i64)
+    let u8_value = identity(1 as u8)
+    let u16_value = identity(1 as u16)
+    let u32_value = identity(1 as u32)
+    let u64_value = identity(1 as u64)
+    let f32_value = identity(1.0 as f32)
+    let f64_value = identity(1.0)
+    let string_value = identity("text")
+
+    let number = 7
+    let shared = identity(&number)
+    mut mutable: i32 = 8
+    let exclusive = identity(&mut mutable)
+    let array = identity([1, 2, 3])
+    let slice = identity(array[0..2])
+    let function = identity[fn(i32) -> i32](apply_i32)
+    let pair = identity(Pair{ .first = 1, .second = 2.0 })
+    let choice = identity(Some(1))
+    return 0
+}
