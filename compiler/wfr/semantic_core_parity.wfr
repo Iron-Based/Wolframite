@@ -62,8 +62,8 @@ test "semantic core parity over expression, call, and ABI corpus" {
             assert(check_case(source_path, expected_path))
             count += 1 as usize
         }
-        assert(count == 7)
-        print("semantic core parity: 7 corpus dumps passed twice")
+        assert(count == 110)
+        print("semantic core parity: 110 corpus dumps passed twice")
     }
     assert(mem.allocation_count() == baseline)
 }

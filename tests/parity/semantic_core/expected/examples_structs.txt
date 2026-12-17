@@ -1,0 +1,7 @@
+wfr-semantic-core 1
+entry "structs.wfr"
+abi at 6:4 copy=inline return=value params=words:2,words:2
+abi at 10:4 copy=scalar return=scalar params=words:2
+abi at 14:4 copy=scalar return=scalar params=-
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

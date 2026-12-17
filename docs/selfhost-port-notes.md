@@ -80,7 +80,7 @@ map. Rows marked *seed-only* stay in Zig by decision.
 | `semantic/module_graph.zig` | `module_graph.wfr` | import graph, load order, one-load-per-normalized-path |
 | `semantic/resolve.zig`, `semantic/scope.zig` | `resolve.wfr`, `scope.wfr` | decl resolution, shadowing, compiler-implicit `Option`/`Result` |
 | `semantic/types.zig` | `types.wfr`, `type_inference.wfr` | structural type representation; checked u32 handles; literal and strict-width inference; canonical type dumps |
-| `semantic/typecheck.zig`, `semantic/check/expr.zig`, `semantic/check/calls.zig`, `semantic/check/abi.zig` | `check_context.wfr`, `check_expr.wfr`, `check_calls.wfr`, `check_match.wfr`, `check_casts.wfr` | independent passes over a shared checker context; call and lowering code share aggregate ABI classification |
+| `semantic/typecheck.zig`, `semantic/check/expr.zig`, `semantic/check/calls.zig`, `semantic/check/abi.zig`, `semantic/check/match.zig`, `semantic/check/casts.zig` | `check_context.wfr`, `check_expr.wfr`, `check_calls.wfr`, `check_match.wfr`, `check_casts.wfr` | independent passes over a shared checker context; call and lowering code share aggregate ABI classification |
 | `semantic/generics.zig` | `generics.wfr` | constraints, instance cache |
 | `semantic/definite_init.zig` | `definite_init.wfr` | flow analysis |
 | `semantic/move_check.zig` | `move_check.wfr` | borrow/mutation, move/use-after-move, escape/region rules |
@@ -140,7 +140,7 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 
 | # | Zig wart today | Cleanup decision | Seed-side target | Status |
 |---|---|---|---|---|
-| 1 | `semantic/typecheck.zig` monolith (8,737 lines) | Four independent passes over a shared checker context: expression typing; call + ABI checking; match/pattern + exhaustiveness; cast matrix. wfc mirrors them as sibling `check_*.wfr` modules | `compiler/semantic/check/` | **open** — expression, call, and shared ABI modules landed; match and cast modules remain |
+| 1 | `semantic/typecheck.zig` monolith (8,737 lines) | Four independent passes over a shared checker context: expression typing; call + ABI checking; match/pattern + exhaustiveness; cast matrix. wfc mirrors them as sibling `check_*.wfr` modules | `compiler/semantic/check/` | **closed** — expression, call, shared ABI, match/pattern, and cast modules landed on both implementations; non-exhaustive fallback remains runtime behavior |
 | 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | open |
 | 3 | `parser/parser.zig` single file (2,834 lines) | Parser split by grammar level — `decls`, `types`, `stmts`, `exprs` beside the one recursive-descent driver; precedence table in exactly one place; one recovery policy | `compiler/parser/` submodules | **closed** |
 | 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open |
@@ -460,30 +460,53 @@ records use flat region-owned descriptors, nominal identity comes from resolver
 bindings, and canonical spellings retain nested parameters, arguments,
 elements, mutability, and return types rather than diagnostic abbreviations.
 
-Expression, call, and aggregate-ABI checks are run from the repository root:
+Expression, call, aggregate-ABI, match/pattern, enum-propagation, and cast checks
+are run from the repository root:
 
 ```text
 zig build ore -- test compiler/wfr/semantic_core_parity.wfr
 ```
 
-`compiler/wfr/semantic_core_parity.manifest` selects seven inputs: the existing
-`functions.wfr` and `arrays.wfr` examples plus five focused fixtures under
+`compiler/wfr/semantic_core_parity.manifest` selects **110** entries: 99 ordinary
+example, negative, resolver, and documentation inputs shared with the
+structural-type corpus, plus 11 focused fixtures under
 `tests/parity/semantic_core/`. The focused inputs cover direct and indirect
 calls, closures with contextual signatures, prelude calls, aggregate returns,
 inline versus bulk copies, register-word and indirect parameters, hidden return
-slots, unary/binary/array/condition errors, argument arity and type errors, and
-binding/return mismatches. Every `wfr-semantic-core 1` record matches the seed
-byte-for-byte on two independent graph loads and verifies ambient-region
-release. Records contain deterministic per-function ABI classes followed by
-acceptance, diagnostic counts, and diagnostic locations. The seed producer is
+slots, unary/binary/array/condition errors, argument arity and type errors,
+binding/return mismatches, scalar and enum matches, wildcard and payload
+patterns, match guards, `?` propagation, the legal and rejected cast matrices,
+`unsafe`-only conversions, cast rvalues, and computed-pointer dereferences. Every
+`wfr-semantic-core 1` record matches the seed byte-for-byte on two independent
+graph loads and verifies ambient-region release. Records contain deterministic
+per-function ABI classes followed by acceptance, diagnostic counts, and
+diagnostic locations. The seed producer is
 `zig build parity -- semantic-core <source> <output-file>`.
 
 On the seed side, `semantic/check/expr.zig` owns operator and mismatch rules,
-`semantic/check/calls.zig` owns direct/indirect argument checking, and
-`semantic/check/abi.zig` is shared with lowering. The Wolframite modules use the
-same 16-byte aggregate boundary and one region-owned checker context. Match,
-cast-legality, generic-instantiation, comptime-evaluation, and memory-safety
-diagnostics remain outside this record rather than being approximated.
+`semantic/check/calls.zig` owns direct/indirect argument checking,
+`semantic/check/abi.zig` is shared with lowering, `semantic/check/match.zig`
+owns pattern and guard checking, and `semantic/check/casts.zig` owns conversion
+classification and safety checks. The Wolframite modules use the same 16-byte
+aggregate boundary and one region-owned checker context. `check_match.wfr`
+also owns structural enum payload substitution and propagation rules;
+`check_casts.wfr` shares conversion classification with computed-pointer
+tracking.
+
+This is pass-scoped parity, not a claim of whole-semantic coverage. The memory-
+safety-only `bad_escape.wfr` and `definite_init.wfr` negatives remain outside the
+record. Inputs requiring behavior outside these passes are explicitly excluded:
+`type_model.wfr`, `aggregate_args.wfr`, `bootstrap/main.wfr`, `composition.wfr`,
+`comptime_branches.wfr`, `generics.wfr`, `module_generics.wfr`,
+`separate_objects.wfr`, and the semantics documentation's nested-closure input.
+`moves.wfr` and `wfr_abi_host.wfr` are also excluded rather than counting their
+current checker crashes as parity. These inputs retain their ordinary harness
+snapshots; no excluded result is silently treated as accepted or rejected.
+
+Non-exhaustive matches remain **accepted** by typechecking. Missing integer
+wildcards, missing enum variants, and guards that all fail are covered by
+`match_fallbacks.wfr`; their no-arm behavior is the existing source-located
+runtime panic, locked by the ordinary H1–H7 snapshots, not a semantic rejection.
 
 ### 4.2 Explicit baseline divergences
 
@@ -690,16 +713,19 @@ and `explicit_casts.wfr` (explicit conversions without implicit-width errors).
 These records check structural types and literal/integer inference only; they
 do not claim full expression-typechecking or lowering parity.
 
-### 5.12 Expression, call, and ABI inputs
+### 5.12 Expression, match, cast, and ABI inputs
 
-`compiler/wfr/semantic_core_parity.manifest` maps seven entries to seed-generated
+`compiler/wfr/semantic_core_parity.manifest` maps 110 entries to seed-generated
 `wfr-semantic-core 1` records under `tests/parity/semantic_core/expected/`.
-`examples/functions.wfr` and `examples/arrays.wfr` exercise ordinary direct
-calls, array values, indexing, slicing, assignments, and conditions. The
-`aggregate_abi.wfr`, `calls.wfr`, `expression_errors.wfr`, `call_errors.wfr`, and
-`binding_errors.wfr` fixtures cover inline/bulk aggregate classes, sret,
-register-word and indirect parameters, direct/indirect/prelude calls, contextual
-closures, and their positive and negative expression diagnostics. These records
-check expression and call acceptance, diagnostic counts/locations, and call ABI;
-they do not include later match, cast, generic, comptime, memory-safety, or
-lowering artifacts.
+Ninety-nine inputs are shared with the structural-type corpus; the remaining
+eleven are focused fixtures. `aggregate_abi.wfr`, `calls.wfr`,
+`expression_errors.wfr`, `call_errors.wfr`, and `binding_errors.wfr` cover
+aggregate classes, direct/indirect/prelude calls, contextual closures, and
+expression diagnostics. `matches.wfr`, `match_errors.wfr`, and
+`match_fallbacks.wfr` cover scalar/enum patterns, payload bindings, guards,
+propagation, and accepted non-exhaustive cases. `cast_matrix.wfr`,
+`cast_errors.wfr`, and `unsafe_cast_errors.wfr` cover every legal conversion
+family, every rejected conversion family, unsafe-only operations, cast rvalues,
+and computed-pointer dereferences. The manifest's exact exclusions are listed
+in §4.1; these records do not claim generic-instantiation, comptime-evaluation,
+memory-safety, or lowering parity.

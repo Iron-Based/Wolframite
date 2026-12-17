@@ -1,0 +1,19 @@
+wfr-semantic-core 1
+entry "unsafe_cast_errors.wfr"
+abi at 1:4 copy=scalar return=scalar params=scalar
+abi at 5:4 copy=scalar return=scalar params=scalar
+abi at 9:4 copy=scalar return=scalar params=scalar
+abi at 13:4 copy=scalar return=scalar params=scalar
+abi at 17:4 copy=scalar return=scalar params=scalar
+abi at 21:4 copy=scalar return=scalar params=-
+abi at 25:4 copy=scalar return=scalar params=scalar
+abi at 29:4 copy=scalar return=scalar params=scalar
+diagnostics
+rejected errors=7 warnings=0 notes=0 infos=0
+error semantic unsafe_cast_errors.wfr:2:12
+error semantic unsafe_cast_errors.wfr:6:12
+error semantic unsafe_cast_errors.wfr:10:12
+error semantic unsafe_cast_errors.wfr:14:12
+error semantic unsafe_cast_errors.wfr:18:12
+error semantic unsafe_cast_errors.wfr:22:20
+error semantic unsafe_cast_errors.wfr:31:12

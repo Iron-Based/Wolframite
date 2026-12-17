@@ -1,0 +1,12 @@
+wfr-semantic-core 1
+entry "regions.wfr"
+abi at 1:11 copy=scalar return=scalar params=-
+abi at 8:4 copy=inline return=value params=scalar
+abi at 12:4 copy=scalar return=scalar params=-
+abi at 20:4 copy=inline return=value params=scalar
+abi at 27:4 copy=inline return=value params=scalar
+abi at 37:4 copy=inline return=value params=scalar
+abi at 46:4 copy=inline return=value params=scalar
+abi at 55:4 copy=scalar return=scalar params=-
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

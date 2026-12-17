@@ -1,0 +1,38 @@
+enum A {
+    X(i32),
+    Y,
+}
+
+enum B {
+    X(String),
+    Z,
+}
+
+fn wrongVariant(value: A) -> i32 {
+    return match value {
+        Z => 0,
+        _ => 1,
+    }
+}
+
+fn enumGuard(value: A) -> i32 {
+    return match value {
+        X(v) if v => v,
+        _ => 0,
+    }
+}
+
+fn scalarGuard(value: i32) -> i32 {
+    return match value {
+        0 if 1 => 2,
+        _ => 3,
+    }
+}
+
+fn badPropagation(value: i32) -> i32 {
+    return value?
+}
+
+fn wrongPropagationReturn(value: Option[i32]) -> Result[i32, String] {
+    return value?
+}

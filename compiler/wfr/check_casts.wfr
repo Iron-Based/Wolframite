@@ -1,0 +1,95 @@
+// Explicit cast classification and safety checks over the shared checker context.
+
+import check_context
+import module_graph
+import types
+import lib::mem
+import lib::string_builder
+
+enum CastKind { Identity, Numeric, EnumTag, PtrToInt, IntToPtr, Bitcast, Invalid }
+
+fn float_bits(kind: u8) -> u16 {
+    if kind == types.f16_kind() as u8 { return 16 }
+    if kind == types.f32_kind() as u8 { return 32 }
+    return 64
+}
+
+fn cast_kind(ctx: &check_context.Checker, operand: types.TypeIdx, target: types.TypeIdx) -> CastKind {
+    let pool = check_context.pool_of(&ctx.*)
+    if types.types_equal(&pool, operand, target) { return Identity }
+
+    mut operand_sem = types.new_sem_type(types.void_kind())
+    mut target_sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, operand, &mut operand_sem) }
+    { types.read_type(&pool, target, &mut target_sem) }
+    let builtins = check_context.builtins_of(&ctx.*)
+
+    if operand_sem.kind == types.pointer_kind() as u8 && (target.value == builtins.usize_ty || target.value == builtins.isize_ty) {
+        return PtrToInt
+    }
+    if (operand.value == builtins.usize_ty || operand.value == builtins.isize_ty) && target_sem.kind == types.pointer_kind() as u8 {
+        return IntToPtr
+    }
+    if operand_sem.kind == types.pointer_kind() as u8 && target_sem.kind == types.pointer_kind() as u8 {
+        return Bitcast
+    }
+
+    let operand_numeric = operand_sem.kind == types.int_kind() as u8 || operand_sem.kind == types.float_kind() as u8
+    let target_numeric = target_sem.kind == types.int_kind() as u8 || target_sem.kind == types.float_kind() as u8
+    if operand_numeric && target_numeric {
+        if operand_sem.kind == types.float_kind() as u8 && operand_sem.float_kind != types.f16_kind() as u8 && target_sem.kind == types.int_kind() as u8 && float_bits(operand_sem.float_kind) == target_sem.bits {
+            return Bitcast
+        }
+        if operand_sem.kind == types.int_kind() as u8 && target_sem.kind == types.float_kind() as u8 && target_sem.float_kind != types.f16_kind() as u8 && operand_sem.bits == float_bits(target_sem.float_kind) {
+            return Bitcast
+        }
+        return Numeric
+    }
+
+    if (operand_sem.kind == types.enum_kind() as u8 || operand_sem.kind == types.applied_enum_kind() as u8) && target_sem.kind == types.int_kind() as u8 {
+        return EnumTag
+    }
+    return Invalid
+}
+
+fn is_computed_cast(ctx: &check_context.Checker, operand: types.TypeIdx, target: types.TypeIdx) -> bool {
+    let kind = cast_kind(&ctx.*, operand, target) as u8
+    if kind != IntToPtr as u8 && kind != Bitcast as u8 { return false }
+    let pool = check_context.pool_of(&ctx.*)
+    mut target_sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, target, &mut target_sem) }
+    return target_sem.kind == types.pointer_kind() as u8
+}
+
+fn cast_message(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, prefix: String, operand: types.TypeIdx, target: types.TypeIdx, suffix: String) -> String {
+    mut message = string_builder.new()
+    { let _ = check_context.append_text(&mut message, prefix) }
+    { let _ = check_context.append_text(&mut message, check_context.type_name(&ctx.*, &graph.*, operand)) }
+    { let _ = check_context.append_text(&mut message, "' to '") }
+    { let _ = check_context.append_text(&mut message, check_context.type_name(&ctx.*, &graph.*, target)) }
+    { let _ = check_context.append_text(&mut message, suffix) }
+    return mem.raw_slice[u8](message.data, message.len)
+}
+
+fn check_cast(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, operand: types.TypeIdx, target: types.TypeIdx) -> types.TypeIdx {
+    let pool = check_context.pool_of(&ctx.*)
+    mut operand_sem = types.new_sem_type(types.void_kind())
+    mut target_sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, operand, &mut operand_sem) }
+    { types.read_type(&pool, target, &mut target_sem) }
+    if operand_sem.kind == types.inferred_kind() as u8 || target_sem.kind == types.inferred_kind() as u8 {
+        return target
+    }
+
+    let kind = cast_kind(&ctx.*, operand, target) as u8
+    if kind == Invalid as u8 {
+        let message = cast_message(&ctx.*, &graph.*, "invalid cast from '", operand, target, "': expected a numeric/enum conversion or an unsafe pointer, pointer-width integer, or same-size scalar bitcast")
+        { check_context.error_at(ctx, graph, idx, "InvalidCast", message) }
+    } else if kind == PtrToInt as u8 || kind == IntToPtr as u8 || kind == Bitcast as u8 {
+        if ctx.unsafe_depth == 0 {
+            let message = cast_message(&ctx.*, &graph.*, "cast from '", operand, target, "' requires an 'unsafe' block")
+            { check_context.error_at(ctx, graph, idx, "UnsafeCast", message) }
+        }
+    }
+    return target
+}

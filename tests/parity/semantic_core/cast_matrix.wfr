@@ -1,0 +1,40 @@
+enum E {
+    A,
+    B,
+}
+
+struct Box {
+    value: i32,
+}
+
+fn identity(box: Box, flag: bool, text: String, values: [1]i32, callback: fn() -> i32) {
+    let same_box = box as Box
+    let same_flag = flag as bool
+    let same_text = text as String
+    let same_values = values as [1]i32
+    let same_callback = callback as fn() -> i32
+}
+
+fn numeric(value: i32, float: f64) {
+    let signed = value as i64
+    let unsigned = value as u32
+    let to_float = value as f64
+    let to_int = float as i32
+    let narrow_float = float as f32
+}
+
+fn tag(value: E) -> u64 {
+    return value as u64
+}
+
+fn bitcasts(value: f32, wide: f64, pointer: &i32, address: usize, signed: isize) {
+    let f32_bits = unsafe { value as u32 }
+    let f32_again = unsafe { f32_bits as f32 }
+    let f64_bits = unsafe { wide as i64 }
+    let f64_again = unsafe { f64_bits as f64 }
+    let address_value = unsafe { pointer as usize }
+    let signed_address = unsafe { pointer as isize }
+    let restored = unsafe { address as &i32 }
+    let signed_restored = unsafe { signed as &i32 }
+    let bytes = unsafe { restored as &u8 }
+}

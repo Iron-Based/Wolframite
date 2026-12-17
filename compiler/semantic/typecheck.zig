@@ -9,6 +9,8 @@ const definite_init = @import("definite_init.zig");
 const move_check = @import("move_check.zig");
 const expr_mod = @import("check/expr.zig");
 const calls_mod = @import("check/calls.zig");
+const casts_mod = @import("check/casts.zig");
+const match_mod = @import("check/match.zig");
 
 const Allocator = std.mem.Allocator;
 const AstArena = ast.AstArena;
@@ -20,7 +22,6 @@ const BinaryOp = ast.BinaryOp;
 const TypePool = types_mod.TypePool;
 const TypeIdx = types_mod.TypeIdx;
 const SemType = types_mod.SemType;
-const FloatKind = types_mod.FloatKind;
 const GenericInfo = generics_mod.GenericInfo;
 const GenericInstance = generics_mod.GenericInstance;
 const ComptimeValue = generics_mod.ComptimeValue;
@@ -30,15 +31,7 @@ const PendingKind = enum { param, closure_ret };
 
 /// The conversion selected for an `as` expression. Pointer conversions and
 /// bitcasts are distinct because they are the unsafe-only part of the matrix.
-pub const CastKind = enum {
-    identity,
-    numeric,
-    enum_tag,
-    ptr_to_int,
-    int_to_ptr,
-    bitcast,
-    invalid,
-};
+pub const CastKind = casts_mod.CastKind;
 
 /// An unresolved type (R11b, "unification only"). A closure parameter or a
 /// closure's inferred return type registers a per-binder `placeholder`
@@ -548,7 +541,7 @@ pub const TypeChecker = struct {
         );
     }
 
-    fn nameSlice(self: *const TypeChecker, ref: StringRef) []const u8 {
+    pub fn nameSlice(self: *const TypeChecker, ref: StringRef) []const u8 {
         return self.arena.sourceSlice(ref, self.source);
     }
 
@@ -584,7 +577,7 @@ pub const TypeChecker = struct {
         self.diagnostics.add(.note, .semantic, msg, loc) catch {};
     }
 
-    fn setNodeType(self: *TypeChecker, node: NodeIdx, ty: TypeIdx) void {
+    pub fn setNodeType(self: *TypeChecker, node: NodeIdx, ty: TypeIdx) void {
         const idx = node.toInt();
         while (self.state.node_types.items.len <= idx) {
             self.state.node_types.append(self.allocator, self.void_ty) catch @panic("OOM");
@@ -3203,7 +3196,7 @@ pub const TypeChecker = struct {
         expr_mod.reportTypeMismatch(self, expr_idx, left_ty, right_ty, fallback_fmt);
     }
 
-    fn inferTypeRef(self: *TypeChecker, expr_idx: NodeIdx) TypeIdx {
+    pub fn inferTypeRef(self: *TypeChecker, expr_idx: NodeIdx) TypeIdx {
         const prev = self.in_type_ref;
         self.in_type_ref = true;
         defer self.in_type_ref = prev;
@@ -3318,62 +3311,12 @@ pub const TypeChecker = struct {
     // Casts (`expr as T`, docs/semantics.md R52)
     // ========================================================================
 
-    /// Type `operand as Target`: the result is the target type, checked against
-    /// the legal conversion matrix. An unresolved operand (a closure
-    /// placeholder) is accepted permissively, mirroring R11b comparisons.
     fn inferCast(self: *TypeChecker, expr_idx: NodeIdx, c: anytype) TypeIdx {
-        const operand_ty = self.inferExprType(c.operand);
-        const target_ty = self.inferTypeRef(c.target);
-        const operand_sem = self.type_pool.get(operand_ty);
-        // An unresolved operand or target stays permissive (R11b): the cast
-        // produces the target type and unification resolves the rest.
-        if (operand_sem == .inferred or self.type_pool.get(target_ty) == .inferred) return target_ty;
-
-        switch (self.castKind(operand_ty, target_ty)) {
-            .invalid => self.errorAt(expr_idx, "invalid cast from '{s}' to '{s}': expected a numeric/enum conversion or an unsafe pointer, pointer-width integer, or same-size scalar bitcast", .{
-                self.typeName(operand_ty), self.typeName(target_ty),
-            }),
-            .ptr_to_int, .int_to_ptr, .bitcast => if (self.unsafe_depth == 0) {
-                self.errorAt(expr_idx, "cast from '{s}' to '{s}' requires an 'unsafe' block", .{
-                    self.typeName(operand_ty), self.typeName(target_ty),
-                });
-            },
-            else => {},
-        }
-        return target_ty;
+        return casts_mod.inferCast(self, expr_idx, c);
     }
 
-    /// Classify the legal cast matrix (R52/R52a). Equal-width f32/f64 and
-    /// integer conversions are bitcasts rather than numeric conversions;
-    /// differing widths retain ordinary `sitofp`/`fptosi` behavior.
     pub fn castKind(self: *const TypeChecker, operand_ty: TypeIdx, target_ty: TypeIdx) CastKind {
-        if (self.typesEqual(operand_ty, target_ty)) return .identity;
-        const operand_sem = self.type_pool.get(operand_ty);
-        const target_sem = self.type_pool.get(target_ty);
-
-        if (operand_sem == .pointer and (target_ty == self.usize_ty or target_ty == self.isize_ty)) {
-            return .ptr_to_int;
-        }
-        if ((operand_ty == self.usize_ty or operand_ty == self.isize_ty) and target_sem == .pointer) {
-            return .int_to_ptr;
-        }
-        if (operand_sem == .pointer and target_sem == .pointer) return .bitcast;
-
-        const operand_is_num = operand_sem == .int or operand_sem == .float;
-        const target_is_num = target_sem == .int or target_sem == .float;
-        if (operand_is_num and target_is_num) {
-            if (operand_sem == .float and operand_sem.float != .f16 and target_sem == .int and
-                floatBits(operand_sem.float) == target_sem.int.bits) return .bitcast;
-            if (operand_sem == .int and target_sem == .float and target_sem.float != .f16 and
-                operand_sem.int.bits == floatBits(target_sem.float)) return .bitcast;
-            return .numeric;
-        }
-
-        // An enum value converts to its tag: a plain integer type reads the
-        // variant index the aggregate carries in its first slot.
-        const operand_is_enum = operand_sem == .enum_type or operand_sem == .applied_enum;
-        if (operand_is_enum and target_sem == .int) return .enum_tag;
-        return .invalid;
+        return casts_mod.castKind(self, operand_ty, target_ty);
     }
 
     // ========================================================================
@@ -3508,11 +3451,11 @@ pub const TypeChecker = struct {
         }
     }
 
-    fn pushBorrowScope(self: *TypeChecker, parent: ?u32) !u32 {
+    pub fn pushBorrowScope(self: *TypeChecker, parent: ?u32) !u32 {
         return self.scopes.pushScope(parent);
     }
 
-    fn popBorrowScope(self: *TypeChecker) void {
+    pub fn popBorrowScope(self: *TypeChecker) void {
         const scope = self.scopes.currentScope();
         var kept: usize = 0;
         for (self.active_borrows.items) |borrow| {
@@ -3653,7 +3596,7 @@ pub const TypeChecker = struct {
         };
     }
 
-    fn recordStorage(self: *TypeChecker, decl_idx: NodeIdx) void {
+    pub fn recordStorage(self: *TypeChecker, decl_idx: NodeIdx) void {
         const depth = self.scopes.depth(self.scopes.currentScope());
         self.storage_depths.put(self.allocator, decl_idx, depth) catch @panic("OOM");
     }
@@ -5204,7 +5147,7 @@ pub const TypeChecker = struct {
     /// with the instance's type arguments substituted in (R27b). A field typed
     /// by one of the declaration's generic parameters (`Ok(T)`) becomes a
     /// `generic_param` placeholder that the substitution replaces.
-    fn enumPayloadType(
+    pub fn enumPayloadType(
         self: *TypeChecker,
         gparams: NodeList,
         args: []const TypeIdx,
@@ -5426,110 +5369,28 @@ pub const TypeChecker = struct {
     }
 
     fn checkMatchGuard(self: *TypeChecker, arm_idx: NodeIdx) void {
-        const arm = self.arena.get(arm_idx);
-        const guard = arm.match_arm.guard orelse return;
-        const guard_ty = self.inferExprType(guard);
-        if (!self.typesEqual(guard_ty, self.bool_ty)) {
-            self.errorAt(guard, "match guard must be bool, got '{s}'", .{self.typeName(guard_ty)});
-        }
+        match_mod.checkMatchGuard(self, arm_idx);
     }
 
     fn checkMatchStmt(self: *TypeChecker, stmt_idx: NodeIdx, m: anytype) anyerror!void {
-        const scrut_ty = self.inferExprType(m.scrutinee);
-        const scrut_sem = self.type_pool.get(scrut_ty);
-        if (scrut_sem == .enum_type) {
-            const enum_node = scrut_sem.enum_type;
-            for (m.arms.indices) |arm_idx| {
-                _ = try self.checkEnumArm(arm_idx, enum_node, &.{});
-            }
-        } else if (scrut_sem == .applied_enum) {
-            const enum_node = scrut_sem.applied_enum.decl;
-            const args = scrut_sem.applied_enum.args;
-            for (m.arms.indices) |arm_idx| {
-                _ = try self.checkEnumArm(arm_idx, enum_node, args);
-            }
-        } else {
-            for (m.arms.indices) |arm_idx| {
-                const arm = self.arena.get(arm_idx);
-                _ = self.inferExprType(arm.match_arm.pattern);
-                self.checkMatchGuard(arm_idx);
-                _ = self.inferExprType(arm.match_arm.body);
-            }
-        }
-        self.setNodeType(stmt_idx, self.void_ty);
+        return match_mod.checkMatchStmt(self, stmt_idx, m);
     }
 
-    /// Check one enum match arm: verify the pattern names a variant of
-    /// `enum_node`, bind its payload identifiers in an arm-local scope, and
-    /// type the body. Returns the body's type (for expression-position
-    /// matches). `args` are the scrutinee's type arguments, substituted into
-    /// the payload types (R25/R27b).
     fn checkEnumArm(
         self: *TypeChecker,
         arm_idx: NodeIdx,
         enum_node: NodeIdx,
         args: []const TypeIdx,
     ) anyerror!TypeIdx {
-        const arm = self.arena.get(arm_idx);
-        const pattern = self.arena.get(arm.match_arm.pattern);
-        // The `_` wildcard matches every variant and binds no payload.
-        if (self.isWildcardPattern(pattern)) {
-            _ = try self.pushBorrowScope(self.scopes.currentScope());
-            defer self.popBorrowScope();
-            _ = self.inferExprType(arm.match_arm.pattern);
-            self.checkMatchGuard(arm_idx);
-            return self.inferExprType(arm.match_arm.body);
-        }
-        const variant = self.enumVariantFor(enum_node, pattern) orelse {
-            self.errorAt(arm_idx, "match arm pattern must be a variant of this enum", .{});
-            _ = self.inferExprType(arm.match_arm.pattern);
-            return self.inferExprType(arm.match_arm.body);
-        };
-
-        _ = try self.pushBorrowScope(self.scopes.currentScope());
-        const variant_node = self.arena.get(variant.variant_node);
-        const gparams = self.arena.get(enum_node).enum_decl.generic_params;
-        if (pattern.* == .call) {
-            for (pattern.call.args.indices, 0..) |arg_idx, i| {
-                if (i >= variant_node.enum_variant.fields.indices.len) break;
-                const arg = self.arena.get(arg_idx);
-                if (arg.* != .identifier) continue;
-                const field_ty = self.enumPayloadType(gparams, args, variant_node.enum_variant.fields.indices[i]);
-                self.recordStorage(arg_idx);
-                self.scopes.insert(self.nameSlice(arg.identifier), .{
-                    .name = arg.identifier,
-                    .kind = .local,
-                    .decl_node = arg_idx,
-                    .type_idx = field_ty,
-                }) catch @panic("OOM");
-            }
-        }
-        _ = self.inferExprType(arm.match_arm.pattern);
-        self.checkMatchGuard(arm_idx);
-        const body_ty = self.inferExprType(arm.match_arm.body);
-        self.popBorrowScope();
-        return body_ty;
+        return match_mod.checkEnumArm(self, arm_idx, enum_node, args);
     }
 
-    /// Whether a match pattern is the `_` wildcard.
     fn isWildcardPattern(self: *const TypeChecker, pattern: *const Node) bool {
-        return pattern.* == .identifier and std.mem.eql(u8, self.nameSlice(pattern.identifier), "_");
+        return match_mod.isWildcardPattern(self, pattern);
     }
 
-    /// Match a pattern node against the variants of `enum_node`.
     fn enumVariantFor(self: *TypeChecker, enum_node: NodeIdx, pattern: *const Node) ?ast.EnumVariantInfo {
-        const name: []const u8 = switch (pattern.*) {
-            .identifier => |id| self.nameSlice(id),
-            .call => |c| blk: {
-                const callee = self.arena.get(c.func);
-                if (callee.* != .identifier) return null;
-                break :blk self.nameSlice(callee.identifier);
-            },
-            else => return null,
-        };
-        const vi = ast.findEnumVariant(self.arena, self.source, self.module_node, name) orelse return null;
-        if (vi.enum_decl != enum_node) return null;
-        return vi;
+        return match_mod.enumVariantFor(self, enum_node, pattern);
     }
 
     // ========================================================================
@@ -5847,14 +5708,6 @@ pub const TypeChecker = struct {
         return self.state.comptime_branches.get(node_idx);
     }
 };
-
-fn floatBits(kind: FloatKind) u16 {
-    return switch (kind) {
-        .f16 => 16,
-        .f32 => 32,
-        .f64 => 64,
-    };
-}
 
 fn tryStd(what: anyerror!void) void {
     what catch @panic("OOM");

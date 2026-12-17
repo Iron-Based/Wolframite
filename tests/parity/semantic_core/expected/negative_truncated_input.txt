@@ -1,0 +1,5 @@
+wfr-semantic-core 1
+entry "truncated_input.wfr"
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error parser truncated_input.wfr:3:1

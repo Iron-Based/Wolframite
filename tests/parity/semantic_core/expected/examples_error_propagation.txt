@@ -1,0 +1,18 @@
+wfr-semantic-core 1
+entry "error_propagation.wfr"
+abi at 7:4 copy=inline return=value params=scalar
+abi at 14:4 copy=scalar return=scalar params=words:2
+abi at 19:4 copy=inline return=value params=words:2,words:2
+abi at 29:4 copy=inline return=value params=words:2
+abi at 37:4 copy=inline return=value params=scalar
+abi at 44:4 copy=inline return=value params=scalar,scalar
+abi at 49:4 copy=inline return=value params=scalar
+abi at 54:4 copy=scalar return=scalar params=words:2
+abi at 61:4 copy=scalar return=scalar params=-
+abi at 69:4 copy=scalar return=scalar params=-
+abi at 75:4 copy=scalar return=scalar params=-
+abi at 81:4 copy=scalar return=scalar params=-
+abi at 88:4 copy=scalar return=scalar params=-
+abi at 94:4 copy=scalar return=scalar params=-
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

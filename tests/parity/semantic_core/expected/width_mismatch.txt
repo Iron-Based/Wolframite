@@ -1,0 +1,7 @@
+wfr-semantic-core 1
+entry "width_mismatch.wfr"
+abi at 1:4 copy=scalar return=scalar params=-
+diagnostics
+rejected errors=2 warnings=0 notes=0 infos=0
+error semantic width_mismatch.wfr:4:15
+error semantic width_mismatch.wfr:5:16

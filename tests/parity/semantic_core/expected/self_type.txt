@@ -1,0 +1,6 @@
+wfr-semantic-core 1
+entry "self_type.wfr"
+diagnostics
+rejected errors=2 warnings=0 notes=0 infos=0
+error semantic self_type.wfr:1:16
+error semantic self_type.wfr:1:25

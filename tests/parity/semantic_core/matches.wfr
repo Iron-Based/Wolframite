@@ -1,0 +1,44 @@
+enum Load {
+    Ok(i32),
+    Err(String),
+}
+
+fn unwrap(value: Load) -> i32 {
+    return match value {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+fn choose(value: Option[i32]) -> i32 {
+    return match value {
+        Some(v) if v > 0 => v,
+        _ => -1,
+    }
+}
+
+fn scalar(value: i32) -> i32 {
+    return match value {
+        0 => 10,
+        1 if true => 11,
+        _ => 20,
+    }
+}
+
+fn statement(value: Load) -> i32 {
+    mut result = 0
+    match value {
+        Ok(v) => { result = v },
+        Err(_) => { result = -1 },
+    }
+    return result
+}
+
+fn main() -> i32 {
+    if unwrap(Ok(7)) != 7 { return 1 }
+    if choose(Some(3)) != 3 { return 2 }
+    if choose(None) != -1 { return 3 }
+    if scalar(1) != 11 { return 4 }
+    if statement(Err("no")) != -1 { return 5 }
+    return 0
+}

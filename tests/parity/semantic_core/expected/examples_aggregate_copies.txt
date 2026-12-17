@@ -1,0 +1,6 @@
+wfr-semantic-core 1
+entry "aggregate_copies.wfr"
+abi at 517:4 copy=scalar return=scalar params=indirect
+abi at 521:4 copy=scalar return=scalar params=-
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

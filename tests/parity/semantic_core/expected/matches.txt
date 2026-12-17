@@ -1,0 +1,9 @@
+wfr-semantic-core 1
+entry "matches.wfr"
+abi at 6:4 copy=scalar return=scalar params=words:2
+abi at 13:4 copy=scalar return=scalar params=words:2
+abi at 20:4 copy=scalar return=scalar params=scalar
+abi at 28:4 copy=scalar return=scalar params=words:2
+abi at 37:4 copy=scalar return=scalar params=-
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

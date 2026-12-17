@@ -1,0 +1,7 @@
+wfr-semantic-core 1
+entry "unreachable.wfr"
+abi at 1:4 copy=scalar return=scalar params=-
+abi at 5:4 copy=scalar return=scalar params=scalar
+abi at 12:4 copy=scalar return=scalar params=-
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

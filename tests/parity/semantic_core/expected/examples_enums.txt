@@ -1,0 +1,7 @@
+wfr-semantic-core 1
+entry "enums.wfr"
+abi at 7:4 copy=scalar return=scalar params=words:2
+abi at 15:4 copy=scalar return=scalar params=words:2
+abi at 22:4 copy=scalar return=scalar params=-
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -1,0 +1,8 @@
+wfr-semantic-core 1
+entry "definite_initialization.wfr"
+abi at 1:4 copy=scalar return=scalar params=scalar
+abi at 11:4 copy=scalar return=scalar params=scalar
+abi at 21:4 copy=scalar return=scalar params=-
+abi at 28:4 copy=scalar return=scalar params=-
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

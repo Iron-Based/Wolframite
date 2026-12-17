@@ -1,0 +1,8 @@
+wfr-semantic-core 1
+entry "cast_matrix.wfr"
+abi at 10:4 copy=scalar return=scalar params=words:1,scalar,words:2,words:1,words:2
+abi at 18:4 copy=scalar return=scalar params=scalar,scalar
+abi at 26:4 copy=scalar return=scalar params=words:2
+abi at 30:4 copy=scalar return=scalar params=scalar,scalar,scalar,scalar,scalar
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

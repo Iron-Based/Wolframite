@@ -1,0 +1,11 @@
+wfr-semantic-core 1
+entry "pointers.wfr"
+abi at 5:4 copy=scalar return=scalar params=scalar,scalar
+abi at 11:4 copy=scalar return=scalar params=scalar
+abi at 15:4 copy=scalar return=scalar params=scalar,scalar
+abi at 19:4 copy=scalar return=scalar params=scalar,scalar
+abi at 23:4 copy=scalar return=scalar params=scalar,scalar
+abi at 27:4 copy=scalar return=scalar params=scalar,scalar
+abi at 31:4 copy=scalar return=scalar params=-
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

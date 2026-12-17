@@ -1,0 +1,7 @@
+wfr-semantic-core 1
+entry "closures.wfr"
+abi at 1:4 copy=inline return=value params=scalar
+abi at 5:4 copy=scalar return=scalar params=words:2,scalar
+abi at 9:4 copy=scalar return=scalar params=-
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

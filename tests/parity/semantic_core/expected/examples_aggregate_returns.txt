@@ -1,0 +1,10 @@
+wfr-semantic-core 1
+entry "aggregate_returns.wfr"
+abi at 12:4 copy=bulk return=sret params=scalar
+abi at 25:4 copy=bulk return=sret params=indirect
+abi at 38:4 copy=bulk return=sret params=indirect,scalar
+abi at 45:4 copy=bulk return=sret params=words:2,scalar
+abi at 53:4 copy=scalar return=scalar params=indirect
+abi at 57:4 copy=scalar return=scalar params=-
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

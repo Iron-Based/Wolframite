@@ -21,6 +21,8 @@ import type_inference
 import check_context
 import check_expr
 import check_calls
+import check_match
+import check_casts
 import lib::diagnostics
 import lib::fs
 import lib::intern

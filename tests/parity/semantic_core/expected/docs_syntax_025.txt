@@ -1,0 +1,7 @@
+wfr-semantic-core 1
+entry "main.wfr"
+abi at 3:4 copy=inline return=value params=words:1
+abi at 4:4 copy=inline return=value params=words:2,words:1
+abi at 9:4 copy=inline return=value params=words:1
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

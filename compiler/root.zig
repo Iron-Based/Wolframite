@@ -16,6 +16,8 @@ pub const typecheck = @import("semantic/typecheck.zig");
 pub const check_abi = @import("semantic/check/abi.zig");
 pub const check_expr = @import("semantic/check/expr.zig");
 pub const check_calls = @import("semantic/check/calls.zig");
+pub const check_casts = @import("semantic/check/casts.zig");
+pub const check_match = @import("semantic/check/match.zig");
 pub const codegen = @import("codegen/lower.zig");
 pub const link_description = @import("link_description.zig");
 pub const smeltfile = @import("smeltfile.zig");
@@ -43,6 +45,8 @@ test {
     _ = @import("semantic/check/abi.zig");
     _ = @import("semantic/check/expr.zig");
     _ = @import("semantic/check/calls.zig");
+    _ = @import("semantic/check/casts.zig");
+    _ = @import("semantic/check/match.zig");
     _ = @import("codegen/lower.zig");
     _ = @import("link_description.zig");
     _ = @import("smeltfile.zig");

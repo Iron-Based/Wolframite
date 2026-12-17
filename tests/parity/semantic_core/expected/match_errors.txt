@@ -1,0 +1,16 @@
+wfr-semantic-core 1
+entry "match_errors.wfr"
+abi at 11:4 copy=scalar return=scalar params=words:2
+abi at 18:4 copy=scalar return=scalar params=words:2
+abi at 25:4 copy=scalar return=scalar params=scalar
+abi at 32:4 copy=scalar return=scalar params=scalar
+abi at 36:4 copy=inline return=value params=words:2
+diagnostics
+rejected errors=7 warnings=0 notes=0 infos=0
+error semantic match_errors.wfr:0:0
+error semantic match_errors.wfr:20:17
+error semantic match_errors.wfr:0:0
+error semantic match_errors.wfr:33:12
+error semantic match_errors.wfr:33:12
+error semantic match_errors.wfr:37:12
+error semantic match_errors.wfr:37:12

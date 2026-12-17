@@ -1,0 +1,351 @@
+// Enum, propagation, and match-pattern rules over the shared checker context.
+
+import ast
+import check_context
+import module_graph
+import types
+import lib::list
+import lib::string_builder
+
+fn enum_details(ctx: &check_context.Checker, ty: types.TypeIdx, enum_decl: &mut u32, args: &mut list.List[types.TypeIdx]) -> bool {
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    if sem.kind != types.enum_kind() as u8 && sem.kind != types.applied_enum_kind() as u8 { return false }
+    enum_decl.* = sem.decl
+    args.* = list.List[types.TypeIdx]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+    return true
+}
+
+fn is_wildcard(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, pattern_idx: u32) -> bool {
+    let pattern = check_context.node_at(&graph.*, pattern_idx)
+    if pattern.kind != ast.identifier_kind() as u8 { return false }
+    return string_eq(check_context.name_of(&ctx.*, check_context.ref0_value(pattern)), "_")
+}
+
+fn variant_for(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, enum_decl: u32, pattern_idx: u32, out: &mut u32) -> bool {
+    let pattern = check_context.node_at(&graph.*, pattern_idx)
+    mut name_node = pattern
+    if pattern.kind == ast.call_kind() as u8 {
+        name_node = check_context.node_at(&graph.*, pattern.child0)
+    } else if pattern.kind != ast.identifier_kind() as u8 {
+        return false
+    }
+    if name_node.kind != ast.identifier_kind() as u8 { return false }
+    let name = check_context.name_of(&ctx.*, check_context.ref0_value(name_node))
+    let declaration = check_context.node_at(&graph.*, enum_decl)
+    let variants = check_context.list1_value(declaration)
+    mut index: usize = 0
+    while index < variants.len {
+        let candidate = list.read_at[ast.NodeIdx](variants.data, index)
+        let variant = check_context.node_at(&graph.*, candidate.value)
+        if string_eq(check_context.name_of(&ctx.*, check_context.ref0_value(variant)), name) {
+            out.* = candidate.value
+            return true
+        }
+        index += 1 as usize
+    }
+    return false
+}
+
+fn mentions_generic(ctx: &check_context.Checker, ty: types.TypeIdx) -> bool {
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    if sem.kind == types.generic_param_kind() as u8 { return true }
+    if sem.kind == types.pointer_kind() as u8 || sem.kind == types.array_kind() as u8 || sem.kind == types.slice_kind() as u8 {
+        return mentions_generic(&ctx.*, types.type_index(sem.elem))
+    }
+    if sem.kind == types.function_kind() as u8 {
+        if mentions_generic(&ctx.*, types.type_index(sem.return_type)) { return true }
+    }
+    mut index: usize = 0
+    while index < sem.items_len {
+        let item = list.read_at[types.TypeIdx](sem.items_data, index)
+        if mentions_generic(&ctx.*, item) { return true }
+        index += 1 as usize
+    }
+    return false
+}
+
+fn substitute(ctx: &mut check_context.Checker, ty: types.TypeIdx, args: list.List[types.TypeIdx]) -> types.TypeIdx {
+    if args.len == 0 { return ty }
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    if sem.kind == types.generic_param_kind() as u8 {
+        let index = sem.generic_index as usize
+        if index < args.len { return list.read_at[types.TypeIdx](args.data, index) }
+        return ty
+    }
+    if sem.kind == types.pointer_kind() as u8 {
+        let elem = substitute(ctx, types.type_index(sem.elem), args)
+        return check_context.add_pointer(ctx, elem, sem.mutable != 0)
+    }
+    if sem.kind == types.array_kind() as u8 {
+        let elem = substitute(ctx, types.type_index(sem.elem), args)
+        return check_context.add_array(ctx, elem, sem.size, sem.has_size != 0)
+    }
+    if sem.kind == types.slice_kind() as u8 {
+        let elem = substitute(ctx, types.type_index(sem.elem), args)
+        return check_context.add_slice(ctx, elem)
+    }
+    if sem.kind == types.function_kind() as u8 {
+        mut params = list.new[types.TypeIdx]()
+        let old_params = list.List[types.TypeIdx]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+        mut index: usize = 0
+        while index < old_params.len {
+            let old_param = list.read_at[types.TypeIdx](old_params.data, index)
+            let param = substitute(ctx, old_param, args)
+            { let _ = list.append(&mut params, param) }
+            index += 1 as usize
+        }
+        let return_type = substitute(ctx, types.type_index(sem.return_type), args)
+        return check_context.add_function(ctx, params, return_type)
+    }
+    if sem.kind == types.applied_struct_kind() as u8 || sem.kind == types.applied_enum_kind() as u8 {
+        mut replaced = list.new[types.TypeIdx]()
+        let old_args = list.List[types.TypeIdx]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+        mut index: usize = 0
+        while index < old_args.len {
+            let old_arg = list.read_at[types.TypeIdx](old_args.data, index)
+            let arg = substitute(ctx, old_arg, args)
+            { let _ = list.append(&mut replaced, arg) }
+            index += 1 as usize
+        }
+        let kind = if sem.kind == types.applied_struct_kind() as u8 { types.applied_struct_kind() } else { types.applied_enum_kind() }
+        return check_context.add_applied(ctx, sem.decl, replaced, kind)
+    }
+    return ty
+}
+
+fn payload_type(ctx: &mut check_context.Checker, field_idx: u32, args: list.List[types.TypeIdx]) -> types.TypeIdx {
+    let declared = check_context.ensure_type(ctx, field_idx)
+    return substitute(ctx, declared, args)
+}
+
+fn prepare_arm(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, arm_idx: u32, enum_decl: u32, args: list.List[types.TypeIdx]) {
+    let arm = check_context.node_at(&graph.*, arm_idx)
+    if is_wildcard(&ctx.*, &graph.*, arm.child0) { return }
+    mut variant_idx: u32 = 0
+    if !variant_for(&ctx.*, &graph.*, enum_decl, arm.child0, &mut variant_idx) {
+        { check_context.error_at(ctx, graph, arm_idx, "MatchPatternType", "match arm pattern must be a variant of this enum") }
+        return
+    }
+
+    let pattern = check_context.node_at(&graph.*, arm.child0)
+    if pattern.kind != ast.call_kind() as u8 { return }
+    let variant = check_context.node_at(&graph.*, variant_idx)
+    let fields = check_context.list0_value(variant)
+    let pattern_args = check_context.list0_value(pattern)
+    mut index: usize = 0
+    while index < pattern_args.len && index < fields.len {
+        let arg = list.read_at[ast.NodeIdx](pattern_args.data, index)
+        let arg_node = check_context.node_at(&graph.*, arg.value)
+        if arg_node.kind == ast.identifier_kind() as u8 {
+            let field = list.read_at[ast.NodeIdx](fields.data, index)
+            let field_ty = payload_type(ctx, field.value, args)
+            { check_context.set_type(ctx, arg.value, field_ty) }
+        }
+        index += 1 as usize
+    }
+}
+
+fn check_guard(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, arm_idx: u32, guard_ty: types.TypeIdx) {
+    let arm = check_context.node_at(&graph.*, arm_idx)
+    if arm.child1 == 0 { return }
+    let builtins = check_context.builtins_of(&ctx.*)
+    let pool = check_context.pool_of(&ctx.*)
+    if types.types_equal(&pool, guard_ty, types.type_index(builtins.bool_ty)) { return }
+    let actual = check_context.type_name(&ctx.*, &graph.*, guard_ty)
+    { check_context.error_at(ctx, graph, arm.child1, "MatchGuardType", "match guard must be bool, got '" + actual + "'") }
+}
+
+fn variant_template_params(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, variant_idx: u32) -> list.List[types.TypeIdx] {
+    let variant = check_context.node_at(&graph.*, variant_idx)
+    let fields = check_context.list0_value(variant)
+    mut params = list.new[types.TypeIdx]()
+    mut index: usize = 0
+    while index < fields.len {
+        let field = list.read_at[ast.NodeIdx](fields.data, index)
+        let field_ty = check_context.ensure_type(ctx, field.value)
+        { let _ = list.append(&mut params, field_ty) }
+        index += 1 as usize
+    }
+    return params
+}
+
+fn unify_template(ctx: &check_context.Checker, template: types.TypeIdx, actual: types.TypeIdx, inferred: &mut list.List[types.TypeIdx], conflict: &mut u32) {
+    let pool = check_context.pool_of(&ctx.*)
+    mut left = types.new_sem_type(types.void_kind())
+    mut right = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, template, &mut left) }
+    { types.read_type(&pool, actual, &mut right) }
+    if left.kind == types.generic_param_kind() as u8 {
+        let index = left.generic_index as usize
+        if index >= inferred.len { return }
+        let previous = list.read_at[types.TypeIdx](inferred.data, index)
+        if previous.value == 0 {
+            list.write_at[types.TypeIdx](inferred.data, index, actual)
+        } else if !types.types_equal(&pool, previous, actual) && conflict.* == 4294967295 {
+            conflict.* = left.generic_index
+        }
+        return
+    }
+    if (left.kind == types.pointer_kind() as u8 || left.kind == types.array_kind() as u8 || left.kind == types.slice_kind() as u8) && left.kind == right.kind {
+        unify_template(&ctx.*, types.type_index(left.elem), types.type_index(right.elem), inferred, conflict)
+    }
+    if left.kind == types.function_kind() as u8 && right.kind == types.function_kind() as u8 {
+        unify_template(&ctx.*, types.type_index(left.return_type), types.type_index(right.return_type), inferred, conflict)
+    }
+    if left.items_len != right.items_len { return }
+    mut index: usize = 0
+    while index < left.items_len {
+        let left_item = list.read_at[types.TypeIdx](left.items_data, index)
+        let right_item = list.read_at[types.TypeIdx](right.items_data, index)
+        unify_template(&ctx.*, left_item, right_item, inferred, conflict)
+        index += 1 as usize
+    }
+}
+
+fn check_variant_call(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, variant_idx: u32, params: list.List[types.TypeIdx], arg_types: list.List[types.TypeIdx]) -> types.TypeIdx {
+    let variant = check_context.node_at(&graph.*, variant_idx)
+    if params.len != arg_types.len {
+        mut message = string_builder.new()
+        { let _ = check_context.append_text(&mut message, "variant '") }
+        { let _ = check_context.append_text(&mut message, check_context.name_of(&ctx.*, check_context.ref0_value(variant))) }
+        { let _ = check_context.append_text(&mut message, "' takes ") }
+        { let _ = check_context.append_number(&mut message, params.len as u64) }
+        { let _ = check_context.append_text(&mut message, " arguments, got ") }
+        { let _ = check_context.append_number(&mut message, arg_types.len as u64) }
+        { check_context.error_at(ctx, graph, idx, "VariantArity", string_builder.to_string(&message)) }
+    }
+
+    let pool = check_context.pool_of(&ctx.*)
+    mut index: usize = 0
+    while index < params.len && index < arg_types.len {
+        let expected = list.read_at[types.TypeIdx](params.data, index)
+        let actual = list.read_at[types.TypeIdx](arg_types.data, index)
+        mut actual_sem = types.new_sem_type(types.void_kind())
+        { types.read_type(&pool, actual, &mut actual_sem) }
+        if !mentions_generic(&ctx.*, expected) && actual_sem.kind != types.inferred_kind() as u8 && !types.types_equal(&pool, expected, actual) {
+            let expected_name = check_context.type_name(&ctx.*, &graph.*, expected)
+            let actual_name = check_context.type_name(&ctx.*, &graph.*, actual)
+            mut message = string_builder.new()
+            { let _ = check_context.append_text(&mut message, "variant field ") }
+            { let _ = check_context.append_number(&mut message, index as u64 + 1) }
+            { let _ = check_context.append_text(&mut message, " expects '") }
+            { let _ = check_context.append_text(&mut message, expected_name) }
+            { let _ = check_context.append_text(&mut message, "' but got '") }
+            { let _ = check_context.append_text(&mut message, actual_name) }
+            { let _ = check_context.append_text(&mut message, "'") }
+            { check_context.error_at(ctx, graph, idx, "VariantFieldType", string_builder.to_string(&message)) }
+        }
+        index += 1 as usize
+    }
+
+    let enum_decl = check_context.enum_for_variant(&graph.*, variant_idx)
+    let declaration = check_context.node_at(&graph.*, enum_decl)
+    let generic_params = check_context.list0_value(declaration)
+    if generic_params.len == 0 { return check_context.ensure_type(ctx, enum_decl) }
+
+    mut inferred = list.new[types.TypeIdx]()
+    index = 0
+    while index < generic_params.len {
+        { let _ = list.append(&mut inferred, types.none_type()) }
+        index += 1 as usize
+    }
+    mut conflict: u32 = 4294967295
+    index = 0
+    while index < params.len && index < arg_types.len {
+        let template = list.read_at[types.TypeIdx](params.data, index)
+        let actual = list.read_at[types.TypeIdx](arg_types.data, index)
+        unify_template(&ctx.*, template, actual, &mut inferred, &mut conflict)
+        index += 1 as usize
+    }
+    if conflict != 4294967295 {
+        let param = list.read_at[ast.NodeIdx](generic_params.data, conflict as usize)
+        let param_node = check_context.node_at(&graph.*, param.value)
+        let param_name = check_context.name_of(&ctx.*, check_context.ref0_value(param_node))
+        let enum_name = check_context.name_of(&ctx.*, check_context.ref0_value(declaration))
+        { check_context.error_at(ctx, graph, idx, "GenericArgumentConflict", "conflicting types for generic parameter '" + param_name + "' of '" + enum_name + "'") }
+        return check_context.ensure_type(ctx, enum_decl)
+    }
+    index = 0
+    while index < inferred.len {
+        let inferred_ty = list.read_at[types.TypeIdx](inferred.data, index)
+        if inferred_ty.value == 0 { return check_context.ensure_type(ctx, enum_decl) }
+        mut sem = types.new_sem_type(types.void_kind())
+        { types.read_type(&pool, inferred_ty, &mut sem) }
+        if sem.kind == types.inferred_kind() as u8 { return check_context.ensure_type(ctx, enum_decl) }
+        index += 1 as usize
+    }
+    return check_context.add_applied(ctx, enum_decl, inferred, types.applied_enum_kind())
+}
+
+fn propagation_payload(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, enum_decl: u32, args: list.List[types.TypeIdx], out: &mut types.TypeIdx) -> bool {
+    let declaration = check_context.node_at(&graph.*, enum_decl)
+    let variants = check_context.list1_value(declaration)
+    if variants.len != 2 { return false }
+    mut success: usize = 4294967295 as usize
+    mut failure: usize = 4294967295 as usize
+    mut index: usize = 0
+    while index < variants.len {
+        let variant_idx = list.read_at[ast.NodeIdx](variants.data, index)
+        let variant = check_context.node_at(&graph.*, variant_idx.value)
+        let fields = check_context.list0_value(variant)
+        if fields.len == 1 && success == 4294967295 as usize {
+            success = index
+        } else if fields.len <= 1 && failure == 4294967295 as usize {
+            failure = index
+        } else {
+            return false
+        }
+        index += 1 as usize
+    }
+    if success == 4294967295 as usize || failure == 4294967295 as usize { return false }
+    let success_idx = list.read_at[ast.NodeIdx](variants.data, success)
+    let success_variant = check_context.node_at(&graph.*, success_idx.value)
+    let fields = check_context.list0_value(success_variant)
+    let field = list.read_at[ast.NodeIdx](fields.data, 0 as usize)
+    out.* = payload_type(ctx, field.value, args)
+    return true
+}
+
+fn check_propagate(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, operand: types.TypeIdx) -> types.TypeIdx {
+    let pool = check_context.pool_of(&ctx.*)
+    mut operand_sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, operand, &mut operand_sem) }
+    if operand_sem.kind == types.inferred_kind() as u8 { return operand }
+
+    mut enum_decl: u32 = 0
+    mut args = list.new[types.TypeIdx]()
+    if !enum_details(&ctx.*, operand, &mut enum_decl, &mut args) {
+        let actual = check_context.type_name(&ctx.*, &graph.*, operand)
+        { check_context.error_at(ctx, graph, idx, "PropagationType", "'?' needs a Result or Option value, got '" + actual + "'") }
+        return types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+    }
+    mut success = types.none_type()
+    if !propagation_payload(ctx, &graph.*, enum_decl, args, &mut success) {
+        { check_context.error_at(ctx, graph, idx, "PropagationShape", "'?' needs a one-payload success variant and an error variant") }
+        return types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+    }
+    if ctx.in_function == 0 {
+        { check_context.error_at(ctx, graph, idx, "PropagationContext", "'?' requires an enclosing function or closure") }
+        return success
+    }
+
+    let enclosing = types.type_index(ctx.return_type)
+    mut enclosing_sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, enclosing, &mut enclosing_sem) }
+    if enclosing_sem.kind == types.inferred_kind() as u8 {
+        ctx.return_type = operand.value
+    } else if enclosing.value != check_context.builtins_of(&ctx.*).void_ty {
+        mut enclosing_decl: u32 = 0
+        mut enclosing_args = list.new[types.TypeIdx]()
+        if !enum_details(&ctx.*, enclosing, &mut enclosing_decl, &mut enclosing_args) || enclosing_decl != enum_decl {
+            { check_context.error_at(ctx, graph, idx, "PropagationReturnType", "'?' requires the enclosing function to return the same Result/Option type or void") }
+        }
+    }
+    return success
+}

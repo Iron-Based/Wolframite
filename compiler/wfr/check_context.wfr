@@ -24,10 +24,15 @@ struct Checker {
     sources_data: usize,
     sources_len: usize,
     sources_capacity: usize,
+    computed_data: usize,
+    computed_len: usize,
+    computed_capacity: usize,
     builtins_data: usize,
     current_source_id: u32,
     return_type: u32,
     inferred_ty: u32,
+    unsafe_depth: u32,
+    in_function: u8,
     failed: u8,
 }
 
@@ -86,6 +91,25 @@ fn set_type(ctx: &mut Checker, idx: u32, value: types.TypeIdx) {
     list.write_at[types.TypeIdx](ctx.node_types_data, idx as usize, value)
 }
 
+fn mark_computed(ctx: &mut Checker, decl: u32) {
+    if is_computed_binding(&ctx.*, decl) { return }
+    mut items = list.List[u32]{ .data = ctx.computed_data, .len = ctx.computed_len, .capacity = ctx.computed_capacity }
+    let appended = { list.append(&mut items, decl) }
+    ctx.computed_data = items.data
+    ctx.computed_len = items.len
+    ctx.computed_capacity = items.capacity
+    if match appended { Ok(_) => false, Err(_) => true } { ctx.failed = 1 }
+}
+
+fn is_computed_binding(ctx: &Checker, decl: u32) -> bool {
+    mut index: usize = 0
+    while index < ctx.computed_len {
+        if list.read_at[u32](ctx.computed_data, index) == decl { return true }
+        index += 1 as usize
+    }
+    return false
+}
+
 fn ensure_type(ctx: &mut Checker, idx: u32) -> types.TypeIdx {
     let existing = stored_type(&ctx.*, idx)
     if existing.value != 0 { return existing }
@@ -97,6 +121,24 @@ fn ensure_type(ctx: &mut Checker, idx: u32) -> types.TypeIdx {
 fn is_checked(ctx: &Checker, idx: u32) -> bool {
     if idx as usize >= ctx.checked_len { return false }
     return list.read_at[u8](ctx.checked_data, idx as usize) != 0
+}
+
+fn resolve_placeholder(ctx: &mut Checker, placeholder: types.TypeIdx, concrete: types.TypeIdx) -> types.TypeIdx {
+    if placeholder.value == 0 || placeholder.value == concrete.value { return placeholder }
+    let pool = pool_of(&ctx.*)
+    mut pending = types.new_sem_type(types.void_kind())
+    mut resolved = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, placeholder, &mut pending) }
+    { types.read_type(&pool, concrete, &mut resolved) }
+    if pending.kind != types.inferred_kind() as u8 || resolved.kind == types.inferred_kind() as u8 { return placeholder }
+    mut index: usize = 0
+    while index < ctx.node_types_len {
+        if list.read_at[types.TypeIdx](ctx.node_types_data, index).value == placeholder.value {
+            list.write_at[types.TypeIdx](ctx.node_types_data, index, concrete)
+        }
+        index += 1 as usize
+    }
+    return concrete
 }
 
 fn finish_type(ctx: &mut Checker, idx: u32, value: types.TypeIdx) -> types.TypeIdx {
@@ -280,11 +322,24 @@ fn infer_type_name(ctx: &mut Checker, graph: &module_graph.ModuleGraph, idx: u32
     let name = name_of(&ctx.*, reference)
     let builtin = builtin_type(&ctx.*, name)
     if builtin.value != 0 { return builtin }
+    mut bound = empty_binding()
+    if binding_at(graph, idx, &mut bound) && bound.decl_node != 0 {
+        return ensure_type(ctx, bound.decl_node)
+    }
     let generic = generic_type_named(&ctx.*, graph, name)
     if generic.value != 0 { return generic }
-    mut bound = empty_binding()
-    if !binding_at(graph, idx, &mut bound) || bound.decl_node == 0 { return types.type_index(ctx.inferred_ty) }
-    return ensure_type(ctx, bound.decl_node)
+    let nodes = module_graph.nodes_of(&graph.*)
+    mut raw: usize = 1
+    while raw < nodes.len {
+        let candidate = list.read_at[ast.Node](nodes.data, raw)
+        if candidate.kind == ast.struct_decl_kind() as u8 || candidate.kind == ast.enum_decl_kind() as u8 {
+            if string_eq(name_of(&ctx.*, ref0_value(candidate)), name) {
+                return ensure_type(ctx, raw as u32)
+            }
+        }
+        raw += 1 as usize
+    }
+    return types.type_index(ctx.inferred_ty)
 }
 
 fn apply_type(ctx: &mut Checker, graph: &module_graph.ModuleGraph, base: u32, arg_nodes: list.List[ast.NodeIdx]) -> types.TypeIdx {

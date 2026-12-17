@@ -1,0 +1,59 @@
+enum E {
+    A,
+}
+
+struct Box {
+    value: i32,
+}
+
+fn fromStruct(value: Box) {
+    let result = value as i32
+}
+
+fn fromString(value: String) {
+    let result = value as i32
+}
+
+fn toString(value: i32) {
+    let result = value as String
+}
+
+fn toEnum(value: i32) {
+    let result = value as E
+}
+
+fn enumToFloat(value: E) {
+    let result = value as f64
+}
+
+fn fromBool(value: bool) {
+    let result = value as i32
+}
+
+fn toBool(value: i32) {
+    let result = value as bool
+}
+
+fn fromArray(value: [2]i32) {
+    let result = value as i32
+}
+
+fn fromSlice(value: []i32) {
+    let result = value as i32
+}
+
+fn fromFunction(value: fn() -> i32) {
+    let result = value as i32
+}
+
+fn pointerToWrongInteger(value: &i32) {
+    let result = unsafe { value as u64 }
+}
+
+fn wrongIntegerToPointer(value: u64) {
+    let result = unsafe { value as &i32 }
+}
+
+fn ordinaryIntegerToPointer(value: i32) {
+    let result = unsafe { value as &i32 }
+}

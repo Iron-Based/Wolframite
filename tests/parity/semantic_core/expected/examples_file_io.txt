@@ -1,0 +1,11 @@
+wfr-semantic-core 1
+entry "file_io.wfr"
+abi at 11:11 copy=scalar return=scalar params=scalar
+abi at 12:11 copy=scalar return=scalar params=scalar
+abi at 13:11 copy=scalar return=scalar params=words:2,words:2
+abi at 14:11 copy=scalar return=scalar params=words:2,words:2
+abi at 15:11 copy=scalar return=scalar params=words:2
+abi at 16:11 copy=scalar return=scalar params=words:2
+abi at 18:4 copy=scalar return=scalar params=-
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

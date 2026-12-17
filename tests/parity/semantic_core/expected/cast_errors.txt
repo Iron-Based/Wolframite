@@ -1,0 +1,30 @@
+wfr-semantic-core 1
+entry "cast_errors.wfr"
+abi at 9:4 copy=scalar return=scalar params=words:1
+abi at 13:4 copy=scalar return=scalar params=words:2
+abi at 17:4 copy=scalar return=scalar params=scalar
+abi at 21:4 copy=scalar return=scalar params=scalar
+abi at 25:4 copy=scalar return=scalar params=words:2
+abi at 29:4 copy=scalar return=scalar params=scalar
+abi at 33:4 copy=scalar return=scalar params=scalar
+abi at 37:4 copy=scalar return=scalar params=words:2
+abi at 41:4 copy=scalar return=scalar params=words:2
+abi at 45:4 copy=scalar return=scalar params=words:2
+abi at 49:4 copy=scalar return=scalar params=scalar
+abi at 53:4 copy=scalar return=scalar params=scalar
+abi at 57:4 copy=scalar return=scalar params=scalar
+diagnostics
+rejected errors=13 warnings=0 notes=0 infos=0
+error semantic cast_errors.wfr:10:18
+error semantic cast_errors.wfr:14:18
+error semantic cast_errors.wfr:18:18
+error semantic cast_errors.wfr:22:18
+error semantic cast_errors.wfr:26:18
+error semantic cast_errors.wfr:30:18
+error semantic cast_errors.wfr:34:18
+error semantic cast_errors.wfr:38:18
+error semantic cast_errors.wfr:42:18
+error semantic cast_errors.wfr:46:18
+error semantic cast_errors.wfr:50:27
+error semantic cast_errors.wfr:54:27
+error semantic cast_errors.wfr:58:27

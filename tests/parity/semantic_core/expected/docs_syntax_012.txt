@@ -1,0 +1,5 @@
+wfr-semantic-core 1
+entry "main.wfr"
+abi at 7:4 copy=scalar return=scalar params=words:2,scalar
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

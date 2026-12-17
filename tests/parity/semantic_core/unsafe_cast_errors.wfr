@@ -1,0 +1,32 @@
+fn ptrToInt(p: &i32) -> usize {
+    return p as usize
+}
+
+fn intToPtr(address: usize) -> &i32 {
+    return address as &i32
+}
+
+fn hash(value: f64) -> u64 {
+    return value as u64
+}
+
+fn unhash(bits: u64) -> f64 {
+    return bits as f64
+}
+
+fn bytes(p: &i32) -> &u8 {
+    return p as &u8
+}
+
+fn addressOfCast() {
+    let p = &(5 as i64)
+}
+
+fn assignCast(value: i32) {
+    (value as i32) = 4
+}
+
+fn rawOutsideUnsafe(address: usize) -> i32 {
+    let p = unsafe { address as &i32 }
+    return p.*
+}
