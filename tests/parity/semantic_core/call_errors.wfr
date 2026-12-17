@@ -1,0 +1,24 @@
+fn add(left: i32, right: i32) -> i32 {
+    return left + right
+}
+
+fn wrong_arity() -> i32 {
+    return add(1)
+}
+
+fn wrong_type() -> i32 {
+    return add(true, 2)
+}
+
+fn not_function() -> i32 {
+    let value = 1
+    return value(2)
+}
+
+fn prelude_type() {
+    print(1)
+}
+
+fn prelude_arity() {
+    print("a", "b")
+}

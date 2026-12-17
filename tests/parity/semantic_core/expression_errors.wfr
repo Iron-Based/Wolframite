@@ -1,0 +1,24 @@
+fn unary(value: String) -> i32 {
+    return -value
+}
+
+fn binary() -> i32 {
+    return true + 1
+}
+
+fn condition() -> i32 {
+    if 1 { return 1 }
+    return 0
+}
+
+fn dereference(value: i32) -> i32 {
+    return value.*
+}
+
+fn array_element() -> [2]i32 {
+    return [1, true]
+}
+
+fn array_length() -> [2]i32 {
+    return [1, 2, 3]
+}

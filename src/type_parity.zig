@@ -760,7 +760,7 @@ const Engine = struct {
     }
 };
 
-fn writeNormalizedQuoted(gpa: Allocator, writer: *Io.Writer, path: []const u8) !void {
+pub fn writeNormalizedQuoted(gpa: Allocator, writer: *Io.Writer, path: []const u8) !void {
     const normalized = try gpa.dupe(u8, path);
     for (normalized) |*byte| {
         if (byte.* == '\\') byte.* = '/';
@@ -768,7 +768,7 @@ fn writeNormalizedQuoted(gpa: Allocator, writer: *Io.Writer, path: []const u8) !
     try compiler.canonical_ast.writeQuoted(writer, normalized);
 }
 
-fn writeDiagnostics(gpa: Allocator, writer: *Io.Writer, diagnostics: *const diag.Diagnostics, entry_path: []const u8) !void {
+pub fn writeDiagnostics(gpa: Allocator, writer: *Io.Writer, diagnostics: *const diag.Diagnostics, entry_path: []const u8) !void {
     try writer.print("{s} errors={d} warnings={d} notes={d} infos={d}\n", .{
         if (diagnostics.hasErrors()) "rejected" else "accepted",
         diagnostics.count(.@"error"),

@@ -7,6 +7,8 @@ const scope_mod = @import("scope.zig");
 const generics_mod = @import("generics.zig");
 const definite_init = @import("definite_init.zig");
 const move_check = @import("move_check.zig");
+const expr_mod = @import("check/expr.zig");
+const calls_mod = @import("check/calls.zig");
 
 const Allocator = std.mem.Allocator;
 const AstArena = ast.AstArena;
@@ -51,10 +53,7 @@ const PendingType = struct {
 
 /// The resolved types of an operand pair after inference has been propagated
 /// between them (a pending placeholder adopts its concrete sibling).
-const UnifiedPair = struct {
-    left: TypeIdx,
-    right: TypeIdx,
-};
+const UnifiedPair = expr_mod.UnifiedPair;
 
 /// A comptime value and the type it denotes (docs/semantics.md §7.5, R23a).
 ///
@@ -569,7 +568,7 @@ pub const TypeChecker = struct {
         );
     }
 
-    fn errorAt(self: *TypeChecker, node: NodeIdx, comptime fmt: []const u8, args: anytype) void {
+    pub fn errorAt(self: *TypeChecker, node: NodeIdx, comptime fmt: []const u8, args: anytype) void {
         const msg = std.fmt.allocPrint(self.allocator, fmt, args) catch |err| {
             std.debug.panic("OOM in typechecker: {s}", .{@errorName(err)});
         };
@@ -2737,7 +2736,7 @@ pub const TypeChecker = struct {
         }
     }
 
-    fn inferExprType(self: *TypeChecker, expr_idx: NodeIdx) TypeIdx {
+    pub fn inferExprType(self: *TypeChecker, expr_idx: NodeIdx) TypeIdx {
         // A comptime expression keeps both its value and its type: evaluating
         // it twice would repeat the diagnostics it produced.
         if (self.state.comptime_values.get(expr_idx)) |b| return b.ty;
@@ -3182,172 +3181,16 @@ pub const TypeChecker = struct {
         }
     }
 
-    /// Type a binary expression, optionally with the type expected from its
-    /// surrounding context. Integer literals adopt that type directly; typed
-    /// operands are never implicitly converted to it.
     fn inferBinaryType(self: *TypeChecker, expr_idx: NodeIdx, b: anytype, expected: ?TypeIdx) TypeIdx {
-        if (b.op == .assign or b.op == .add_assign or b.op == .sub_assign or
-            b.op == .mul_assign or b.op == .div_assign)
-        {
-            const left_raw = self.inferExprType(b.left);
-            // The left side supplies the right side's expected type. Keep the
-            // dedicated null diagnostic in one place rather than reporting it
-            // once here and once in expected-type inference.
-            const right_raw = if (self.isConcrete(left_raw) and self.arena.get(b.right).* != .null_literal)
-                self.inferExprTypeExpected(b.right, left_raw)
-            else
-                self.inferExprType(b.right);
-            const unified = self.unifyOperands(left_raw, right_raw);
-            const left_ty = unified.left;
-            const right_ty = unified.right;
-
-            self.checkAssignmentTarget(b.left);
-            self.checkEscapeAssignment(b.left, b.right);
-            self.markComputedPointerAssignment(b.left, b.right);
-            const null_rejected = self.rejectNullForReference(b.right, left_ty);
-            if (!null_rejected and !self.typesEqual(left_ty, right_ty)) {
-                self.reportTypeMismatch(expr_idx, left_ty, right_ty, "assignment type mismatch: '{s}' and '{s}'");
-            }
-            return left_ty;
-        }
-
-        // Propagate an unresolved closure-parameter placeholder between the
-        // operands before comparing them (R11b, "unification only").
-        const unified = self.inferBinaryOperands(b, expected);
-        const left_ty = unified.left;
-        const right_ty = unified.right;
-
-        if (b.op == .eq or b.op == .ne or b.op == .lt or b.op == .gt or
-            b.op == .le or b.op == .ge)
-        {
-            if (!self.typesEqual(left_ty, right_ty)) {
-                self.reportTypeMismatch(expr_idx, left_ty, right_ty, "comparison of incompatible types: '{s}' and '{s}'");
-            }
-            return self.bool_ty;
-        }
-
-        if (b.op == .and_op or b.op == .or_op) {
-            if (!self.typesEqual(left_ty, self.bool_ty)) {
-                self.errorAt(expr_idx, "logical op requires bool operands", .{});
-            }
-            return self.bool_ty;
-        }
-
-        const left_sem = self.type_pool.get(left_ty);
-        const right_sem = self.type_pool.get(right_ty);
-        if (self.isStringType(left_ty) or self.isStringType(right_ty)) {
-            if (!self.typesEqual(left_ty, right_ty)) {
-                self.reportTypeMismatch(expr_idx, left_ty, right_ty, "binary op type mismatch: '{s}' and '{s}'");
-                return left_ty;
-            }
-            if (b.op == .add) return left_ty;
-            self.errorAt(expr_idx, "operator '{s}' is not defined for String operands; use '+' for concatenation or a comparison", .{binaryOpName(b.op)});
-            return left_ty;
-        }
-        if (left_sem == .pointer or right_sem == .pointer) {
-            if (b.op != .add and b.op != .sub) {
-                self.errorAt(expr_idx, "operator '{s}' is not defined for pointer operands", .{binaryOpName(b.op)});
-            } else if (left_sem != .pointer or right_sem != .int) {
-                self.errorAt(expr_idx, "pointer arithmetic requires a pointer on the left and an integer offset, got '{s}' and '{s}'", .{
-                    self.typeName(left_ty), self.typeName(right_ty),
-                });
-            }
-            return left_ty;
-        }
-
-        if (!self.typesEqual(left_ty, right_ty)) {
-            self.reportTypeMismatch(expr_idx, left_ty, right_ty, "binary op type mismatch: '{s}' and '{s}'");
-        }
-
-        if (b.op == .range) return self.i32_ty;
-        return left_ty;
-    }
-
-    /// Infer both operands. A surrounding numeric type flows through numeric
-    /// operators; otherwise a literal-only operand adopts its typed sibling's
-    /// numeric type in either source order.
-    fn inferBinaryOperands(self: *TypeChecker, b: anytype, expected: ?TypeIdx) UnifiedPair {
-        if (expected) |expected_ty| {
-            if (binaryPropagatesExpected(b.op) and self.isNumericType(expected_ty)) {
-                const left = self.inferExprTypeExpected(b.left, expected_ty);
-                const right = self.inferExprTypeExpected(b.right, expected_ty);
-                return self.unifyOperands(left, right);
-            }
-        }
-
-        const left_literal = self.isNumericLiteralExpression(b.left);
-        const right_literal = self.isNumericLiteralExpression(b.right);
-        if (left_literal != right_literal) {
-            if (left_literal) {
-                const right = self.inferExprType(b.right);
-                const left = self.inferLiteralSibling(b.left, right);
-                return self.unifyOperands(left, right);
-            }
-            const left = self.inferExprType(b.left);
-            const right = self.inferLiteralSibling(b.right, left);
-            return self.unifyOperands(left, right);
-        }
-
-        const left = self.inferExprType(b.left);
-        const right = self.inferExprType(b.right);
-        return self.unifyOperands(left, right);
-    }
-
-    fn inferLiteralSibling(self: *TypeChecker, literal: NodeIdx, sibling_ty: TypeIdx) TypeIdx {
-        if (self.isNumericType(sibling_ty)) {
-            return self.inferExprTypeExpected(literal, sibling_ty);
-        }
-        return self.inferExprType(literal);
-    }
-
-    fn isNumericType(self: *const TypeChecker, ty: TypeIdx) bool {
-        return switch (self.type_pool.get(ty)) {
-            .int, .float => true,
-            else => false,
-        };
+        return expr_mod.inferBinaryType(self, expr_idx, b, expected);
     }
 
     fn checkUnaryOperandType(self: *TypeChecker, expr_idx: NodeIdx, op: ast.UnaryOp, operand_ty: TypeIdx) void {
-        const sem = self.type_pool.get(operand_ty);
-        switch (op) {
-            .neg => switch (sem) {
-                .int, .float, .inferred, .generic_param, .void => {},
-                else => self.errorAt(expr_idx, "operator '-' requires a numeric operand, got '{s}'", .{self.typeName(operand_ty)}),
-            },
-            .not => switch (sem) {
-                .bool_type, .inferred, .generic_param, .void => {},
-                else => self.errorAt(expr_idx, "operator '!' requires a bool operand, got '{s}'", .{self.typeName(operand_ty)}),
-            },
-            .bit_not => switch (sem) {
-                .int, .inferred, .generic_param, .void => {},
-                else => self.errorAt(expr_idx, "operator '~' requires an integer operand, got '{s}'", .{self.typeName(operand_ty)}),
-            },
-            .ref, .mut_ref => {},
-        }
+        expr_mod.checkUnaryOperandType(self, expr_idx, op, operand_ty);
     }
 
-    /// `String` is the source-level alias for a byte slice. There is no
-    /// separate string semantic type or descriptor layout.
     pub fn isStringType(self: *const TypeChecker, ty: TypeIdx) bool {
-        const sem = self.type_pool.get(ty);
-        if (sem != .slice) return false;
-        const elem = self.type_pool.get(sem.slice);
-        return elem == .int and !elem.int.signed and elem.int.bits == 8;
-    }
-
-    /// Whether this expression consists only of numeric literals and operators
-    /// whose result can adopt an expected numeric type. Casts deliberately stop
-    /// the walk: their result type is already explicit.
-    fn isNumericLiteralExpression(self: *const TypeChecker, expr_idx: NodeIdx) bool {
-        return switch (self.arena.get(expr_idx).*) {
-            .int_literal, .float_literal => true,
-            .paren_expr => |inner| self.isNumericLiteralExpression(inner),
-            .unary_op => |u| (u.op == .neg or u.op == .bit_not) and self.isNumericLiteralExpression(u.operand),
-            .binary_op => |b| binaryPropagatesExpected(b.op) and
-                self.isNumericLiteralExpression(b.left) and
-                self.isNumericLiteralExpression(b.right),
-            else => false,
-        };
+        return expr_mod.isStringType(self, ty);
     }
 
     fn reportTypeMismatch(
@@ -3357,22 +3200,7 @@ pub const TypeChecker = struct {
         right_ty: TypeIdx,
         comptime fallback_fmt: []const u8,
     ) void {
-        switch (types_mod.integerMismatch(self.type_pool, left_ty, right_ty)) {
-            .width => {
-                self.errorAt(expr_idx, "integer widths differ, use `as` to convert explicitly ('{s}' and '{s}')", .{
-                    self.typeName(left_ty), self.typeName(right_ty),
-                });
-                return;
-            },
-            .signedness => {
-                self.errorAt(expr_idx, "integer signedness differs, use `as` to convert explicitly ('{s}' and '{s}')", .{
-                    self.typeName(left_ty), self.typeName(right_ty),
-                });
-                return;
-            },
-            .none => {},
-        }
-        self.errorAt(expr_idx, fallback_fmt, .{ self.typeName(left_ty), self.typeName(right_ty) });
+        expr_mod.reportTypeMismatch(self, expr_idx, left_ty, right_ty, fallback_fmt);
     }
 
     fn inferTypeRef(self: *TypeChecker, expr_idx: NodeIdx) TypeIdx {
@@ -3469,7 +3297,7 @@ pub const TypeChecker = struct {
 
     /// The `function` type of a declared `fn`, built from its parameters and
     /// return annotation. The reference itself carries no capture environment.
-    fn fnSignatureType(self: *TypeChecker, fn_idx: NodeIdx) TypeIdx {
+    pub fn fnSignatureType(self: *TypeChecker, fn_idx: NodeIdx) TypeIdx {
         if (self.foreignChecker(fn_idx)) |checker_value| {
             var checker = checker_value;
             defer checker.deinit();
@@ -3604,7 +3432,7 @@ pub const TypeChecker = struct {
 
     /// Whether a type is known well enough to unify or thread. `.inferred` is
     /// the only not-yet-known type; every other `SemType` is concrete.
-    fn isConcrete(self: *const TypeChecker, ty: TypeIdx) bool {
+    pub fn isConcrete(self: *const TypeChecker, ty: TypeIdx) bool {
         return !self.isInferred(ty);
     }
 
@@ -3612,7 +3440,7 @@ pub const TypeChecker = struct {
     /// pending and the other concrete, the placeholder adopts the concrete type
     /// (R11b, "unification only"). A pair of unresolved placeholders stays
     /// unresolved, which is what makes an untypable closure body an error.
-    fn unifyOperands(self: *TypeChecker, left_ty: TypeIdx, right_ty: TypeIdx) UnifiedPair {
+    pub fn unifyOperands(self: *TypeChecker, left_ty: TypeIdx, right_ty: TypeIdx) UnifiedPair {
         if (self.isInferred(left_ty) and self.isConcrete(right_ty)) {
             self.resolvePlaceholder(left_ty, right_ty);
             return .{ .left = right_ty, .right = right_ty };
@@ -3655,7 +3483,7 @@ pub const TypeChecker = struct {
 
     /// Reject writes to immutable globals, slice expressions, read-only
     /// builtin fields, and writes through shared references.
-    fn checkAssignmentTarget(self: *TypeChecker, target: NodeIdx) void {
+    pub fn checkAssignmentTarget(self: *TypeChecker, target: NodeIdx) void {
         if (self.globalForLvalue(target)) |decl_idx| {
             const global = self.arena.get(decl_idx).let_stmt;
             if (!global.mutable) {
@@ -3749,7 +3577,7 @@ pub const TypeChecker = struct {
     /// Compare all reference-typed arguments pairwise. Address-of expressions
     /// are already scope-live borrows; this also catches passing an existing
     /// reference value twice without creating a second borrow AST node.
-    fn checkCallBorrowConflicts(self: *TypeChecker, args: []const NodeIdx) void {
+    pub fn checkCallBorrowConflicts(self: *TypeChecker, args: []const NodeIdx) void {
         var checked: std.ArrayListUnmanaged(Borrow) = .empty;
         defer checked.deinit(self.allocator);
 
@@ -4030,7 +3858,7 @@ pub const TypeChecker = struct {
         }
     }
 
-    fn checkEscapeAssignment(self: *TypeChecker, target: NodeIdx, value: NodeIdx) void {
+    pub fn checkEscapeAssignment(self: *TypeChecker, target: NodeIdx, value: NodeIdx) void {
         const origin = self.localOrigin(value) orelse return;
         const destination = self.addressOrigin(target) orelse {
             if (origin.kind == .region) {
@@ -4254,7 +4082,7 @@ pub const TypeChecker = struct {
         };
     }
 
-    fn markComputedPointerAssignment(self: *TypeChecker, target: NodeIdx, value: NodeIdx) void {
+    pub fn markComputedPointerAssignment(self: *TypeChecker, target: NodeIdx, value: NodeIdx) void {
         if (!self.isComputedPointer(value)) return;
         const node = self.arena.get(target);
         switch (node.*) {
@@ -4285,7 +4113,7 @@ pub const TypeChecker = struct {
 
     /// Plain references are non-null. The `null` literal keeps its existing
     /// unit meaning in contexts that do not expect a reference.
-    fn rejectNullForReference(self: *TypeChecker, expr_idx: NodeIdx, expected: TypeIdx) bool {
+    pub fn rejectNullForReference(self: *TypeChecker, expr_idx: NodeIdx, expected: TypeIdx) bool {
         const node = self.arena.get(expr_idx);
         if (node.* != .null_literal or self.type_pool.get(expected) != .pointer) return false;
         self.errorAt(expr_idx, "'null' cannot be used as a non-null reference", .{});
@@ -4296,7 +4124,7 @@ pub const TypeChecker = struct {
     /// Infer `expr_idx` with an expected type, threading it into closure params,
     /// fixed-length array literals, and numeric literal expressions (R53).
     /// Other expressions use plain inference plus placeholder resolution.
-    fn inferExprTypeExpected(self: *TypeChecker, expr_idx: NodeIdx, expected: TypeIdx) TypeIdx {
+    pub fn inferExprTypeExpected(self: *TypeChecker, expr_idx: NodeIdx, expected: TypeIdx) TypeIdx {
         if (self.rejectNullForReference(expr_idx, expected)) return expected;
         const prev = self.getNodeType(expr_idx);
         if (prev != self.void_ty) return prev;
@@ -4334,7 +4162,7 @@ pub const TypeChecker = struct {
                 return ty;
             },
             .unary_op => |u| {
-                if ((u.op == .neg or u.op == .bit_not) and self.isNumericType(expected)) {
+                if ((u.op == .neg or u.op == .bit_not) and expr_mod.isNumericType(self, expected)) {
                     const ty = self.inferExprTypeExpected(u.operand, expected);
                     self.checkUnaryOperandType(expr_idx, u.op, ty);
                     self.setNodeType(expr_idx, ty);
@@ -4853,38 +4681,14 @@ pub const TypeChecker = struct {
         return self.checkFnValueCall(expr_idx, c);
     }
 
-    /// Type a call to a declared `fn` by name (R14a, no env at the call site).
     fn checkDirectCall(self: *TypeChecker, node_idx: NodeIdx, sym: scope_mod.Symbol, args: NodeList) TypeIdx {
-        const sig = self.fnSignatureType(sym.decl_node);
-        const f = self.type_pool.get(sig).function;
-        self.checkArgList(node_idx, f.param_types, args, null, null);
-        return f.return_type;
+        return calls_mod.checkDirectCall(self, node_idx, sym, args);
     }
 
-    /// Type a call through a fn value (`f(x)` where `f` is a local, a field, or
-    /// any expression of `function` type). This is the call-through-ptr form
-    /// (R14b): the callee's visible signature drives arity and argument typing.
     fn checkFnValueCall(self: *TypeChecker, expr_idx: NodeIdx, c: anytype) TypeIdx {
-        const callee_ty = self.inferExprType(c.func);
-        const sem = self.type_pool.get(callee_ty);
-        if (sem == .function) {
-            self.checkArgList(expr_idx, sem.function.param_types, c.args, null, null);
-            return sem.function.return_type;
-        }
-        if (sem == .applied_fn) {
-            const sig = self.type_pool.get(sem.applied_fn.sig).function;
-            self.checkArgList(expr_idx, sig.param_types, c.args, null, null);
-            return sig.return_type;
-        }
-        for (c.args.indices) |arg| _ = self.inferExprType(arg);
-        self.errorAt(expr_idx, "cannot call a value of type '{s}'", .{self.typeName(callee_ty)});
-        return self.void_ty;
+        return calls_mod.checkFnValueCall(self, expr_idx, c);
     }
 
-    /// Check an argument list against a parameter-type list, optionally with a
-    /// piped value replacing a `_` hole (R30a) or prepended as argument 0
-    /// (R30b). Each argument is inferred with its expected type so a closure
-    /// argument infers its parameters (R11a).
     fn checkArgList(
         self: *TypeChecker,
         node_idx: NodeIdx,
@@ -4893,53 +4697,7 @@ pub const TypeChecker = struct {
         piped: ?NodeIdx,
         hole: ?usize,
     ) void {
-        const effective_count = args.indices.len + (if (piped != null and hole == null) @as(usize, 1) else 0);
-        if (param_types.len != effective_count) {
-            self.errorAt(node_idx, "call has {d} arguments but the function takes {d}", .{
-                effective_count, param_types.len,
-            });
-        }
-
-        var effective: std.ArrayList(NodeIdx) = .empty;
-        defer effective.deinit(self.allocator);
-        if (piped != null and hole == null) {
-            effective.append(self.allocator, piped.?) catch @panic("OOM");
-        }
-        for (args.indices, 0..) |arg, ai| {
-            if (hole != null and ai == hole.?) {
-                effective.append(self.allocator, piped.?) catch @panic("OOM");
-                continue;
-            }
-            effective.append(self.allocator, arg) catch @panic("OOM");
-        }
-        for (effective.items, 0..) |arg, pi| {
-            self.checkOneArg(node_idx, param_types, pi, arg);
-        }
-        self.checkCallBorrowConflicts(effective.items);
-    }
-
-    /// Check one argument against parameter `pi` (if a parameter exists),
-    /// threading the expected type into a closure argument (R11a/R11b).
-    fn checkOneArg(self: *TypeChecker, node_idx: NodeIdx, param_types: []const TypeIdx, pi: usize, arg: NodeIdx) void {
-        if (self.isHole(arg)) {
-            self.errorAt(node_idx, "'_' hole outside a pipeline", .{});
-            return;
-        }
-        if (pi >= param_types.len) {
-            _ = self.inferExprType(arg);
-            return;
-        }
-        const et = param_types[pi];
-        if (et != self.void_ty) {
-            const got = self.inferExprTypeExpected(arg, et);
-            if (!self.typesEqual(et, got)) {
-                self.errorAt(node_idx, "argument {d} expects '{s}' but got '{s}'", .{
-                    pi + 1, self.typeName(et), self.typeName(got),
-                });
-            }
-        } else {
-            _ = self.inferExprType(arg);
-        }
+        calls_mod.checkArgList(self, node_idx, param_types, args, piped, hole);
     }
 
     /// Type a prelude call. An IO entry is checked against its roster
@@ -5031,15 +4789,7 @@ pub const TypeChecker = struct {
     }
 
     fn typeForParam(self: *const TypeChecker, param: prelude.ParamType) TypeIdx {
-        return switch (param) {
-            .string => self.string_ty,
-            .bool => self.bool_ty,
-            .i64 => self.i64_ty,
-            .u64 => self.u64_ty,
-            .i32 => self.i32_ty,
-            .f64 => self.f64_ty,
-            .void => self.void_ty,
-        };
+        return calls_mod.typeForParam(self, param);
     }
 
     // ========================================================================
@@ -5231,7 +4981,7 @@ pub const TypeChecker = struct {
     // Pipelines
     // ========================================================================
 
-    fn isHole(self: *TypeChecker, node_idx: NodeIdx) bool {
+    pub fn isHole(self: *TypeChecker, node_idx: NodeIdx) bool {
         const n = self.arena.get(node_idx);
         return n.* == .identifier and std.mem.eql(u8, self.nameSlice(n.identifier), "_");
     }
@@ -5988,7 +5738,7 @@ pub const TypeChecker = struct {
         }
     }
 
-    fn typesEqual(self: *const TypeChecker, a: TypeIdx, b: TypeIdx) bool {
+    pub fn typesEqual(self: *const TypeChecker, a: TypeIdx, b: TypeIdx) bool {
         if (a == b) return true;
         const ta = self.type_pool.get(a);
         const tb = self.type_pool.get(b);
@@ -6041,7 +5791,7 @@ pub const TypeChecker = struct {
         return true;
     }
 
-    fn typeName(self: *TypeChecker, idx: TypeIdx) []const u8 {
+    pub fn typeName(self: *TypeChecker, idx: TypeIdx) []const u8 {
         if (idx == self.string_ty) return "String";
         if (idx == self.usize_ty) return "usize";
         if (idx == self.isize_ty) return "isize";
@@ -6144,32 +5894,7 @@ fn binaryPropagatesExpected(op: BinaryOp) bool {
 /// The source spelling of a binary operator, for a diagnostic that shows a
 /// comptime expression the way it was written.
 fn binaryOpName(op: BinaryOp) []const u8 {
-    return switch (op) {
-        .add => "+",
-        .sub => "-",
-        .mul => "*",
-        .div => "/",
-        .mod => "%",
-        .bit_and => "&",
-        .bit_or => "|",
-        .bit_xor => "^",
-        .shift_left => "<<",
-        .shift_right => ">>",
-        .eq => "==",
-        .ne => "!=",
-        .lt => "<",
-        .gt => ">",
-        .le => "<=",
-        .ge => ">=",
-        .and_op => "&&",
-        .or_op => "||",
-        .assign => "=",
-        .add_assign => "+=",
-        .sub_assign => "-=",
-        .mul_assign => "*=",
-        .div_assign => "/=",
-        .range => "..",
-    };
+    return expr_mod.binaryOpName(op);
 }
 
 /// The source spelling of a unary operator, for a diagnostic that shows a

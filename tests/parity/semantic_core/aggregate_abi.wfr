@@ -1,0 +1,26 @@
+struct Pair {
+    left: i32,
+    right: i32,
+}
+
+struct Wide {
+    first: i32,
+    second: i32,
+    third: i32,
+}
+
+fn small(value: Pair) -> Pair {
+    return value
+}
+
+fn wide(value: Wide) -> Wide {
+    return value
+}
+
+fn bytes(values: [17]u8) -> [17]u8 {
+    return values
+}
+
+fn main() -> i32 {
+    return 0
+}

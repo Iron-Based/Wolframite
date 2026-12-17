@@ -1,0 +1,23 @@
+fn add(left: i32, right: i32) -> i32 {
+    return left + right
+}
+
+fn apply(f: fn(i32, i32) -> i32, left: i32, right: i32) -> i32 {
+    return f(left, right)
+}
+
+fn apply_one(f: fn(i32) -> i32, value: i32) -> i32 {
+    return f(value)
+}
+
+fn main() -> i32 {
+    let total = apply(add, 2, 3)
+    let incremented = apply_one(|value: i32| value + 1, total)
+    let negated = -incremented
+    let bits = ~negated
+    let text = string_concat("a", "b")
+    if total == 5 && string_eq(text, "ab") {
+        print(text)
+    }
+    return id(incremented) + bits - bits
+}

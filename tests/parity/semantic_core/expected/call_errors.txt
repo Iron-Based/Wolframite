@@ -1,0 +1,16 @@
+wfr-semantic-core 1
+entry "call_errors.wfr"
+abi at 1:4 copy=scalar return=scalar params=scalar,scalar
+abi at 5:4 copy=scalar return=scalar params=-
+abi at 9:4 copy=scalar return=scalar params=-
+abi at 13:4 copy=scalar return=scalar params=-
+abi at 18:4 copy=scalar return=scalar params=-
+abi at 22:4 copy=scalar return=scalar params=-
+diagnostics
+rejected errors=6 warnings=0 notes=0 infos=0
+error semantic call_errors.wfr:6:12
+error semantic call_errors.wfr:10:12
+error semantic call_errors.wfr:15:12
+error semantic call_errors.wfr:15:12
+error semantic call_errors.wfr:19:5
+error semantic call_errors.wfr:23:5

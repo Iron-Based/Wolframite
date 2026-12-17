@@ -1,0 +1,13 @@
+fn declared() -> i32 {
+    let value: i64 = 1
+    return 0
+}
+
+fn returned() -> i32 {
+    return true
+}
+
+fn assigned() {
+    mut value: i32 = 1
+    value = true
+}

@@ -26,6 +26,7 @@ const ast = @import("../parser/ast.zig");
 const diag = @import("../diagnostics.zig");
 const types_mod = @import("../semantic/types.zig");
 const typecheck_mod = @import("../semantic/typecheck.zig");
+const call_abi = @import("../semantic/check/abi.zig");
 const generics_mod = @import("../semantic/generics.zig");
 const scope_mod = @import("../semantic/scope.zig");
 const prelude = @import("../prelude.zig");
@@ -38,7 +39,13 @@ const slice_size: u32 = 16;
 
 /// Aggregates up to two slots use direct load/store copies. Larger values use
 /// the runtime's bulk-memory operations instead of emitting one copy per slot.
-const inline_aggregate_limit: u64 = 16;
+const inline_aggregate_limit: u64 = call_abi.inline_aggregate_limit;
+
+comptime {
+    if (api.fn_value_size != call_abi.fn_value_size) {
+        @compileError("semantic and IR fn-value layouts disagree");
+    }
+}
 
 const Allocator = std.mem.Allocator;
 const AstArena = ast.AstArena;
@@ -1230,43 +1237,26 @@ pub const Lowerer = struct {
     /// Whether the value representation is the address of its storage rather
     /// than a scalar loaded into one SSA slot.
     fn isAggregateValue(self: *Lowerer, ty: TypeIdx) bool {
-        return switch (self.type_pool.get(ty)) {
-            .struct_type, .applied_struct, .enum_type, .applied_enum, .function, .array, .slice => true,
-            else => false,
-        };
+        return call_abi.isAggregateValue(self.type_pool, ty);
     }
 
     /// Byte size of an aggregate type (struct/enum/string/array/slice), or 8 for scalars.
     fn aggregateByteSize(self: *Lowerer, ty: TypeIdx) u64 {
-        return switch (self.type_pool.get(ty)) {
-            .struct_type => |decl_node| @as(u64, @intCast(structSize(self.arena, decl_node))),
-            .applied_struct => |a| @as(u64, @intCast(structSize(self.arena, a.decl))),
-            .slice => 16,
-            .function => api.fn_value_size,
-            .enum_type, .applied_enum => 16,
-            .array => |a| (a.size orelse 0) * self.aggregateByteSize(a.elem),
-            // Byte arrays and slices use packed storage so String literals,
-            // array views, and runtime byte operations share one layout.
-            .int => |i| if (i.bits == 8) 1 else 8,
-            else => 8,
-        };
+        return call_abi.aggregateByteSize(self.arena, self.type_pool, ty);
     }
 
     /// Large aggregates are returned through caller-owned hidden storage.
     /// Smaller aggregates retain the pointer-shaped return and are copied into
     /// caller-owned storage immediately after the call.
     fn needsSret(self: *Lowerer, ty: TypeIdx) bool {
-        return self.isAggregateValue(ty) and self.aggregateByteSize(ty) > inline_aggregate_limit;
+        return call_abi.needsSret(self.arena, self.type_pool, ty);
     }
 
     /// Number of machine argument slots used by one visible parameter. An
     /// aggregate of at most 16 bytes is split into eight-byte register classes;
     /// a larger aggregate is passed as a pointer to a caller-owned copy.
     fn abiParamCount(self: *Lowerer, ty: TypeIdx) u32 {
-        if (!self.isAggregateValue(ty)) return 1;
-        const size = self.aggregateByteSize(ty);
-        if (size > inline_aggregate_limit) return 1;
-        return @intCast(@max(@as(u64, 1), (size + 7) / 8));
+        return call_abi.abiParamCount(self.arena, self.type_pool, ty);
     }
 
     /// Reconstruct a by-value parameter in callee-owned storage. Small
@@ -4688,18 +4678,9 @@ pub fn lowerGraphTracked(
 // 8 bytes each; the block is sized by the constructing variant's own
 // payload count.
 
-/// Number of fields in a struct declaration.
-fn fieldCount(arena: *const AstArena, decl_idx: NodeIdx) u64 {
-    const decl = arena.get(decl_idx);
-    return switch (decl.*) {
-        .struct_decl => |s| @intCast(s.fields.indices.len),
-        else => 0,
-    };
-}
-
 /// Total byte size of a stack-allocated struct.
 fn structSize(arena: *const AstArena, decl_idx: NodeIdx) u32 {
-    return @intCast(8 * fieldCount(arena, decl_idx));
+    return call_abi.structByteSize(arena, decl_idx);
 }
 
 /// Byte offset of a named field inside a struct.

@@ -1,0 +1,7 @@
+examples/functions.wfr|tests/parity/semantic_core/expected/examples_functions.txt
+examples/arrays.wfr|tests/parity/semantic_core/expected/examples_arrays.txt
+tests/parity/semantic_core/aggregate_abi.wfr|tests/parity/semantic_core/expected/aggregate_abi.txt
+tests/parity/semantic_core/calls.wfr|tests/parity/semantic_core/expected/calls.txt
+tests/parity/semantic_core/expression_errors.wfr|tests/parity/semantic_core/expected/expression_errors.txt
+tests/parity/semantic_core/call_errors.wfr|tests/parity/semantic_core/expected/call_errors.txt
+tests/parity/semantic_core/binding_errors.wfr|tests/parity/semantic_core/expected/binding_errors.txt

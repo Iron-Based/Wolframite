@@ -18,6 +18,9 @@ import resolve
 import resolution
 import types
 import type_inference
+import check_context
+import check_expr
+import check_calls
 import lib::diagnostics
 import lib::fs
 import lib::intern

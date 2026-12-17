@@ -1,0 +1,19 @@
+wfr-semantic-core 1
+entry "expression_errors.wfr"
+abi at 1:4 copy=scalar return=scalar params=words:2
+abi at 5:4 copy=scalar return=scalar params=-
+abi at 9:4 copy=scalar return=scalar params=-
+abi at 14:4 copy=scalar return=scalar params=scalar
+abi at 18:4 copy=inline return=value params=-
+abi at 22:4 copy=inline return=value params=-
+diagnostics
+rejected errors=9 warnings=0 notes=0 infos=0
+error semantic expression_errors.wfr:2:13
+error semantic expression_errors.wfr:2:13
+error semantic expression_errors.wfr:0:0
+error semantic expression_errors.wfr:0:0
+error semantic expression_errors.wfr:0:0
+error semantic expression_errors.wfr:15:12
+error semantic expression_errors.wfr:15:12
+error semantic expression_errors.wfr:0:0
+error semantic expression_errors.wfr:0:0

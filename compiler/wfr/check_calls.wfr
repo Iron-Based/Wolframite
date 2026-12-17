@@ -1,0 +1,253 @@
+// Call signatures, argument diagnostics, and aggregate call ABI classes.
+
+import ast
+import check_context
+import module_graph
+import resolve
+import types
+import lib::list
+import lib::string_builder
+
+enum CopyClass { ScalarCopy, InlineCopy, BulkCopy }
+enum ReturnClass { ScalarReturn, ValueReturn, SretReturn }
+enum ParamClass { ScalarParam, RegisterParam, IndirectParam }
+
+let inline_aggregate_limit: u64 = 16
+let fn_value_size: u64 = 16
+
+fn is_aggregate(pool: &types.TypePool, ty: types.TypeIdx) -> bool {
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(pool, ty, &mut sem) }
+    return sem.kind == types.struct_kind() as u8 || sem.kind == types.applied_struct_kind() as u8 || sem.kind == types.enum_kind() as u8 || sem.kind == types.applied_enum_kind() as u8 || sem.kind == types.function_kind() as u8 || sem.kind == types.array_kind() as u8 || sem.kind == types.slice_kind() as u8
+}
+
+fn struct_byte_size(graph: &module_graph.ModuleGraph, decl: u32) -> u64 {
+    let node = check_context.node_at(graph, decl)
+    if node.kind != ast.struct_decl_kind() as u8 { return 0 }
+    let fields = check_context.list1_value(node)
+    return fields.len as u64 * 8
+}
+
+fn aggregate_byte_size(graph: &module_graph.ModuleGraph, pool: &types.TypePool, ty: types.TypeIdx) -> u64 {
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(pool, ty, &mut sem) }
+    if sem.kind == types.struct_kind() as u8 || sem.kind == types.applied_struct_kind() as u8 { return struct_byte_size(graph, sem.decl) }
+    if sem.kind == types.slice_kind() as u8 || sem.kind == types.enum_kind() as u8 || sem.kind == types.applied_enum_kind() as u8 || sem.kind == types.function_kind() as u8 { return 16 }
+    if sem.kind == types.array_kind() as u8 {
+        let size = if sem.has_size != 0 { sem.size } else { 0 as u64 }
+        return size * aggregate_byte_size(graph, pool, types.type_index(sem.elem))
+    }
+    if sem.kind == types.int_kind() as u8 && sem.bits == 8 { return 1 }
+    return 8
+}
+
+fn copy_class(graph: &module_graph.ModuleGraph, pool: &types.TypePool, ty: types.TypeIdx) -> CopyClass {
+    if !is_aggregate(pool, ty) { return ScalarCopy }
+    if aggregate_byte_size(graph, pool, ty) > inline_aggregate_limit { return BulkCopy }
+    return InlineCopy
+}
+
+fn needs_sret(graph: &module_graph.ModuleGraph, pool: &types.TypePool, ty: types.TypeIdx) -> bool {
+    return is_aggregate(pool, ty) && aggregate_byte_size(graph, pool, ty) > inline_aggregate_limit
+}
+
+fn return_class(graph: &module_graph.ModuleGraph, pool: &types.TypePool, ty: types.TypeIdx) -> ReturnClass {
+    if !is_aggregate(pool, ty) { return ScalarReturn }
+    if needs_sret(graph, pool, ty) { return SretReturn }
+    return ValueReturn
+}
+
+fn abi_param_count(graph: &module_graph.ModuleGraph, pool: &types.TypePool, ty: types.TypeIdx) -> u32 {
+    if !is_aggregate(pool, ty) { return 1 }
+    let size = aggregate_byte_size(graph, pool, ty)
+    if size > inline_aggregate_limit { return 1 }
+    let words = (size + 7) / 8
+    return if words == 0 { 1 as u32 } else { words as u32 }
+}
+
+fn param_class(graph: &module_graph.ModuleGraph, pool: &types.TypePool, ty: types.TypeIdx) -> ParamClass {
+    if !is_aggregate(pool, ty) { return ScalarParam }
+    if aggregate_byte_size(graph, pool, ty) > inline_aggregate_limit { return IndirectParam }
+    return RegisterParam
+}
+
+fn check_arity(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, expected: usize, actual: usize) {
+    if expected == actual { return }
+    mut message = string_builder.new()
+    { let _ = check_context.append_text(&mut message, "call has ") }
+    { let _ = check_context.append_number(&mut message, actual as u64) }
+    { let _ = check_context.append_text(&mut message, " arguments but the function takes ") }
+    { let _ = check_context.append_number(&mut message, expected as u64) }
+    { check_context.error_at(ctx, graph, idx, "CallArity", string_builder.to_string(&message)) }
+}
+
+fn check_arguments(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    idx: u32,
+    params: list.List[types.TypeIdx],
+    arg_types: list.List[types.TypeIdx],
+) {
+    mut index: usize = 0
+    while index < arg_types.len {
+        if index < params.len {
+            let expected = list.read_at[types.TypeIdx](params.data, index)
+            let actual = list.read_at[types.TypeIdx](arg_types.data, index)
+            let pool = check_context.pool_of(&ctx.*)
+            if !types.types_equal(&pool, expected, actual) {
+                let expected_name = check_context.type_name(&ctx.*, &graph.*, expected)
+                let actual_name = check_context.type_name(&ctx.*, &graph.*, actual)
+                mut message = string_builder.new()
+                { let _ = check_context.append_text(&mut message, "argument ") }
+                { let _ = check_context.append_number(&mut message, index as u64 + 1) }
+                { let _ = check_context.append_text(&mut message, " expects '") }
+                { let _ = check_context.append_text(&mut message, expected_name) }
+                { let _ = check_context.append_text(&mut message, "' but got '") }
+                { let _ = check_context.append_text(&mut message, actual_name) }
+                { let _ = check_context.append_text(&mut message, "'") }
+                { check_context.error_at(ctx, graph, idx, "CallArgumentType", string_builder.to_string(&message)) }
+            }
+        }
+        index += 1 as usize
+    }
+}
+
+fn prelude_is_io(slot: u8) -> bool {
+    return slot < 6 || slot >= 11
+}
+
+fn prelude_param_count(slot: u8) -> usize {
+    if slot == 3 || slot == 4 || slot == 5 { return 2 }
+    if slot == 6 { return 1 }
+    if slot == 7 || slot == 8 { return 2 }
+    return 1
+}
+
+fn prelude_param_type(ctx: &check_context.Checker, slot: u8, index: usize) -> types.TypeIdx {
+    if index > 1 { return types.none_type() }
+    let builtins = check_context.builtins_of(&ctx.*)
+    if slot == 1 { return types.type_index(builtins.bool_ty) }
+    if slot == 4 { return types.type_index(builtins.string_ty) }
+    if slot == 11 { return types.type_index(builtins.i64_ty) }
+    if slot == 12 { return types.type_index(builtins.u64_ty) }
+    return types.type_index(builtins.string_ty)
+}
+
+fn prelude_return_type(ctx: &check_context.Checker, slot: u8) -> types.TypeIdx {
+    let builtins = check_context.builtins_of(&ctx.*)
+    if slot == 2 { return types.type_index(builtins.i64_ty) }
+    if slot == 4 { return types.type_index(builtins.i32_ty) }
+    if slot == 5 { return types.type_index(builtins.bool_ty) }
+    if slot == 3 || slot == 11 || slot == 12 { return types.type_index(builtins.string_ty) }
+    return types.type_index(builtins.void_ty)
+}
+
+fn check_prelude_arity(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, slot: u8, actual: usize) {
+    let expected = prelude_param_count(slot)
+    if expected == actual { return }
+    mut message = string_builder.new()
+    { let _ = check_context.append_text(&mut message, "'" + resolve.prelude_name(slot) + "' takes ") }
+    { let _ = check_context.append_number(&mut message, expected as u64) }
+    { let _ = check_context.append_text(&mut message, " argument(s), got ") }
+    { let _ = check_context.append_number(&mut message, actual as u64) }
+    { check_context.error_at(ctx, graph, idx, "PreludeCallArity", string_builder.to_string(&message)) }
+}
+
+fn check_prelude_arguments(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    idx: u32,
+    slot: u8,
+    arg_types: list.List[types.TypeIdx],
+) {
+    mut index: usize = 0
+    while index < arg_types.len {
+        let expected = prelude_param_type(&ctx.*, slot, index)
+        let actual = list.read_at[types.TypeIdx](arg_types.data, index)
+        let pool = check_context.pool_of(&ctx.*)
+        if !types.types_equal(&pool, expected, actual) {
+            let expected_name = check_context.type_name(&ctx.*, &graph.*, expected)
+            let actual_name = check_context.type_name(&ctx.*, &graph.*, actual)
+            let message = "'" + resolve.prelude_name(slot) + "' expects '" + expected_name + "', got '" + actual_name + "'"
+            { check_context.error_at(ctx, graph, idx, "PreludeCallArgumentType", message) }
+        }
+        index += 1 as usize
+    }
+}
+
+fn write_abi(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
+    let pool = check_context.pool_of(&ctx.*)
+    let modules = module_graph.modules_of(&graph.*)
+    mut module_index: usize = 0
+    while module_index < modules.len {
+        let module = list.read_at[module_graph.Module](modules.data, module_index)
+        if module.node != 0 {
+            let module_node = check_context.node_at(graph, module.node)
+            let declarations = check_context.list0_value(module_node)
+            mut decl_index: usize = 0
+            while decl_index < declarations.len {
+                let decl = list.read_at[ast.NodeIdx](declarations.data, decl_index)
+                let function = check_context.node_at(graph, decl.value)
+                if function.kind == ast.fn_decl_kind() as u8 && check_context.list0_value(function).len == 0 {
+                    mut location = check_context.SourceLocation{ .line = 0, .col = 0 }
+                    { check_context.location_for_node(&ctx.*, graph, decl.value, &mut location) }
+                    let return_ty = if function.child0 != 0 { check_context.infer_type(ctx, graph, function.child0) } else { types.type_index(check_context.builtins_of(&ctx.*).void_ty) }
+                    if !check_context.append_text(out, "abi at ") { return false }
+                    if !check_context.append_number(out, location.line as u64) { return false }
+                    if !check_context.append_byte(out, ':') { return false }
+                    if !check_context.append_number(out, location.col as u64) { return false }
+                    let copy = copy_class(graph, &pool, return_ty) as u8
+                    if !check_context.append_text(out, if copy == 0 { " copy=scalar" } else if copy == 1 { " copy=inline" } else { " copy=bulk" }) { return false }
+                    let ret = return_class(graph, &pool, return_ty) as u8
+                    if !check_context.append_text(out, if ret == 0 { " return=scalar" } else if ret == 1 { " return=value" } else { " return=sret" }) { return false }
+                    if !check_context.append_text(out, " params=") { return false }
+                    let params = check_context.list1_value(function)
+                    if params.len == 0 {
+                        if !check_context.append_byte(out, '-') { return false }
+                    }
+                    mut param_index: usize = 0
+                    while param_index < params.len {
+                        if param_index != 0 && !check_context.append_byte(out, ',') { return false }
+                        let param_node = list.read_at[ast.NodeIdx](params.data, param_index)
+                        let param_ty = check_context.stored_type(&ctx.*, param_node.value)
+                        let class = param_class(graph, &pool, param_ty) as u8
+                        if class == 0 {
+                            if !check_context.append_text(out, "scalar") { return false }
+                        } else if class == 2 {
+                            if !check_context.append_text(out, "indirect") { return false }
+                        } else {
+                            if !check_context.append_text(out, "words:") { return false }
+                            if !check_context.append_number(out, abi_param_count(graph, &pool, param_ty) as u64) { return false }
+                        }
+                        param_index += 1 as usize
+                    }
+                    if !check_context.append_byte(out, '\n') { return false }
+                }
+                decl_index += 1 as usize
+            }
+        }
+        module_index += 1 as usize
+    }
+    return true
+}
+
+test "aggregate ABI classes share the sixteen byte boundary" {
+    region work {
+        mut graph = module_graph.new()
+        mut pool = types.new()
+        let builtins = { types.init_builtins(&mut pool) }
+        let inline_ty = { types.add_array(&mut pool, types.type_index(builtins.u8_ty), 16, true) }
+        let bulk_ty = { types.add_array(&mut pool, types.type_index(builtins.u8_ty), 17, true) }
+        assert((copy_class(&graph, &pool, types.type_index(builtins.i32_ty)) as u8) == 0)
+        assert((copy_class(&graph, &pool, inline_ty) as u8) == 1)
+        assert((copy_class(&graph, &pool, bulk_ty) as u8) == 2)
+        assert((return_class(&graph, &pool, inline_ty) as u8) == 1)
+        assert((return_class(&graph, &pool, bulk_ty) as u8) == 2)
+        assert((param_class(&graph, &pool, types.type_index(builtins.i32_ty)) as u8) == 0)
+        assert((param_class(&graph, &pool, inline_ty) as u8) == 1)
+        assert((param_class(&graph, &pool, bulk_ty) as u8) == 2)
+        assert(abi_param_count(&graph, &pool, inline_ty) == 2)
+        assert(abi_param_count(&graph, &pool, bulk_ty) == 1)
+        assert(aggregate_byte_size(&graph, &pool, bulk_ty) == 17)
+    }
+}
