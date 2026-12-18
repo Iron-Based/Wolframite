@@ -8,6 +8,8 @@ import lib::string_builder
 
 enum CastKind { Identity, Numeric, EnumTag, PtrToInt, IntToPtr, Bitcast, Invalid }
 
+fn int_to_ptr_kind() -> CastKind { return IntToPtr }
+
 fn float_bits(kind: u8) -> u16 {
     if kind == types.f16_kind() as u8 { return 16 }
     if kind == types.f32_kind() as u8 { return 32 }

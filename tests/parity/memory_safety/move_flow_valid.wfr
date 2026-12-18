@@ -1,0 +1,33 @@
+struct Box { value: i32 }
+struct Inner { value: i32 }
+struct Outer { inner: Inner, other: i32 }
+
+fn restored() -> i32 {
+    mut source = Box{ .value = 1 }
+    let destination = move source
+    source = Box{ .value = destination.value + 41 }
+    return source.value
+}
+
+fn siblings() -> i32 {
+    let outer = Outer{ .inner = Inner{ .value = 40 }, .other = 2 }
+    let inner = move outer.inner
+    let sibling = outer.other
+    outer.inner = move inner
+    return sibling + outer.inner.value - 42
+}
+
+fn copyTypes() -> i32 {
+    let number = 40
+    let shared = &number
+    let shared_copy = move shared
+    let number_copy = move number
+    return shared.* + shared_copy.* + number + number_copy - 160
+}
+
+fn main() -> i32 {
+    if restored() != 42 { return 1 }
+    if siblings() != 0 { return 2 }
+    if copyTypes() != 0 { return 3 }
+    return 0
+}

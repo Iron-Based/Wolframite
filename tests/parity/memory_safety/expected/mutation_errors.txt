@@ -1,0 +1,13 @@
+wfr-memory-safety 1
+entry "mutation_errors.wfr"
+diagnostics
+rejected errors=9 warnings=0 notes=0 infos=0
+error semantic mutation_errors.wfr:7:5
+error semantic mutation_errors.wfr:11:18
+error semantic mutation_errors.wfr:15:5
+error semantic mutation_errors.wfr:19:18
+error semantic mutation_errors.wfr:0:0
+error semantic mutation_errors.wfr:24:14
+error semantic mutation_errors.wfr:30:11
+error semantic mutation_errors.wfr:35:5
+error semantic mutation_errors.wfr:35:5

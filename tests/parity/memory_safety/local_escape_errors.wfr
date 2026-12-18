@@ -1,0 +1,75 @@
+struct Holder { p: &i32 }
+
+fn direct() -> &i32 {
+    let x = 1
+    return &x
+}
+
+fn indirect() -> &i32 {
+    let x = 1
+    let p = &x
+    return p
+}
+
+fn parameter(x: i32) -> &i32 {
+    return &x
+}
+
+fn slice() -> []i32 {
+    let values = [1, 2, 3]
+    return values[..]
+}
+
+fn boundSlice() -> []i32 {
+    let values = [1, 2, 3]
+    let slice = values[0..2]
+    return slice
+}
+
+fn temporarySlice() {
+    let slice = [1, 2, 3][..]
+}
+
+fn invalidSliceBound() {
+    let values = [1, 2, 3]
+    let slice = values[0..false]
+}
+
+fn aggregate() -> Holder {
+    let x = 1
+    return Holder{ .p = &x }
+}
+
+fn assignment() -> i32 {
+    mut x = 1
+    mut h = Holder{ .p = &x }
+    {
+        let y = 2
+        h.p = &y
+    }
+    return 0
+}
+
+fn output(out: &mut &i32) {
+    let x = 1
+    out.* = &x
+}
+
+fn identity(p: &i32) -> &i32 { return p }
+
+fn callResult() -> &i32 {
+    let x = 4
+    return identity(&x)
+}
+
+fn pointerArithmetic() -> &i32 {
+    let values = [1, 2]
+    let p = &values[0]
+    return p + 1
+}
+
+fn closureCapture() -> fn() -> i32 {
+    let x = 4
+    let p = &x
+    return || p.*
+}

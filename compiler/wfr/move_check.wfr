@@ -1,0 +1,1070 @@
+// Explicit-move availability with field-sensitive places and flow joins.
+// Place paths are persistent parent chains, so prefix tests never compare
+// source names or depend on hash-table iteration order.
+
+import ast
+import check_context
+import module_graph
+import types
+import lib::list
+
+struct MovePlace {
+    root: u32,
+    parent: u32,
+    field: u32,
+    depth: u32,
+}
+
+struct MoveState {
+    place: u32,
+    site: u32,
+    certainty: u8,
+}
+
+struct MoveFlow {
+    states_data: usize,
+    states_len: usize,
+    states_capacity: usize,
+    reachable: u8,
+}
+
+struct DeclScope {
+    decl: u32,
+    scope: u32,
+}
+
+struct DeferSite {
+    expr: u32,
+    scope: u32,
+}
+
+struct MoveLoop {
+    node: u32,
+    breaks_data: usize,
+    breaks_len: usize,
+    breaks_capacity: usize,
+    continues_data: usize,
+    continues_len: usize,
+    continues_capacity: usize,
+}
+
+struct MoveReport {
+    use_site: u32,
+    move_site: u32,
+    partial: u8,
+}
+
+struct MoveAnalyzer {
+    places_data: usize,
+    places_len: usize,
+    places_capacity: usize,
+    states_data: usize,
+    states_len: usize,
+    states_capacity: usize,
+    scopes_data: usize,
+    scopes_len: usize,
+    scopes_capacity: usize,
+    declarations_data: usize,
+    declarations_len: usize,
+    declarations_capacity: usize,
+    defers_data: usize,
+    defers_len: usize,
+    defers_capacity: usize,
+    loops_data: usize,
+    loops_len: usize,
+    loops_capacity: usize,
+    reported_data: usize,
+    reported_len: usize,
+    reported_capacity: usize,
+    reachable: u8,
+    next_scope: u32,
+    failed: u8,
+}
+
+fn new_analyzer() -> MoveAnalyzer {
+    return MoveAnalyzer{
+        .places_data = 0, .places_len = 0, .places_capacity = 0,
+        .states_data = 0, .states_len = 0, .states_capacity = 0,
+        .scopes_data = 0, .scopes_len = 0, .scopes_capacity = 0,
+        .declarations_data = 0, .declarations_len = 0, .declarations_capacity = 0,
+        .defers_data = 0, .defers_len = 0, .defers_capacity = 0,
+        .loops_data = 0, .loops_len = 0, .loops_capacity = 0,
+        .reported_data = 0, .reported_len = 0, .reported_capacity = 0,
+        .reachable = 1, .next_scope = 1, .failed = 0,
+    }
+}
+
+fn places_of(analyzer: &MoveAnalyzer) -> list.List[MovePlace] {
+    return list.List[MovePlace]{ .data = analyzer.places_data, .len = analyzer.places_len, .capacity = analyzer.places_capacity }
+}
+
+fn set_places(analyzer: &mut MoveAnalyzer, items: list.List[MovePlace]) {
+    analyzer.places_data = items.data
+    analyzer.places_len = items.len
+    analyzer.places_capacity = items.capacity
+}
+
+fn states_of(analyzer: &MoveAnalyzer) -> list.List[MoveState] {
+    return list.List[MoveState]{ .data = analyzer.states_data, .len = analyzer.states_len, .capacity = analyzer.states_capacity }
+}
+
+fn set_states(analyzer: &mut MoveAnalyzer, items: list.List[MoveState]) {
+    analyzer.states_data = items.data
+    analyzer.states_len = items.len
+    analyzer.states_capacity = items.capacity
+}
+
+fn flow_states(flow: &MoveFlow) -> list.List[MoveState] {
+    return list.List[MoveState]{ .data = flow.states_data, .len = flow.states_len, .capacity = flow.states_capacity }
+}
+
+fn set_flow_states(flow: &mut MoveFlow, items: list.List[MoveState]) {
+    flow.states_data = items.data
+    flow.states_len = items.len
+    flow.states_capacity = items.capacity
+}
+
+fn empty_flow() -> MoveFlow {
+    return MoveFlow{ .states_data = 0, .states_len = 0, .states_capacity = 0, .reachable = 0 }
+}
+
+fn place_at(analyzer: &MoveAnalyzer, place_id: u32) -> MovePlace {
+    let places = places_of(&analyzer.*)
+    return list.read_at[MovePlace](places.data, place_id as usize - 1 as usize)
+}
+
+fn path_starts_with(analyzer: &MoveAnalyzer, place_id: u32, prefix_id: u32) -> bool {
+    let prefix = place_at(&analyzer.*, prefix_id)
+    mut current = place_id
+    while current != 0 {
+        let place = place_at(&analyzer.*, current)
+        if place.depth < prefix.depth { return false }
+        if place.depth == prefix.depth { return current == prefix_id }
+        current = place.parent
+    }
+    return false
+}
+
+fn intern_place(analyzer: &mut MoveAnalyzer, root: u32, parent: u32, field: u32) -> u32 {
+    let depth = if parent == 0 { 0 as u32 } else { place_at(&analyzer.*, parent).depth + 1 }
+    let places = places_of(&analyzer.*)
+    mut index: usize = 0
+    while index < places.len {
+        let place = list.read_at[MovePlace](places.data, index)
+        if place.root == root && place.parent == parent && place.field == field { return index as u32 + 1 }
+        index += 1 as usize
+    }
+    mut items = places
+    let appended = { list.append(&mut items, MovePlace{ .root = root, .parent = parent, .field = field, .depth = depth }) }
+    { set_places(analyzer, items) }
+    if match appended { Ok(_) => false, Err(_) => true } {
+        analyzer.failed = 1
+        return 0
+    }
+    return analyzer.places_len as u32
+}
+
+fn canonical_decl(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u32) -> bool {
+    mut bound = check_context.empty_binding()
+    if !check_context.binding_at(&ctx.*, &graph.*, idx, &mut bound) || bound.decl_node == 0 || bound.kind > 1 { return false }
+    out.* = check_context.active_clone(&ctx.*, bound.decl_node)
+    return true
+}
+
+fn field_decl(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, object: u32, name: ast.StringRef, out: &mut u32) -> bool {
+    let object_ty = check_context.stored_type(&ctx.*, object)
+    if object_ty.value == 0 { return false }
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, object_ty, &mut sem) }
+    if sem.kind == types.pointer_kind() as u8 {
+        { types.read_type(&pool, types.type_index(sem.elem), &mut sem) }
+    }
+    if sem.kind != types.struct_kind() as u8 && sem.kind != types.applied_struct_kind() as u8 { return false }
+    let declaration = check_context.node_at(&graph.*, sem.decl)
+    if declaration.kind != ast.struct_decl_kind() as u8 { return false }
+    let fields = check_context.list1_value(declaration)
+    let expected = check_context.name_of(&ctx.*, name)
+    mut index: usize = 0
+    while index < fields.len {
+        let field_id = list.read_at[ast.NodeIdx](fields.data, index).value
+        let field = check_context.node_at(&graph.*, field_id)
+        if string_eq(check_context.name_of(&ctx.*, check_context.ref0_value(field)), expected) {
+            out.* = field_id
+            return true
+        }
+        index += 1 as usize
+    }
+    return false
+}
+
+fn place_for(analyzer: &mut MoveAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32) -> u32 {
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.identifier_kind() as u8 {
+        mut decl: u32 = 0
+        if !canonical_decl(&ctx.*, &graph.*, idx, &mut decl) { return 0 }
+        return intern_place(analyzer, decl, 0, 0)
+    }
+    if node.kind == ast.field_access_kind() as u8 {
+        let base = place_for(analyzer, ctx, graph, node.child0)
+        if base == 0 { return 0 }
+        mut field: u32 = 0
+        if !field_decl(&ctx.*, &graph.*, node.child0, check_context.ref0_value(node), &mut field) { return 0 }
+        let root = place_at(&analyzer.*, base).root
+        return intern_place(analyzer, root, base, field)
+    }
+    if node.kind == ast.index_access_kind() as u8 {
+        let index_node = check_context.node_at(&graph.*, node.child1)
+        if index_node.kind == ast.range_expr_kind() as u8 { return 0 }
+        return place_for(analyzer, ctx, graph, node.child0)
+    }
+    if node.kind == ast.deref_kind() as u8 || node.kind == ast.paren_expr_kind() as u8 {
+        return place_for(analyzer, ctx, graph, node.child0)
+    }
+    return 0
+}
+
+fn storage_name(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, decl: u32) -> String {
+    let node = check_context.node_at(&graph.*, decl)
+    if node.kind == ast.for_range_kind() as u8 || node.kind == ast.for_each_kind() as u8 {
+        let reference = ast.string_ref(node.ref1_start, node.ref1_end, node.ref1_source)
+        return check_context.name_of(&ctx.*, reference)
+    }
+    return check_context.name_of(&ctx.*, check_context.ref0_value(node))
+}
+
+fn clone_states(states: list.List[MoveState], out: &mut list.List[MoveState]) -> bool {
+    out.* = list.new[MoveState]()
+    mut index: usize = 0
+    while index < states.len {
+        let state = list.read_at[MoveState](states.data, index)
+        let appended = { list.append(out, state) }
+        if match appended { Ok(_) => false, Err(_) => true } { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn capture_flow(analyzer: &MoveAnalyzer, out: &mut MoveFlow) -> bool {
+    out.* = empty_flow()
+    mut states = list.new[MoveState]()
+    if !clone_states(states_of(&analyzer.*), &mut states) { return false }
+    { set_flow_states(out, states) }
+    out.reachable = analyzer.reachable
+    return true
+}
+
+fn take_flow(analyzer: &mut MoveAnalyzer, out: &mut MoveFlow) {
+    out.* = MoveFlow{
+        .states_data = analyzer.states_data,
+        .states_len = analyzer.states_len,
+        .states_capacity = analyzer.states_capacity,
+        .reachable = analyzer.reachable,
+    }
+    analyzer.states_data = 0
+    analyzer.states_len = 0
+    analyzer.states_capacity = 0
+}
+
+fn restore_flow(analyzer: &mut MoveAnalyzer, flow: &MoveFlow) {
+    analyzer.states_data = flow.states_data
+    analyzer.states_len = flow.states_len
+    analyzer.states_capacity = flow.states_capacity
+    analyzer.reachable = flow.reachable
+}
+
+fn restore_clone(analyzer: &mut MoveAnalyzer, flow: &MoveFlow) -> bool {
+    mut states = list.new[MoveState]()
+    if !clone_states(flow_states(&flow.*), &mut states) { return false }
+    { set_states(analyzer, states) }
+    analyzer.reachable = flow.reachable
+    return true
+}
+
+fn state_index(states: &list.List[MoveState], place_id: u32) -> usize {
+    mut index: usize = 0
+    while index < states.len {
+        if list.read_at[MoveState](states.data, index).place == place_id { return index }
+        index += 1 as usize
+    }
+    return states.len
+}
+
+fn put_state(analyzer: &mut MoveAnalyzer, state: MoveState) {
+    mut states = states_of(&analyzer.*)
+    let found = { state_index(&states, state.place) }
+    if found < states.len {
+        list.write_at[MoveState](states.data, found, state)
+        return
+    }
+    let appended = { list.append(&mut states, state) }
+    { set_states(analyzer, states) }
+    if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+}
+
+fn merged_state(left: MoveState, right: MoveState) -> MoveState {
+    if left.site == right.site && left.certainty == right.certainty { return left }
+    return MoveState{
+        .place = left.place,
+        .site = if left.site < right.site { left.site } else { right.site },
+        .certainty = if left.certainty == 0 && right.certainty == 0 { 0 as u8 } else { 1 as u8 },
+    }
+}
+
+fn merge_into(destination: &mut MoveFlow, source: &MoveFlow) -> bool {
+    if source.reachable == 0 { return true }
+    if destination.reachable == 0 {
+        mut states = list.new[MoveState]()
+        if !clone_states(flow_states(&source.*), &mut states) { return false }
+        { set_flow_states(destination, states) }
+        destination.reachable = 1
+        return true
+    }
+    mut dest_states = flow_states(&destination.*)
+    let source_states = flow_states(&source.*)
+    mut index: usize = 0
+    while index < dest_states.len {
+        let current = list.read_at[MoveState](dest_states.data, index)
+        let found = { state_index(&source_states, current.place) }
+        if found < source_states.len {
+            let incoming = list.read_at[MoveState](source_states.data, found)
+            list.write_at[MoveState](dest_states.data, index, merged_state(current, incoming))
+        } else {
+            {
+                mut changed = current
+                changed.certainty = 1
+                list.write_at[MoveState](dest_states.data, index, changed)
+            }
+        }
+        index += 1 as usize
+    }
+    index = 0
+    while index < source_states.len {
+        let incoming = list.read_at[MoveState](source_states.data, index)
+        if { state_index(&dest_states, incoming.place) } == dest_states.len {
+            {
+                mut changed = incoming
+                changed.certainty = 1
+                let appended = { list.append(&mut dest_states, changed) }
+                if match appended { Ok(_) => false, Err(_) => true } { return false }
+            }
+        }
+        index += 1 as usize
+    }
+    { set_flow_states(destination, dest_states) }
+    return true
+}
+
+fn merge_copy_into(destination: &mut MoveFlow, source: &MoveFlow) -> bool {
+    mut copy = empty_flow()
+    mut states = list.new[MoveState]()
+    if !clone_states(flow_states(&source.*), &mut states) { return false }
+    { set_flow_states(&mut copy, states) }
+    copy.reachable = source.reachable
+    return merge_into(destination, &copy)
+}
+
+fn report_use(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, use_site: u32, place_id: u32, move_site: u32, certainty: u8, partial: bool) {
+    let reports = list.List[MoveReport]{ .data = analyzer.reported_data, .len = analyzer.reported_len, .capacity = analyzer.reported_capacity }
+    mut index: usize = 0
+    while index < reports.len {
+        let report = list.read_at[MoveReport](reports.data, index)
+        if report.use_site == use_site && report.move_site == move_site && report.partial == (if partial { 1 as u8 } else { 0 as u8 }) { return }
+        index += 1 as usize
+    }
+    mut items = reports
+    let appended = { list.append(&mut items, MoveReport{ .use_site = use_site, .move_site = move_site, .partial = if partial { 1 as u8 } else { 0 as u8 } }) }
+    analyzer.reported_data = items.data
+    analyzer.reported_len = items.len
+    analyzer.reported_capacity = items.capacity
+    if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+
+    let place = place_at(&analyzer.*, place_id)
+    let name = storage_name(&ctx.*, &graph.*, place.root)
+    if partial {
+        if certainty == 0 {
+            { check_context.error_at(ctx, graph, use_site, "UseAfterMove", "use of partially moved value '" + name + "'") }
+        } else {
+            { check_context.error_at(ctx, graph, use_site, "UseAfterMove", "use of possibly partially moved value '" + name + "'; not every path leaves it whole") }
+        }
+    } else {
+        if certainty == 0 {
+            { check_context.error_at(ctx, graph, use_site, "UseAfterMove", "use of moved value '" + name + "'") }
+        } else {
+            { check_context.error_at(ctx, graph, use_site, "UseAfterMove", "use of possibly moved value '" + name + "'; not every path leaves it available") }
+        }
+    }
+    { check_context.note_at(ctx, graph, move_site, "MoveOrigin", "'" + name + "' was moved here") }
+}
+
+fn read_place(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, use_site: u32, place_id: u32) -> bool {
+    let place = place_at(&analyzer.*, place_id)
+    mut direct: u32 = 0
+    mut partial: u32 = 0
+    let states = states_of(&analyzer.*)
+    mut index: usize = 0
+    while index < states.len {
+        let candidate = list.read_at[MoveState](states.data, index)
+        let other = place_at(&analyzer.*, candidate.place)
+        if other.root == place.root {
+            if path_starts_with(&analyzer.*, place_id, candidate.place) {
+                if direct == 0 || other.depth > place_at(&analyzer.*, direct).depth || (other.depth == place_at(&analyzer.*, direct).depth && candidate.place < direct) {
+                    direct = candidate.place
+                }
+            } else if path_starts_with(&analyzer.*, candidate.place, place_id) {
+                if partial == 0 || other.depth < place_at(&analyzer.*, partial).depth || (other.depth == place_at(&analyzer.*, partial).depth && candidate.place < partial) {
+                    partial = candidate.place
+                }
+            }
+        }
+        index += 1 as usize
+    }
+    if direct != 0 {
+        let found = { state_index(&states, direct) }
+        let state = list.read_at[MoveState](states.data, found)
+        { report_use(analyzer, ctx, graph, use_site, place_id, state.site, state.certainty, false) }
+        return false
+    }
+    if partial != 0 {
+        let found = { state_index(&states, partial) }
+        let state = list.read_at[MoveState](states.data, found)
+        { report_use(analyzer, ctx, graph, use_site, place_id, state.site, state.certainty, true) }
+        return false
+    }
+    return true
+}
+
+fn mark_moved(analyzer: &mut MoveAnalyzer, place_id: u32, site: u32) {
+    { put_state(analyzer, MoveState{ .place = place_id, .site = site, .certainty = 0 }) }
+}
+
+fn mark_assigned(analyzer: &mut MoveAnalyzer, place_id: u32) {
+    let destination = place_at(&analyzer.*, place_id)
+    let states = states_of(&analyzer.*)
+    mut kept = list.new[MoveState]()
+    mut index: usize = 0
+    while index < states.len {
+        let state = list.read_at[MoveState](states.data, index)
+        let other = place_at(&analyzer.*, state.place)
+        if other.root != destination.root || !path_starts_with(&analyzer.*, state.place, place_id) {
+            let appended = { list.append(&mut kept, state) }
+            if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+        }
+        index += 1 as usize
+    }
+    { set_states(analyzer, kept) }
+}
+
+fn scopes_of(analyzer: &MoveAnalyzer) -> list.List[u32] {
+    return list.List[u32]{ .data = analyzer.scopes_data, .len = analyzer.scopes_len, .capacity = analyzer.scopes_capacity }
+}
+
+fn current_scope(analyzer: &MoveAnalyzer) -> u32 {
+    let scopes = scopes_of(&analyzer.*)
+    if scopes.len == 0 { return 0 }
+    return list.read_at[u32](scopes.data, scopes.len - 1 as usize)
+}
+
+fn push_scope(analyzer: &mut MoveAnalyzer) {
+    {
+        mut scopes = scopes_of(&analyzer.*)
+        let scope = analyzer.next_scope
+        analyzer.next_scope += 1
+        let appended = { list.append(&mut scopes, scope) }
+        analyzer.scopes_data = scopes.data
+        analyzer.scopes_len = scopes.len
+        analyzer.scopes_capacity = scopes.capacity
+        if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+    }
+}
+
+fn declare(analyzer: &mut MoveAnalyzer, decl: u32) {
+    {
+        mut declarations = list.List[DeclScope]{ .data = analyzer.declarations_data, .len = analyzer.declarations_len, .capacity = analyzer.declarations_capacity }
+        let appended = { list.append(&mut declarations, DeclScope{ .decl = decl, .scope = current_scope(&analyzer.*) }) }
+        analyzer.declarations_data = declarations.data
+        analyzer.declarations_len = declarations.len
+        analyzer.declarations_capacity = declarations.capacity
+        if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+    }
+}
+
+fn declared_in_scope(analyzer: &MoveAnalyzer, root: u32, scope: u32) -> bool {
+    let declarations = list.List[DeclScope]{ .data = analyzer.declarations_data, .len = analyzer.declarations_len, .capacity = analyzer.declarations_capacity }
+    mut index: usize = 0
+    while index < declarations.len {
+        let declaration = list.read_at[DeclScope](declarations.data, index)
+        if declaration.decl == root && declaration.scope == scope { return true }
+        index += 1 as usize
+    }
+    return false
+}
+
+fn pop_scope(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph) {
+    let scope = current_scope(&analyzer.*)
+    let states = states_of(&analyzer.*)
+    mut kept = list.new[MoveState]()
+    mut index: usize = 0
+    while index < states.len {
+        let state = list.read_at[MoveState](states.data, index)
+        let root = place_at(&analyzer.*, state.place).root
+        if !declared_in_scope(&analyzer.*, root, scope) {
+            let appended = { list.append(&mut kept, state) }
+            if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+        }
+        index += 1 as usize
+    }
+    { set_states(analyzer, kept) }
+    {
+        mut scopes = scopes_of(&analyzer.*)
+        if scopes.len != 0 { scopes.len -= 1 as usize }
+        analyzer.scopes_data = scopes.data
+        analyzer.scopes_len = scopes.len
+        analyzer.scopes_capacity = scopes.capacity
+    }
+}
+
+fn is_copy_type(ctx: &check_context.Checker, ty: types.TypeIdx) -> bool {
+    if ty.value == 0 { return true }
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    if sem.kind == types.pointer_kind() as u8 { return sem.mutable == 0 }
+    return sem.kind == types.void_kind() as u8 || sem.kind == types.bool_kind() as u8 || sem.kind == types.int_kind() as u8 || sem.kind == types.float_kind() as u8 || sem.kind == types.type_value_kind() as u8 || sem.kind == types.inferred_kind() as u8 || sem.kind == types.generic_param_kind() as u8
+}
+
+fn is_restorable_target(analyzer: &mut MoveAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, target: u32) -> bool {
+    let node = check_context.node_at(&graph.*, target)
+    if node.kind == ast.identifier_kind() as u8 { return place_for(analyzer, ctx, graph, target) != 0 }
+    if node.kind == ast.paren_expr_kind() as u8 { return is_restorable_target(analyzer, ctx, graph, node.child0) }
+    if node.kind == ast.field_access_kind() as u8 {
+        let object_ty = check_context.stored_type(&ctx.*, node.child0)
+        if object_ty.value == 0 { return false }
+        let pool = check_context.pool_of(&ctx.*)
+        mut sem = types.new_sem_type(types.void_kind())
+        { types.read_type(&pool, object_ty, &mut sem) }
+        return sem.kind != types.pointer_kind() as u8 && is_restorable_target(analyzer, ctx, graph, node.child0)
+    }
+    return false
+}
+
+fn check_projection_indices(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.field_access_kind() as u8 {
+        { check_projection_indices(analyzer, ctx, graph, node.child0) }
+    } else if node.kind == ast.index_access_kind() as u8 {
+        { check_projection_indices(analyzer, ctx, graph, node.child0) }
+        check_expr(analyzer, ctx, graph, node.child1)
+    } else if node.kind == ast.deref_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+    } else if node.kind == ast.paren_expr_kind() as u8 {
+        { check_projection_indices(analyzer, ctx, graph, node.child0) }
+    }
+}
+
+fn check_binary(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    let node = check_context.node_at(&graph.*, idx)
+    if node.op == 18 {
+        if is_restorable_target(analyzer, &ctx.*, &graph.*, node.child0) {
+            { check_projection_indices(analyzer, ctx, graph, node.child0) }
+            check_expr(analyzer, ctx, graph, node.child1)
+            let place = place_for(analyzer, &ctx.*, &graph.*, node.child0)
+            if place != 0 { mark_assigned(analyzer, place) }
+        } else {
+            check_expr(analyzer, ctx, graph, node.child0)
+            check_expr(analyzer, ctx, graph, node.child1)
+        }
+        return
+    }
+    if node.op == 16 || node.op == 17 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        if analyzer.reachable == 0 { return }
+        mut short_circuit = empty_flow()
+        let captured = { capture_flow(&analyzer.*, &mut short_circuit) }
+        if !captured { analyzer.failed = 1 }
+        check_expr(analyzer, ctx, graph, node.child1)
+        mut evaluated = empty_flow()
+        { take_flow(analyzer, &mut evaluated) }
+        mut merged = empty_flow()
+        let short_merged = { merge_into(&mut merged, &short_circuit) }
+        let right_merged = { merge_into(&mut merged, &evaluated) }
+        if !short_merged || !right_merged { analyzer.failed = 1 }
+        { restore_flow(analyzer, &merged) }
+        return
+    }
+    check_expr(analyzer, ctx, graph, node.child0)
+    check_expr(analyzer, ctx, graph, node.child1)
+}
+
+fn check_expr(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    if analyzer.reachable == 0 || idx == 0 { return }
+    let node = check_context.node_at(&graph.*, idx)
+    let kind = node.kind
+    if kind == ast.identifier_kind() as u8 {
+        let place = place_for(analyzer, &ctx.*, &graph.*, idx)
+        if place != 0 { let _ = read_place(analyzer, ctx, graph, idx, place) }
+        return
+    }
+    if kind == ast.binary_operation_kind() as u8 {
+        { check_binary(analyzer, ctx, graph, idx) }
+        return
+    }
+    if kind == ast.unary_operation_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        return
+    }
+    if kind == ast.deref_kind() as u8 || kind == ast.field_access_kind() as u8 {
+        let place = place_for(analyzer, &ctx.*, &graph.*, idx)
+        if place != 0 {
+            let _ = read_place(analyzer, ctx, graph, idx, place)
+        } else {
+            check_expr(analyzer, ctx, graph, node.child0)
+        }
+        return
+    }
+    if kind == ast.index_access_kind() as u8 {
+        let place = place_for(analyzer, &ctx.*, &graph.*, idx)
+        if place != 0 {
+            let _ = read_place(analyzer, ctx, graph, idx, place)
+        } else {
+            check_expr(analyzer, ctx, graph, node.child0)
+        }
+        check_expr(analyzer, ctx, graph, node.child1)
+        return
+    }
+    if kind == ast.paren_expr_kind() as u8 || kind == ast.try_propagate_kind() as u8 || kind == ast.comptime_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        return
+    }
+    if kind == ast.move_expr_kind() as u8 {
+        let place = place_for(analyzer, &ctx.*, &graph.*, node.child0)
+        if place != 0 {
+            { check_projection_indices(analyzer, ctx, graph, node.child0) }
+            let available = read_place(analyzer, ctx, graph, node.child0, place)
+            if available && !is_copy_type(&ctx.*, check_context.stored_type(&ctx.*, idx)) {
+                { mark_moved(analyzer, place, idx) }
+            }
+        } else {
+            check_expr(analyzer, ctx, graph, node.child0)
+        }
+        return
+    }
+    if kind == ast.cast_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        return
+    }
+    if kind == ast.call_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        let args = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < args.len {
+            check_expr(analyzer, ctx, graph, list.read_at[ast.NodeIdx](args.data, index).value)
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.array_literal_kind() as u8 {
+        let elements = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < elements.len {
+            check_expr(analyzer, ctx, graph, list.read_at[ast.NodeIdx](elements.data, index).value)
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.struct_init_kind() as u8 {
+        let fields = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < fields.len {
+            let field = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](fields.data, index).value)
+            check_expr(analyzer, ctx, graph, field.child0)
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.range_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        return
+    }
+    if kind == ast.closure_kind() as u8 {
+        { check_boundary(analyzer, ctx, graph, check_context.list0_value(node), node.child0) }
+        return
+    }
+    if kind == ast.comptime_block_kind() as u8 || kind == ast.unsafe_block_kind() as u8 {
+        { check_stmt(analyzer, ctx, graph, node.child0) }
+        return
+    }
+    if kind == ast.comptime_call_kind() as u8 {
+        let args = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < args.len {
+            check_expr(analyzer, ctx, graph, list.read_at[ast.NodeIdx](args.data, index).value)
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.pipeline_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        return
+    }
+    if kind == ast.region_expr_kind() as u8 {
+        { check_stmt(analyzer, ctx, graph, node.child1) }
+        return
+    }
+    if kind == ast.block_kind() as u8 || kind == ast.if_expr_kind() as u8 || kind == ast.while_expr_kind() as u8 || kind == ast.for_range_kind() as u8 || kind == ast.for_each_kind() as u8 || kind == ast.match_expr_kind() as u8 || kind == ast.let_stmt_kind() as u8 || kind == ast.return_stmt_kind() as u8 || kind == ast.break_stmt_kind() as u8 || kind == ast.continue_stmt_kind() as u8 || kind == ast.unreachable_stmt_kind() as u8 || kind == ast.expr_stmt_kind() as u8 || kind == ast.defer_stmt_kind() as u8 || kind == ast.fn_decl_kind() as u8 || kind == ast.test_decl_kind() as u8 {
+        { check_stmt(analyzer, ctx, graph, idx) }
+    }
+}
+
+fn loops_of(analyzer: &MoveAnalyzer) -> list.List[MoveLoop] {
+    return list.List[MoveLoop]{ .data = analyzer.loops_data, .len = analyzer.loops_len, .capacity = analyzer.loops_capacity }
+}
+
+fn set_loops(analyzer: &mut MoveAnalyzer, items: list.List[MoveLoop]) {
+    analyzer.loops_data = items.data
+    analyzer.loops_len = items.len
+    analyzer.loops_capacity = items.capacity
+}
+
+fn loop_at(analyzer: &MoveAnalyzer, index: usize) -> MoveLoop {
+    let loops = loops_of(&analyzer.*)
+    return list.read_at[MoveLoop](loops.data, index)
+}
+
+fn write_loop(analyzer: &mut MoveAnalyzer, index: usize, item: MoveLoop) {
+    let loops = loops_of(&analyzer.*)
+    list.write_at[MoveLoop](loops.data, index, item)
+}
+
+fn push_loop(analyzer: &mut MoveAnalyzer, node: u32) {
+    mut loops = loops_of(&analyzer.*)
+    let item = MoveLoop{ .node = node, .breaks_data = 0, .breaks_len = 0, .breaks_capacity = 0, .continues_data = 0, .continues_len = 0, .continues_capacity = 0 }
+    let appended = { list.append(&mut loops, item) }
+    { set_loops(analyzer, loops) }
+    if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+}
+
+fn append_loop_flow(analyzer: &mut MoveAnalyzer, loop_index: usize, flow: MoveFlow, is_break: bool) {
+    mut item = loop_at(&analyzer.*, loop_index)
+    if is_break {
+        mut flows = list.List[MoveFlow]{ .data = item.breaks_data, .len = item.breaks_len, .capacity = item.breaks_capacity }
+        let appended = { list.append(&mut flows, flow) }
+        item.breaks_data = flows.data
+        item.breaks_len = flows.len
+        item.breaks_capacity = flows.capacity
+        if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+    } else {
+        mut flows = list.List[MoveFlow]{ .data = item.continues_data, .len = item.continues_len, .capacity = item.continues_capacity }
+        let appended = { list.append(&mut flows, flow) }
+        item.continues_data = flows.data
+        item.continues_len = flows.len
+        item.continues_capacity = flows.capacity
+        if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+    }
+    { write_loop(analyzer, loop_index, item) }
+}
+
+fn check_loop_control(analyzer: &mut MoveAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, is_break: bool) {
+    let control = check_context.node_at(&graph.*, idx)
+    let loops = loops_of(&analyzer.*)
+    mut selected = loops.len
+    if (control.flags & 2) != 0 {
+        let expected = check_context.name_of(&ctx.*, ast.string_ref(control.ref1_start, control.ref1_end, control.ref1_source))
+        mut index = loops.len
+        while index > 0 {
+            index -= 1 as usize
+            let item = list.read_at[MoveLoop](loops.data, index)
+            let loop_node = check_context.node_at(&graph.*, item.node)
+            if (loop_node.flags & 1) != 0 {
+                let actual = check_context.name_of(&ctx.*, check_context.ref0_value(loop_node))
+                if string_eq(expected, actual) {
+                    selected = index
+                    break
+                }
+            }
+        }
+    } else if loops.len != 0 {
+        selected = loops.len - 1 as usize
+    }
+    if selected < loops.len {
+        mut flow = empty_flow()
+        let captured = { capture_flow(&analyzer.*, &mut flow) }
+        if !captured { analyzer.failed = 1 }
+        { append_loop_flow(analyzer, selected, flow, is_break) }
+    }
+    analyzer.reachable = 0
+}
+
+fn check_if(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    let node = check_context.node_at(&graph.*, idx)
+    check_expr(analyzer, ctx, graph, node.child0)
+    if analyzer.reachable == 0 { return }
+    mut entry = empty_flow()
+    let captured = { capture_flow(&analyzer.*, &mut entry) }
+    if !captured { analyzer.failed = 1 }
+    check_stmt(analyzer, ctx, graph, node.child1)
+    mut then_flow = empty_flow()
+    { take_flow(analyzer, &mut then_flow) }
+    let restored = { restore_clone(analyzer, &entry) }
+    if !restored { analyzer.failed = 1 }
+    if node.child2 != 0 { check_expr(analyzer, ctx, graph, node.child2) }
+    mut else_flow = empty_flow()
+    { take_flow(analyzer, &mut else_flow) }
+    mut merged = empty_flow()
+    let then_merged = { merge_into(&mut merged, &then_flow) }
+    let else_merged = { merge_into(&mut merged, &else_flow) }
+    if !then_merged || !else_merged { analyzer.failed = 1 }
+    { restore_flow(analyzer, &merged) }
+}
+
+fn declare_pattern(analyzer: &mut MoveAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32) {
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.paren_expr_kind() as u8 {
+        { declare_pattern(analyzer, ctx, graph, node.child0) }
+        return
+    }
+    if node.kind != ast.call_kind() as u8 { return }
+    let args = check_context.list0_value(node)
+    mut index: usize = 0
+    while index < args.len {
+        let arg = list.read_at[ast.NodeIdx](args.data, index).value
+        {
+            mut decl: u32 = 0
+            if canonical_decl(&ctx.*, &graph.*, arg, &mut decl) && decl == arg { declare(analyzer, decl) }
+        }
+        index += 1 as usize
+    }
+}
+
+fn check_match(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    let node = check_context.node_at(&graph.*, idx)
+    check_expr(analyzer, ctx, graph, node.child0)
+    if analyzer.reachable == 0 { return }
+    mut entry = empty_flow()
+    let captured = { capture_flow(&analyzer.*, &mut entry) }
+    if !captured { analyzer.failed = 1 }
+    mut merged = empty_flow()
+    let arms = check_context.list0_value(node)
+    mut index: usize = 0
+    while index < arms.len {
+        let restored = { restore_clone(analyzer, &entry) }
+        if !restored { analyzer.failed = 1 }
+        let arm = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](arms.data, index).value)
+        { push_scope(analyzer) }
+        { declare_pattern(analyzer, &ctx.*, &graph.*, arm.child0) }
+        check_expr(analyzer, ctx, graph, arm.child1)
+        check_expr(analyzer, ctx, graph, arm.child2)
+        { pop_scope(analyzer, ctx, graph) }
+        mut arm_flow = empty_flow()
+        { take_flow(analyzer, &mut arm_flow) }
+        let merged_arm = { merge_into(&mut merged, &arm_flow) }
+        if !merged_arm { analyzer.failed = 1 }
+        index += 1 as usize
+    }
+    { restore_flow(analyzer, &merged) }
+}
+
+fn merge_continues(analyzer: &MoveAnalyzer, loop_index: usize, destination: &mut MoveFlow) -> bool {
+    let item = loop_at(&analyzer.*, loop_index)
+    let flows = list.List[MoveFlow]{ .data = item.continues_data, .len = item.continues_len, .capacity = item.continues_capacity }
+    mut index: usize = 0
+    while index < flows.len {
+        let flow = list.read_at[MoveFlow](flows.data, index)
+        if !merge_copy_into(destination, &flow) { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn merge_loop_exits(analyzer: &MoveAnalyzer, item: MoveLoop, destination: &mut MoveFlow) -> bool {
+    let breaks = list.List[MoveFlow]{ .data = item.breaks_data, .len = item.breaks_len, .capacity = item.breaks_capacity }
+    mut index: usize = 0
+    while index < breaks.len {
+        let flow = list.read_at[MoveFlow](breaks.data, index)
+        if !merge_copy_into(destination, &flow) { return false }
+        index += 1 as usize
+    }
+    let continues = list.List[MoveFlow]{ .data = item.continues_data, .len = item.continues_len, .capacity = item.continues_capacity }
+    index = 0
+    while index < continues.len {
+        let flow = list.read_at[MoveFlow](continues.data, index)
+        if !merge_copy_into(destination, &flow) { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn check_while(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    let node = check_context.node_at(&graph.*, idx)
+    check_expr(analyzer, ctx, graph, node.child0)
+    if analyzer.reachable == 0 { return }
+    mut entry = empty_flow()
+    let captured = { capture_flow(&analyzer.*, &mut entry) }
+    if !captured { analyzer.failed = 1 }
+    { push_loop(analyzer, idx) }
+    check_stmt(analyzer, ctx, graph, node.child1)
+    mut first_body = empty_flow()
+    { take_flow(analyzer, &mut first_body) }
+
+    mut next_iteration = empty_flow()
+    let entry_merged = { merge_copy_into(&mut next_iteration, &entry) }
+    let body_merged = { merge_copy_into(&mut next_iteration, &first_body) }
+    let continues_merged = { merge_continues(&analyzer.*, analyzer.loops_len - 1 as usize, &mut next_iteration) }
+    if !entry_merged || !body_merged || !continues_merged { analyzer.failed = 1 }
+    let restored = { restore_clone(analyzer, &next_iteration) }
+    if !restored { analyzer.failed = 1 }
+    check_expr(analyzer, ctx, graph, node.child0)
+    check_stmt(analyzer, ctx, graph, node.child1)
+    mut last_body = empty_flow()
+    { take_flow(analyzer, &mut last_body) }
+
+    {
+        mut loops = loops_of(&analyzer.*)
+        loops.len -= 1 as usize
+        { set_loops(analyzer, loops) }
+    }
+    let loop_node = loop_at(&analyzer.*, analyzer.loops_len)
+    mut after = empty_flow()
+    let entry_after = { merge_copy_into(&mut after, &entry) }
+    let body_after = { merge_copy_into(&mut after, &last_body) }
+    let exits_after = { merge_loop_exits(&analyzer.*, loop_node, &mut after) }
+    if !entry_after || !body_after || !exits_after { analyzer.failed = 1 }
+    { restore_flow(analyzer, &after) }
+}
+
+fn check_for_body(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    let node = check_context.node_at(&graph.*, idx)
+    { push_scope(analyzer) }
+    { declare(analyzer, idx) }
+    check_stmt(analyzer, ctx, graph, if node.kind == ast.for_range_kind() as u8 { node.child2 } else { node.child1 })
+    { pop_scope(analyzer, ctx, graph) }
+}
+
+fn check_for(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    let node = check_context.node_at(&graph.*, idx)
+    check_expr(analyzer, ctx, graph, node.child0)
+    if node.kind == ast.for_range_kind() as u8 { check_expr(analyzer, ctx, graph, node.child1) }
+    if analyzer.reachable == 0 { return }
+    mut entry = empty_flow()
+    let captured = { capture_flow(&analyzer.*, &mut entry) }
+    if !captured { analyzer.failed = 1 }
+    { push_loop(analyzer, idx) }
+    { check_for_body(analyzer, ctx, graph, idx) }
+    mut first_body = empty_flow()
+    { take_flow(analyzer, &mut first_body) }
+    mut next_iteration = empty_flow()
+    let entry_merged = { merge_copy_into(&mut next_iteration, &entry) }
+    let body_merged = { merge_copy_into(&mut next_iteration, &first_body) }
+    let continues_merged = { merge_continues(&analyzer.*, analyzer.loops_len - 1 as usize, &mut next_iteration) }
+    if !entry_merged || !body_merged || !continues_merged { analyzer.failed = 1 }
+    let restored = { restore_clone(analyzer, &next_iteration) }
+    if !restored { analyzer.failed = 1 }
+    { check_for_body(analyzer, ctx, graph, idx) }
+    mut last_body = empty_flow()
+    { take_flow(analyzer, &mut last_body) }
+    {
+        mut loops = loops_of(&analyzer.*)
+        loops.len -= 1 as usize
+        { set_loops(analyzer, loops) }
+    }
+    let loop_node = loop_at(&analyzer.*, analyzer.loops_len)
+    mut after = empty_flow()
+    let entry_after = { merge_copy_into(&mut after, &entry) }
+    let body_after = { merge_copy_into(&mut after, &last_body) }
+    let exits_after = { merge_loop_exits(&analyzer.*, loop_node, &mut after) }
+    if !entry_after || !body_after || !exits_after { analyzer.failed = 1 }
+    { restore_flow(analyzer, &after) }
+}
+
+fn check_stmt(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    if analyzer.reachable == 0 || idx == 0 { return }
+    let node = check_context.node_at(&graph.*, idx)
+    let kind = node.kind
+    if kind == ast.block_kind() as u8 {
+        { push_scope(analyzer) }
+        let statements = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < statements.len && analyzer.reachable != 0 {
+            check_stmt(analyzer, ctx, graph, list.read_at[ast.NodeIdx](statements.data, index).value)
+            index += 1 as usize
+        }
+        { pop_scope(analyzer, ctx, graph) }
+        return
+    }
+    if kind == ast.let_stmt_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child1)
+        { declare(analyzer, idx) }
+        return
+    }
+    if kind == ast.return_stmt_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        analyzer.reachable = 0
+        return
+    }
+    if kind == ast.break_stmt_kind() as u8 || kind == ast.continue_stmt_kind() as u8 {
+        { check_loop_control(analyzer, &ctx.*, &graph.*, idx, kind == ast.break_stmt_kind() as u8) }
+        return
+    }
+    if kind == ast.unreachable_stmt_kind() as u8 {
+        analyzer.reachable = 0
+        return
+    }
+    if kind == ast.expr_stmt_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        return
+    }
+    if kind == ast.defer_stmt_kind() as u8 {
+        {
+            mut defers = list.List[DeferSite]{ .data = analyzer.defers_data, .len = analyzer.defers_len, .capacity = analyzer.defers_capacity }
+            let appended = { list.append(&mut defers, DeferSite{ .expr = node.child0, .scope = current_scope(&analyzer.*) }) }
+            analyzer.defers_data = defers.data
+            analyzer.defers_len = defers.len
+            analyzer.defers_capacity = defers.capacity
+            if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+        }
+        return
+    }
+    if kind == ast.if_expr_kind() as u8 {
+        { check_if(analyzer, ctx, graph, idx) }
+        return
+    }
+    if kind == ast.while_expr_kind() as u8 {
+        { check_while(analyzer, ctx, graph, idx) }
+        return
+    }
+    if kind == ast.for_range_kind() as u8 || kind == ast.for_each_kind() as u8 {
+        { check_for(analyzer, ctx, graph, idx) }
+        return
+    }
+    if kind == ast.match_expr_kind() as u8 {
+        { check_match(analyzer, ctx, graph, idx) }
+        return
+    }
+    if kind == ast.fn_decl_kind() as u8 || kind == ast.test_decl_kind() as u8 { return }
+    check_expr(analyzer, ctx, graph, idx)
+}
+
+fn check_boundary(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, params: list.List[ast.NodeIdx], body: u32) {
+    mut saved = empty_flow()
+    { take_flow(analyzer, &mut saved) }
+    let restored = { restore_clone(analyzer, &saved) }
+    if !restored { analyzer.failed = 1 }
+    { push_scope(analyzer) }
+    mut index: usize = 0
+    while index < params.len {
+        { declare(analyzer, list.read_at[ast.NodeIdx](params.data, index).value) }
+        index += 1 as usize
+    }
+    check_expr(analyzer, ctx, graph, body)
+    { pop_scope(analyzer, ctx, graph) }
+    { restore_flow(analyzer, &saved) }
+}
+
+fn check_function(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, params: list.List[ast.NodeIdx], body: u32) {
+    if body == 0 { return }
+    mut analyzer = new_analyzer()
+    { check_boundary(&mut analyzer, ctx, graph, params, body) }
+    if analyzer.failed != 0 { ctx.failed = 1 }
+}

@@ -200,6 +200,26 @@ fn append_semantic_error(
     }
 }
 
+fn append_semantic_note(
+    items: &mut list.List[Diagnostic],
+    source_id: u32,
+    code: String,
+    location: Span,
+    message: String,
+) -> Result[usize, list.AllocError] {
+    let appended = { append(items, Note, Semantic, code, location, message) }
+    match appended {
+        Ok(index) => {
+            let i: usize = index
+            mut item = list.get(&items.*, i)
+            item.source_id = source_id
+            { list.set(items, i, item) }
+            return Ok(index)
+        },
+        Err(error) => { return Err(error) },
+    }
+}
+
 fn append_lexer_error(
     items: &mut list.List[Diagnostic],
     code: String,

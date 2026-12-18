@@ -1,0 +1,10 @@
+wfr-memory-safety 1
+entry "call_errors.wfr"
+diagnostics
+rejected errors=6 warnings=0 notes=0 infos=0
+error semantic call_errors.wfr:6:12
+error semantic call_errors.wfr:10:12
+error semantic call_errors.wfr:15:12
+error semantic call_errors.wfr:15:12
+error semantic call_errors.wfr:19:5
+error semantic call_errors.wfr:23:5

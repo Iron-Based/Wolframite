@@ -82,8 +82,9 @@ map. Rows marked *seed-only* stay in Zig by decision.
 | `semantic/types.zig` | `types.wfr`, `type_inference.wfr` | structural type representation; checked u32 handles; literal and strict-width inference; canonical type dumps |
 | `semantic/typecheck.zig`, `semantic/check/expr.zig`, `semantic/check/calls.zig`, `semantic/check/abi.zig`, `semantic/check/match.zig`, `semantic/check/casts.zig` | `check_context.wfr`, `check_expr.wfr`, `check_calls.wfr`, `check_match.wfr`, `check_casts.wfr` | independent passes over a shared checker context; call and lowering code share aggregate ABI classification |
 | `semantic/generics.zig` | `generics.wfr` | constraints, instance cache |
-| `semantic/definite_init.zig` | `definite_init.wfr` | flow analysis |
-| `semantic/move_check.zig` | `move_check.wfr` | borrow/mutation, move/use-after-move, escape/region rules |
+| `semantic/definite_init.zig` | `definite_init.wfr` | flow-sensitive delayed initialization and closure-capture checks |
+| storage/borrow/escape checks within `semantic/typecheck.zig` | `borrow_check.wfr`, `escape_check.wfr` | lexical shared/exclusive borrows, mutation targets, and conservative local/region origin propagation |
+| `semantic/move_check.zig` | `move_check.wfr` | explicit moves, partial aggregate places, restoration, and control-flow joins |
 | comptime evaluation (within the semantic passes) | `comptime_eval.wfr` | constant blocks, function evaluation, builtin roster |
 | `codegen/lower.zig` | `lower.wfr`, `lower_fns.wfr`, `lower_flow.wfr`, `lower_calls.wfr`, `lower_aggregates.wfr`, `lower_closures.wfr` | split by feature family |
 | `codegen/string.zig` | `emit_ir.wfr` | frontend-side writer producing canonical `wfr_abi` text; shares the one spellings/canonicalization table with printer and reader (ledger row 10) |
@@ -533,6 +534,25 @@ their bodies are checked; clone-origin links resolve names in the defining
 module and recursive requests reuse the published entry. The same cache and
 substitution implementation also serves enum payload and match checking.
 
+Definite-initialization, move, borrow, mutation, and storage/region escape checks
+are run from the repository root:
+
+```text
+zig build ore -- test compiler/wfr/memory_safety_parity.wfr
+```
+
+`compiler/wfr/memory_safety_parity.manifest` selects **130** inputs: all 118
+semantic-core/generic inputs plus 12 unique memory-safety fixtures. Every
+`wfr-memory-safety 1` record matches the seed byte-for-byte on two independent
+graph loads and verifies ambient-region release. The focused fixtures cover
+straight-line, branch, loop, match, short-circuit, and closure initialization;
+copy and affine moves; partial fields, restoration, loop transfers, and generic
+instances; lexical borrow scopes, projected roots, existing-reference,
+pipeline, and constructor aliases; immutable globals and shared references;
+local/region returns, longer-lived assignments, slices, propagation, nested
+regions, and escaping closure records. The seed producer is
+`zig build parity -- memory-safety <source> <output-file>`.
+
 Non-exhaustive matches remain **accepted** by typechecking. Missing integer
 wildcards, missing enum variants, and guards that all fail are covered by
 `match_fallbacks.wfr`; their no-arm behavior is the existing source-located
@@ -559,6 +579,10 @@ The following current behaviors are recorded, not hidden by the green harness:
 - The legacy `examples/*.ir` files predate the versioned reader and are not
   executable harness inputs. Their corresponding `.wfr` programs are covered
   at H1–H7. The two versioned `.wfir` files are fixed-input H4–H7 cases.
+- The seed currently accepts reads of moved places in deferred expressions,
+  including direct reads and reads inside ordinary or prelude calls. The
+  memory-safety port preserves that accept/reject behavior for parity; ordinary
+  deferred-expression typing and cleanup behavior are unchanged.
 
 ## 5. Corpus manifest
 
@@ -759,3 +783,15 @@ family, every rejected conversion family, unsafe-only operations, cast rvalues,
 and computed-pointer dereferences. The manifest's exact exclusions are listed
 in §4.1; these records do not claim generic-instantiation, comptime-evaluation,
 memory-safety, or lowering parity.
+
+### 5.13 Memory-safety inputs
+
+`compiler/wfr/memory_safety_parity.manifest` maps 130 entries to seed-generated
+`wfr-memory-safety 1` records under `tests/parity/memory_safety/expected/`. It
+includes every semantic-core/generic input and 12 additional fixtures: ten
+sources under `tests/parity/memory_safety/`, `examples/moves.wfr`, and the
+ordinary `tests/parity/corpus/definite_init.wfr` negative. These sources cover
+R43–R46, R48, R51, and R64–R65 accept/reject behavior, diagnostic counts, and
+statement-level locations. Snapshot text uses LF on every host; the existing
+semantic-core snapshot directory has a scoped `.gitattributes` rule for the
+same determinism requirement.

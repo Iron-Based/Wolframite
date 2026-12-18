@@ -1,0 +1,40 @@
+struct Pair { a: i32, b: i32 }
+
+fn read(p: &i32) -> i32 { return p.* }
+fn write(p: &mut i32) { p.* = 4 }
+fn bothShared(a: &i32, b: &i32) { }
+fn bothExclusive(a: &mut i32, b: &mut i32) { }
+
+fn swap(a: &mut i32, b: &mut i32) {
+    let tmp = a.*
+    a.* = b.*
+    b.* = tmp
+}
+
+fn main() -> i32 {
+    mut x = 1
+    mut y = 2
+    {
+        let a = &x
+        let b = &x
+        if a.* != b.* { return 1 }
+    }
+    {
+        let p = &mut x
+        p.* = 3
+    }
+    {
+        write(&mut x)
+    }
+    {
+        read(&x)
+        read(&x)
+        bothShared(&x, &x)
+    }
+    bothExclusive(&mut x, &mut y)
+    swap(&mut x, &mut y)
+    mut left = Pair{ .a = 1, .b = 2 }
+    mut right = Pair{ .a = 3, .b = 4 }
+    bothExclusive(&mut left.a, &mut right.b)
+    return 0
+}

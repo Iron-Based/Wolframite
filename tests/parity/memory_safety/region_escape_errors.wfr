@@ -1,0 +1,51 @@
+fn direct() -> String {
+    region direct_region {
+        return "value=" + itoa(1)
+    }
+    return "fallback"
+}
+
+fn assignment() -> i32 {
+    mut text = "outside"
+    region assignment_region {
+        text = "inside" + itoa(2)
+    }
+    return text.len as i32
+}
+
+fn capturing() -> fn() -> String {
+    region closure_region {
+        let text = "owned" + itoa(3)
+        return || text
+    }
+    return || "fallback"
+}
+
+fn propagation() -> Result[i32, String] {
+    region errors {
+        let failure: Result[i32, String] = Err("bad" + itoa(1))
+        let value = failure?
+        return Ok(value)
+    }
+    return Ok(0)
+}
+
+fn nested() -> String {
+    region outer {
+        region inner {
+            return "inner" + itoa(2)
+        }
+    }
+    return "fallback"
+}
+
+fn branchAssignment(cond: bool) -> i32 {
+    mut text = "outside"
+    region outer {
+        let outer_text = "outer" + itoa(1)
+        region inner {
+            text = if cond { outer_text } else { "inner" + itoa(2) }
+        }
+    }
+    return text.len as i32
+}

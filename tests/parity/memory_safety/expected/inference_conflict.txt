@@ -1,0 +1,5 @@
+wfr-memory-safety 1
+entry "inference_conflict.wfr"
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic inference_conflict.wfr:6:17

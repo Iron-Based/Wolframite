@@ -1,0 +1,759 @@
+// Lexical shared/exclusive borrow checking and mutation-target validation.
+// Field and index projections conservatively share their root binding. Known
+// local address aliases are canonicalized to that root for call-site checks.
+
+import ast
+import check_context
+import module_graph
+import types
+import lib::list
+import lib::string_builder
+
+struct BorrowPlace {
+    storage: u32,
+    indirect: u32,
+}
+
+struct Borrow {
+    storage: u32,
+    indirect: u32,
+    kind: u8,
+    site: u32,
+    scope: u32,
+}
+
+struct BorrowOrigin {
+    decl: u32,
+    storage: u32,
+}
+
+struct BorrowConflict {
+    site: u32,
+    previous: u32,
+}
+
+struct BorrowAnalyzer {
+    borrows_data: usize,
+    borrows_len: usize,
+    borrows_capacity: usize,
+    scopes_data: usize,
+    scopes_len: usize,
+    scopes_capacity: usize,
+    origins_data: usize,
+    origins_len: usize,
+    origins_capacity: usize,
+    conflicts_data: usize,
+    conflicts_len: usize,
+    conflicts_capacity: usize,
+    next_scope: u32,
+    suppress_call: u32,
+    failed: u8,
+}
+
+fn new_analyzer() -> BorrowAnalyzer {
+    return BorrowAnalyzer{
+        .borrows_data = 0, .borrows_len = 0, .borrows_capacity = 0,
+        .scopes_data = 0, .scopes_len = 0, .scopes_capacity = 0,
+        .origins_data = 0, .origins_len = 0, .origins_capacity = 0,
+        .conflicts_data = 0, .conflicts_len = 0, .conflicts_capacity = 0,
+        .next_scope = 1, .suppress_call = 0, .failed = 0,
+    }
+}
+
+fn borrows_of(analyzer: &BorrowAnalyzer) -> list.List[Borrow] {
+    return list.List[Borrow]{ .data = analyzer.borrows_data, .len = analyzer.borrows_len, .capacity = analyzer.borrows_capacity }
+}
+
+fn set_borrows(analyzer: &mut BorrowAnalyzer, items: list.List[Borrow]) {
+    analyzer.borrows_data = items.data
+    analyzer.borrows_len = items.len
+    analyzer.borrows_capacity = items.capacity
+}
+
+fn canonical_decl(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u32) -> bool {
+    mut bound = check_context.empty_binding()
+    if !check_context.binding_at(&ctx.*, &graph.*, idx, &mut bound) || bound.decl_node == 0 || bound.kind > 2 { return false }
+    out.* = check_context.active_clone(&ctx.*, bound.decl_node)
+    return true
+}
+
+fn storage_name(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, decl: u32) -> String {
+    let node = check_context.node_at(&graph.*, decl)
+    if node.kind == ast.for_range_kind() as u8 || node.kind == ast.for_each_kind() as u8 {
+        let reference = ast.string_ref(node.ref1_start, node.ref1_end, node.ref1_source)
+        return check_context.name_of(&ctx.*, reference)
+    }
+    return check_context.name_of(&ctx.*, check_context.ref0_value(node))
+}
+
+fn type_is_pointer(ctx: &check_context.Checker, idx: u32) -> bool {
+    let ty = check_context.stored_type(&ctx.*, idx)
+    if ty.value == 0 { return false }
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    return sem.kind == types.pointer_kind() as u8
+}
+
+fn type_is_mutable_pointer(ctx: &check_context.Checker, idx: u32) -> bool {
+    let ty = check_context.stored_type(&ctx.*, idx)
+    if ty.value == 0 { return false }
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    return sem.kind == types.pointer_kind() as u8 && sem.mutable != 0
+}
+
+fn binding_origin(analyzer: &BorrowAnalyzer, decl: u32, out: &mut u32) -> bool {
+    let origins = list.List[BorrowOrigin]{ .data = analyzer.origins_data, .len = analyzer.origins_len, .capacity = analyzer.origins_capacity }
+    mut index: usize = 0
+    while index < origins.len {
+        let origin = list.read_at[BorrowOrigin](origins.data, index)
+        if origin.decl == decl {
+            out.* = origin.storage
+            return true
+        }
+        index += 1 as usize
+    }
+    return false
+}
+
+fn remember_origin(analyzer: &mut BorrowAnalyzer, decl: u32, storage: u32) {
+    if decl == 0 || storage == 0 { return }
+    {
+        mut origins = list.List[BorrowOrigin]{ .data = analyzer.origins_data, .len = analyzer.origins_len, .capacity = analyzer.origins_capacity }
+        mut index: usize = 0
+        while index < origins.len {
+            let origin = list.read_at[BorrowOrigin](origins.data, index)
+            if origin.decl == decl {
+                list.write_at[BorrowOrigin](origins.data, index, BorrowOrigin{ .decl = decl, .storage = storage })
+                return
+            }
+            index += 1 as usize
+        }
+        let appended = { list.append(&mut origins, BorrowOrigin{ .decl = decl, .storage = storage }) }
+        analyzer.origins_data = origins.data
+        analyzer.origins_len = origins.len
+        analyzer.origins_capacity = origins.capacity
+        if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+    }
+}
+
+fn direct_origin(analyzer: &mut BorrowAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u32) -> bool {
+    if idx == 0 { return false }
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.identifier_kind() as u8 {
+        mut decl: u32 = 0
+        if canonical_decl(&ctx.*, &graph.*, idx, &mut decl) { return binding_origin(&analyzer.*, decl, out) }
+        return false
+    }
+    if node.kind == ast.unary_operation_kind() as u8 && (node.op == ast.ref_op() as u8 || node.op == ast.mut_ref_op() as u8) {
+        {
+            mut place = BorrowPlace{ .storage = 0, .indirect = 0 }
+            if borrow_place_for_lvalue(analyzer, ctx, graph, node.child0, &mut place) && place.indirect == 0 {
+                out.* = place.storage
+                return true
+            }
+        }
+        return false
+    }
+    if node.kind == ast.paren_expr_kind() as u8 || node.kind == ast.move_expr_kind() as u8 || node.kind == ast.comptime_expr_kind() as u8 || node.kind == ast.try_propagate_kind() as u8 || node.kind == ast.unsafe_block_kind() as u8 {
+        return direct_origin(analyzer, ctx, graph, node.child0, out)
+    }
+    if node.kind == ast.field_access_kind() as u8 || node.kind == ast.index_access_kind() as u8 {
+        if !type_is_pointer(&ctx.*, node.child0) { return direct_origin(analyzer, ctx, graph, node.child0, out) }
+    }
+    if node.kind == ast.binary_operation_kind() as u8 {
+        if direct_origin(analyzer, ctx, graph, node.child1, out) { return true }
+        return direct_origin(analyzer, ctx, graph, node.child0, out)
+    }
+    if node.kind == ast.if_expr_kind() as u8 {
+        if direct_origin(analyzer, ctx, graph, node.child1, out) { return true }
+        if node.child2 != 0 { return direct_origin(analyzer, ctx, graph, node.child2, out) }
+    }
+    if node.kind == ast.block_kind() as u8 {
+        let statements = check_context.list0_value(node)
+        if statements.len != 0 {
+            let last = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](statements.data, statements.len - 1 as usize).value)
+            if last.kind == ast.expr_stmt_kind() as u8 { return direct_origin(analyzer, ctx, graph, last.child0, out) }
+        }
+    }
+    return false
+}
+
+fn reference_target(analyzer: &mut BorrowAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut BorrowPlace) -> bool {
+    {
+        mut storage: u32 = 0
+        if direct_origin(analyzer, ctx, graph, idx, &mut storage) {
+            out.* = BorrowPlace{ .storage = storage, .indirect = 0 }
+            return true
+        }
+    }
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.identifier_kind() as u8 {
+        mut bound = check_context.empty_binding()
+        if !check_context.binding_at(&ctx.*, &graph.*, idx, &mut bound) || bound.decl_node == 0 || bound.kind > 1 { return false }
+        out.* = BorrowPlace{ .storage = check_context.active_clone(&ctx.*, bound.decl_node), .indirect = 1 }
+        return true
+    }
+    if node.kind == ast.unary_operation_kind() as u8 && (node.op == ast.ref_op() as u8 || node.op == ast.mut_ref_op() as u8) {
+        return borrow_place_for_lvalue(analyzer, ctx, graph, node.child0, out)
+    }
+    if node.kind == ast.deref_kind() as u8 {
+        {
+            mut base = BorrowPlace{ .storage = 0, .indirect = 0 }
+            if reference_target(analyzer, ctx, graph, node.child0, &mut base) {
+                out.* = BorrowPlace{ .storage = base.storage, .indirect = base.indirect + 1 }
+                return true
+            }
+        }
+        return false
+    }
+    if node.kind == ast.paren_expr_kind() as u8 || node.kind == ast.move_expr_kind() as u8 || node.kind == ast.comptime_expr_kind() as u8 || node.kind == ast.try_propagate_kind() as u8 || node.kind == ast.unsafe_block_kind() as u8 {
+        return reference_target(analyzer, ctx, graph, node.child0, out)
+    }
+    return false
+}
+
+fn borrow_place_for_lvalue(analyzer: &mut BorrowAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut BorrowPlace) -> bool {
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.identifier_kind() as u8 {
+        mut decl: u32 = 0
+        if !canonical_decl(&ctx.*, &graph.*, idx, &mut decl) { return false }
+        out.* = BorrowPlace{ .storage = decl, .indirect = 0 }
+        return true
+    }
+    if node.kind == ast.field_access_kind() as u8 || node.kind == ast.index_access_kind() as u8 {
+        if type_is_pointer(&ctx.*, node.child0) { return reference_target(analyzer, ctx, graph, node.child0, out) }
+        return borrow_place_for_lvalue(analyzer, ctx, graph, node.child0, out)
+    }
+    if node.kind == ast.deref_kind() as u8 { return reference_target(analyzer, ctx, graph, node.child0, out) }
+    if node.kind == ast.paren_expr_kind() as u8 { return borrow_place_for_lvalue(analyzer, ctx, graph, node.child0, out) }
+    return false
+}
+
+fn scopes_of(analyzer: &BorrowAnalyzer) -> list.List[u32] {
+    return list.List[u32]{ .data = analyzer.scopes_data, .len = analyzer.scopes_len, .capacity = analyzer.scopes_capacity }
+}
+
+fn current_scope(analyzer: &BorrowAnalyzer) -> u32 {
+    let scopes = scopes_of(&analyzer.*)
+    if scopes.len == 0 { return 0 }
+    return list.read_at[u32](scopes.data, scopes.len - 1 as usize)
+}
+
+fn push_scope(analyzer: &mut BorrowAnalyzer) {
+    {
+        mut scopes = scopes_of(&analyzer.*)
+        let scope = analyzer.next_scope
+        analyzer.next_scope += 1
+        let appended = { list.append(&mut scopes, scope) }
+        analyzer.scopes_data = scopes.data
+        analyzer.scopes_len = scopes.len
+        analyzer.scopes_capacity = scopes.capacity
+        if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+    }
+}
+
+fn pop_scope(analyzer: &mut BorrowAnalyzer) {
+    let scope = current_scope(&analyzer.*)
+    let borrows = borrows_of(&analyzer.*)
+    mut kept = list.new[Borrow]()
+    mut index: usize = 0
+    while index < borrows.len {
+        let borrow = list.read_at[Borrow](borrows.data, index)
+        if borrow.scope != scope {
+            let appended = { list.append(&mut kept, borrow) }
+            if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+        }
+        index += 1 as usize
+    }
+    { set_borrows(analyzer, kept) }
+    {
+        mut scopes = scopes_of(&analyzer.*)
+        if scopes.len != 0 { scopes.len -= 1 as usize }
+        analyzer.scopes_data = scopes.data
+        analyzer.scopes_len = scopes.len
+        analyzer.scopes_capacity = scopes.capacity
+    }
+}
+
+fn borrow_kind_name(kind: u8) -> String {
+    return if kind == 0 { "shared" } else { "exclusive" }
+}
+
+fn report_conflict(analyzer: &mut BorrowAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, borrow: Borrow, previous: Borrow) {
+    let conflicts = list.List[BorrowConflict]{ .data = analyzer.conflicts_data, .len = analyzer.conflicts_len, .capacity = analyzer.conflicts_capacity }
+    mut index: usize = 0
+    while index < conflicts.len {
+        let conflict = list.read_at[BorrowConflict](conflicts.data, index)
+        if conflict.site == borrow.site && conflict.previous == previous.site { return }
+        index += 1 as usize
+    }
+    {
+        mut items = conflicts
+        let appended = { list.append(&mut items, BorrowConflict{ .site = borrow.site, .previous = previous.site }) }
+        analyzer.conflicts_data = items.data
+        analyzer.conflicts_len = items.len
+        analyzer.conflicts_capacity = items.capacity
+        if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+    }
+
+    let name = storage_name(&ctx.*, &graph.*, borrow.storage)
+    mut previous_location = check_context.SourceLocation{ .line = 0, .col = 0 }
+    { check_context.location_for_node(&ctx.*, &graph.*, previous.site, &mut previous_location) }
+    mut message = string_builder.new()
+    { let _ = check_context.append_text(&mut message, "cannot use " + borrow_kind_name(borrow.kind) + " borrow of '" + name + "': ") }
+    if previous_location.line == 0 {
+        { let _ = check_context.append_text(&mut message, "a " + borrow_kind_name(previous.kind) + " borrow is still live until its scope exits") }
+    } else {
+        { let _ = check_context.append_text(&mut message, borrow_kind_name(previous.kind) + " borrow at ") }
+        { let _ = check_context.append_number(&mut message, previous_location.line as u64) }
+        { let _ = check_context.append_byte(&mut message, ':') }
+        { let _ = check_context.append_number(&mut message, previous_location.col as u64) }
+        { let _ = check_context.append_text(&mut message, " is still live until its scope exits") }
+    }
+    { check_context.error_at(ctx, graph, borrow.site, "BorrowConflict", string_builder.to_string(&message)) }
+
+    mut borrow_location = check_context.SourceLocation{ .line = 0, .col = 0 }
+    { check_context.location_for_node(&ctx.*, &graph.*, borrow.site, &mut borrow_location) }
+    {
+        mut note = string_builder.new()
+        { let _ = check_context.append_text(&mut note, "conflicting " + borrow_kind_name(previous.kind) + " borrow of '" + name + "' is here") }
+        if borrow_location.line == 0 {
+            { let _ = check_context.append_text(&mut note, " and overlaps the later borrow") }
+        } else {
+            { let _ = check_context.append_text(&mut note, "; the " + borrow_kind_name(borrow.kind) + " borrow at ") }
+            { let _ = check_context.append_number(&mut note, borrow_location.line as u64) }
+            { let _ = check_context.append_byte(&mut note, ':') }
+            { let _ = check_context.append_number(&mut note, borrow_location.col as u64) }
+            { let _ = check_context.append_text(&mut note, " overlaps it") }
+        }
+        { check_context.note_at(ctx, graph, previous.site, "BorrowConflictOrigin", string_builder.to_string(&note)) }
+    }
+}
+
+fn create_borrow(analyzer: &mut BorrowAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, place: BorrowPlace, kind: u8, site: u32) {
+    let borrow = Borrow{ .storage = place.storage, .indirect = place.indirect, .kind = kind, .site = site, .scope = current_scope(&analyzer.*) }
+    let borrows = borrows_of(&analyzer.*)
+    mut index = borrows.len
+    while index > 0 {
+        index -= 1 as usize
+        let previous = list.read_at[Borrow](borrows.data, index)
+        if previous.storage != place.storage || previous.indirect != place.indirect { continue }
+        if kind == 0 && previous.kind == 0 { continue }
+        { report_conflict(analyzer, ctx, graph, borrow, previous) }
+        break
+    }
+    {
+        mut items = borrows
+        let appended = { list.append(&mut items, borrow) }
+        { set_borrows(analyzer, items) }
+        if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+    }
+}
+
+fn check_call_conflicts(analyzer: &mut BorrowAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, args: list.List[ast.NodeIdx]) {
+    mut checked = list.new[Borrow]()
+    mut index: usize = 0
+    while index < args.len {
+        let arg = list.read_at[ast.NodeIdx](args.data, index).value
+        let ty = check_context.stored_type(&ctx.*, arg)
+        if ty.value != 0 {
+            let pool = check_context.pool_of(&ctx.*)
+            mut sem = types.new_sem_type(types.void_kind())
+            { types.read_type(&pool, ty, &mut sem) }
+            if sem.kind == types.pointer_kind() as u8 {
+                {
+                    mut place = BorrowPlace{ .storage = 0, .indirect = 0 }
+                    if reference_target(analyzer, &ctx.*, &graph.*, arg, &mut place) {
+                        let borrow = Borrow{ .storage = place.storage, .indirect = place.indirect, .kind = if sem.mutable != 0 { 1 as u8 } else { 0 as u8 }, .site = arg, .scope = current_scope(&analyzer.*) }
+                        mut previous_index: usize = 0
+                        while previous_index < checked.len {
+                            let previous = list.read_at[Borrow](checked.data, previous_index)
+                            if previous.storage == borrow.storage && previous.indirect == borrow.indirect && (borrow.kind != 0 || previous.kind != 0) {
+                                { report_conflict(analyzer, ctx, graph, borrow, previous) }
+                                break
+                            }
+                            previous_index += 1 as usize
+                        }
+                        let appended = { list.append(&mut checked, borrow) }
+                        if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+                    }
+                }
+            }
+        }
+        index += 1 as usize
+    }
+}
+
+fn global_for_lvalue(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u32) -> bool {
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.identifier_kind() as u8 {
+        mut bound = check_context.empty_binding()
+        if check_context.binding_at(&ctx.*, &graph.*, idx, &mut bound) && bound.kind == 2 && bound.decl_node != 0 {
+            out.* = check_context.active_clone(&ctx.*, bound.decl_node)
+            return true
+        }
+        return false
+    }
+    if node.kind == ast.field_access_kind() as u8 || node.kind == ast.index_access_kind() as u8 {
+        if type_is_pointer(&ctx.*, node.child0) { return false }
+        return global_for_lvalue(ctx, graph, node.child0, out)
+    }
+    if node.kind == ast.paren_expr_kind() as u8 { return global_for_lvalue(ctx, graph, node.child0, out) }
+    return false
+}
+
+fn is_builtin_len_field(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32) -> bool {
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind != ast.field_access_kind() as u8 || !string_eq(check_context.name_of(&ctx.*, check_context.ref0_value(node)), "len") { return false }
+    let ty = check_context.stored_type(&ctx.*, node.child0)
+    if ty.value == 0 { return false }
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    if sem.kind == types.pointer_kind() as u8 { types.read_type(&pool, types.type_index(sem.elem), &mut sem) }
+    return sem.kind == types.array_kind() as u8 || sem.kind == types.slice_kind() as u8
+}
+
+fn is_lvalue(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32) -> bool {
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.identifier_kind() as u8 {
+        mut bound = check_context.empty_binding()
+        return check_context.binding_at(&ctx.*, &graph.*, idx, &mut bound) && bound.decl_node != 0 && bound.kind <= 2
+    }
+    if node.kind == ast.field_access_kind() as u8 {
+        return !is_builtin_len_field(&ctx.*, &graph.*, idx) && (type_is_pointer(&ctx.*, node.child0) || is_lvalue(ctx, graph, node.child0))
+    }
+    if node.kind == ast.index_access_kind() as u8 {
+        let index_node = check_context.node_at(&graph.*, node.child1)
+        return index_node.kind != ast.range_expr_kind() as u8 && (type_is_pointer(&ctx.*, node.child0) || is_lvalue(ctx, graph, node.child0))
+    }
+    if node.kind == ast.deref_kind() as u8 { return type_is_pointer(&ctx.*, node.child0) }
+    if node.kind == ast.paren_expr_kind() as u8 { return is_lvalue(ctx, graph, node.child0) }
+    return false
+}
+
+fn through_shared_reference(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32) -> bool {
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.deref_kind() as u8 {
+        let ty = check_context.stored_type(&ctx.*, node.child0)
+        if ty.value != 0 {
+            let pool = check_context.pool_of(&ctx.*)
+            mut sem = types.new_sem_type(types.void_kind())
+            { types.read_type(&pool, ty, &mut sem) }
+            return sem.kind == types.pointer_kind() as u8 && sem.mutable == 0
+        }
+        return false
+    }
+    if node.kind == ast.field_access_kind() as u8 || node.kind == ast.index_access_kind() as u8 {
+        let ty = check_context.stored_type(&ctx.*, node.child0)
+        if ty.value != 0 {
+            let pool = check_context.pool_of(&ctx.*)
+            mut sem = types.new_sem_type(types.void_kind())
+            { types.read_type(&pool, ty, &mut sem) }
+            if sem.kind == types.pointer_kind() as u8 && sem.mutable == 0 { return true }
+        }
+        return through_shared_reference(ctx, graph, node.child0)
+    }
+    if node.kind == ast.paren_expr_kind() as u8 { return through_shared_reference(ctx, graph, node.child0) }
+    return false
+}
+
+fn check_address_of(analyzer: &mut BorrowAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    let node = check_context.node_at(&graph.*, idx)
+    let valid = is_lvalue(&ctx.*, &graph.*, node.child0)
+    if !valid {
+        { check_context.error_at(ctx, graph, idx, "AddressOfRvalue", "cannot take the address of an rvalue; address-of requires an lvalue") }
+    }
+    let exclusive = node.op == ast.mut_ref_op() as u8
+    let through_shared = exclusive && through_shared_reference(&ctx.*, &graph.*, node.child0)
+    if through_shared {
+        { check_context.error_at(ctx, graph, idx, "ExclusiveThroughShared", "cannot take an exclusive reference through a shared reference") }
+    }
+    if exclusive {
+        {
+            mut global: u32 = 0
+            if global_for_lvalue(&ctx.*, &graph.*, node.child0, &mut global) {
+                let declaration = check_context.node_at(&graph.*, global)
+                if (declaration.flags & 1) == 0 {
+                    let name = storage_name(&ctx.*, &graph.*, global)
+                    { check_context.error_at(ctx, graph, idx, "ImmutableGlobalBorrow", "cannot take an exclusive reference to immutable global '" + name + "'") }
+                    return
+                }
+            }
+        }
+    }
+    if !valid || through_shared { return }
+    {
+        mut place = BorrowPlace{ .storage = 0, .indirect = 0 }
+        if borrow_place_for_lvalue(analyzer, &ctx.*, &graph.*, node.child0, &mut place) {
+            { create_borrow(analyzer, ctx, graph, place, if exclusive { 1 as u8 } else { 0 as u8 }, idx) }
+        }
+    }
+}
+
+fn check_assignment_target(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, target: u32) {
+    {
+        mut global: u32 = 0
+        if global_for_lvalue(&ctx.*, &graph.*, target, &mut global) {
+            let declaration = check_context.node_at(&graph.*, global)
+            if (declaration.flags & 1) == 0 {
+                let name = storage_name(&ctx.*, &graph.*, global)
+                { check_context.error_at(ctx, graph, target, "ImmutableGlobalAssignment", "cannot assign to immutable global '" + name + "'") }
+                return
+            }
+        }
+    }
+    let node = check_context.node_at(&graph.*, target)
+    if node.kind == ast.index_access_kind() as u8 {
+        let index_node = check_context.node_at(&graph.*, node.child1)
+        if index_node.kind == ast.range_expr_kind() as u8 {
+            { check_context.error_at(ctx, graph, target, "SliceAssignment", "cannot assign to a slice expression") }
+            return
+        }
+    }
+    if node.kind == ast.field_access_kind() as u8 && is_builtin_len_field(&ctx.*, &graph.*, target) {
+        { check_context.error_at(ctx, graph, target, "ReadOnlyField", "cannot assign to read-only '.len'") }
+        return
+    }
+    if node.kind == ast.deref_kind() as u8 {
+        let ty = check_context.stored_type(&ctx.*, node.child0)
+        if ty.value != 0 {
+            let pool = check_context.pool_of(&ctx.*)
+            mut sem = types.new_sem_type(types.void_kind())
+            { types.read_type(&pool, ty, &mut sem) }
+            if sem.kind == types.pointer_kind() as u8 && sem.mutable == 0 {
+                { check_context.error_at(ctx, graph, target, "SharedReferenceWrite", "cannot write through a shared reference; use '&mut' to mutate the pointee") }
+            }
+        }
+    }
+}
+
+fn check_expr(analyzer: &mut BorrowAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    if idx == 0 { return }
+    let node = check_context.node_at(&graph.*, idx)
+    let kind = node.kind
+    if kind == ast.unary_operation_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        if node.op == ast.ref_op() as u8 || node.op == ast.mut_ref_op() as u8 {
+            { check_address_of(analyzer, ctx, graph, idx) }
+        }
+        return
+    }
+    if kind == ast.binary_operation_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        if node.op >= 18 && node.op <= 22 {
+            { check_assignment_target(ctx, graph, node.child0) }
+        }
+        if node.op == 18 {
+            {
+                mut storage: u32 = 0
+                if direct_origin(analyzer, &ctx.*, &graph.*, node.child1, &mut storage) {
+                    {
+                        mut target = check_context.node_at(&graph.*, node.child0)
+                        while target.kind == ast.paren_expr_kind() as u8 { target = check_context.node_at(&graph.*, target.child0) }
+                        if target.kind == ast.identifier_kind() as u8 {
+                            {
+                                mut decl: u32 = 0
+                                if canonical_decl(&ctx.*, &graph.*, node.child0, &mut decl) { remember_origin(analyzer, decl, storage) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+    if kind == ast.deref_kind() as u8 || kind == ast.paren_expr_kind() as u8 || kind == ast.move_expr_kind() as u8 || kind == ast.comptime_expr_kind() as u8 || kind == ast.try_propagate_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        return
+    }
+    if kind == ast.cast_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        return
+    }
+    if kind == ast.call_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        let args = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < args.len {
+            check_expr(analyzer, ctx, graph, list.read_at[ast.NodeIdx](args.data, index).value)
+            index += 1 as usize
+        }
+        if analyzer.suppress_call != idx { check_call_conflicts(analyzer, ctx, graph, args) }
+        return
+    }
+    if kind == ast.pipeline_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        let rhs = check_context.node_at(&graph.*, node.child1)
+        let previous_suppress = analyzer.suppress_call
+        if rhs.kind == ast.call_kind() as u8 { analyzer.suppress_call = node.child1 }
+        check_expr(analyzer, ctx, graph, node.child1)
+        analyzer.suppress_call = previous_suppress
+        if rhs.kind == ast.call_kind() as u8 {
+            let original = check_context.list0_value(rhs)
+            mut effective = list.new[ast.NodeIdx]()
+            mut hole = original.len
+            mut index: usize = 0
+            while index < original.len {
+                let arg = list.read_at[ast.NodeIdx](original.data, index).value
+                let arg_node = check_context.node_at(&graph.*, arg)
+                if arg_node.kind == ast.identifier_kind() as u8 && string_eq(check_context.name_of(&ctx.*, check_context.ref0_value(arg_node)), "_") {
+                    hole = index
+                    break
+                }
+                index += 1 as usize
+            }
+            if hole == original.len {
+                let appended = { list.append(&mut effective, ast.index(node.child0)) }
+                if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+            }
+            index = 0
+            while index < original.len {
+                let arg = list.read_at[ast.NodeIdx](original.data, index)
+                let value = if index == hole { ast.index(node.child0) } else { arg }
+                let appended = { list.append(&mut effective, value) }
+                if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+                index += 1 as usize
+            }
+            { check_call_conflicts(analyzer, ctx, graph, effective) }
+        }
+        return
+    }
+    if kind == ast.field_access_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        return
+    }
+    if kind == ast.index_access_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        return
+    }
+    if kind == ast.array_literal_kind() as u8 {
+        let elements = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < elements.len {
+            check_expr(analyzer, ctx, graph, list.read_at[ast.NodeIdx](elements.data, index).value)
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.struct_init_kind() as u8 {
+        let fields = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < fields.len {
+            let field = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](fields.data, index).value)
+            check_expr(analyzer, ctx, graph, field.child0)
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.range_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        return
+    }
+    if kind == ast.closure_kind() as u8 {
+        { push_scope(analyzer) }
+        check_expr(analyzer, ctx, graph, node.child0)
+        { pop_scope(analyzer) }
+        return
+    }
+    if kind == ast.comptime_block_kind() as u8 || kind == ast.unsafe_block_kind() as u8 {
+        { check_stmt(analyzer, ctx, graph, node.child0) }
+        return
+    }
+    if kind == ast.comptime_call_kind() as u8 {
+        let args = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < args.len {
+            check_expr(analyzer, ctx, graph, list.read_at[ast.NodeIdx](args.data, index).value)
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.region_expr_kind() as u8 {
+        { check_stmt(analyzer, ctx, graph, node.child1) }
+        return
+    }
+    if kind == ast.block_kind() as u8 || kind == ast.if_expr_kind() as u8 || kind == ast.while_expr_kind() as u8 || kind == ast.for_range_kind() as u8 || kind == ast.for_each_kind() as u8 || kind == ast.match_expr_kind() as u8 || kind == ast.let_stmt_kind() as u8 || kind == ast.return_stmt_kind() as u8 || kind == ast.expr_stmt_kind() as u8 || kind == ast.defer_stmt_kind() as u8 {
+        { check_stmt(analyzer, ctx, graph, idx) }
+    }
+}
+
+fn check_stmt(analyzer: &mut BorrowAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    if idx == 0 { return }
+    let node = check_context.node_at(&graph.*, idx)
+    let kind = node.kind
+    if kind == ast.block_kind() as u8 {
+        { push_scope(analyzer) }
+        let statements = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < statements.len {
+            check_stmt(analyzer, ctx, graph, list.read_at[ast.NodeIdx](statements.data, index).value)
+            index += 1 as usize
+        }
+        { pop_scope(analyzer) }
+        return
+    }
+    if kind == ast.let_stmt_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child1)
+        {
+            mut storage: u32 = 0
+            if direct_origin(analyzer, &ctx.*, &graph.*, node.child1, &mut storage) { remember_origin(analyzer, idx, storage) }
+        }
+        return
+    }
+    if kind == ast.return_stmt_kind() as u8 || kind == ast.expr_stmt_kind() as u8 || kind == ast.defer_stmt_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        return
+    }
+    if kind == ast.if_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_stmt(analyzer, ctx, graph, node.child1)
+        if node.child2 != 0 { check_stmt(analyzer, ctx, graph, node.child2) }
+        return
+    }
+    if kind == ast.while_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_stmt(analyzer, ctx, graph, node.child1)
+        return
+    }
+    if kind == ast.for_range_kind() as u8 || kind == ast.for_each_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        if kind == ast.for_range_kind() as u8 { check_expr(analyzer, ctx, graph, node.child1) }
+        { push_scope(analyzer) }
+        check_stmt(analyzer, ctx, graph, if kind == ast.for_range_kind() as u8 { node.child2 } else { node.child1 })
+        { pop_scope(analyzer) }
+        return
+    }
+    if kind == ast.match_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        let arms = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < arms.len {
+            let arm = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](arms.data, index).value)
+            { push_scope(analyzer) }
+            check_expr(analyzer, ctx, graph, arm.child0)
+            check_expr(analyzer, ctx, graph, arm.child1)
+            check_expr(analyzer, ctx, graph, arm.child2)
+            { pop_scope(analyzer) }
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.fn_decl_kind() as u8 || kind == ast.test_decl_kind() as u8 { return }
+    check_expr(analyzer, ctx, graph, idx)
+}
+
+fn check_function(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, body: u32) {
+    if body == 0 { return }
+    mut analyzer = new_analyzer()
+    { push_scope(&mut analyzer) }
+    { check_expr(&mut analyzer, ctx, graph, body) }
+    { pop_scope(&mut analyzer) }
+    if analyzer.failed != 0 { ctx.failed = 1 }
+}

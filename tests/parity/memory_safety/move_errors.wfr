@@ -1,0 +1,71 @@
+struct Box { value: i32 }
+struct Inner { value: i32 }
+struct Outer { inner: Inner, other: i32 }
+
+fn take(value: Outer) -> i32 { return value.other }
+
+fn whole() -> i32 {
+    let source = Box{ .value = 42 }
+    let destination = move source
+    return source.value
+}
+
+fn exclusiveReference() -> i32 {
+    mut number = 0
+    let original = &mut number
+    let transferred = move original
+    original.* = 42
+    return transferred.*
+}
+
+fn partial() -> i32 {
+    let outer = Outer{ .inner = Inner{ .value = 40 }, .other = 2 }
+    let inner = move outer.inner
+    return take(outer) + inner.value
+}
+
+fn conditional(flag: bool) -> i32 {
+    let source = Box{ .value = 42 }
+    if flag {
+        let destination = move source
+    }
+    return source.value
+}
+
+fn loopCarried() -> i32 {
+    let source = Box{ .value = 42 }
+    mut again = true
+    while again {
+        let destination = move source
+        again = false
+    }
+    return source.value
+}
+
+fn shortCircuit(flag: bool) -> i32 {
+    let source = Box{ .value = 42 }
+    flag && (move source).value == 42
+    return source.value
+}
+
+fn breakAndContinue() -> i32 {
+    let source = Box{ .value = 42 }
+    mut again = true
+    while again {
+        let destination = move source
+        again = false
+        if source.value == 0 { break }
+        continue
+    }
+    return source.value
+}
+
+fn generic[T](value: T) -> T {
+    let moved = move value
+    return value
+}
+
+fn instantiate() -> i32 {
+    let result = generic(Box{ .value = 42 })
+    return result.value
+}

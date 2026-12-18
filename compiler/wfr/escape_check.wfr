@@ -1,0 +1,930 @@
+// Conservative local-storage and region-origin escape analysis.
+// Origins are flow-insensitive per binding and retain the deepest lexical
+// storage, matching the language's lifetime rules without borrow-flow coupling.
+
+import ast
+import borrow_check
+import check_casts
+import check_context
+import check_match
+import module_graph
+import types
+import lib::list
+
+struct EscapeOrigin {
+    storage: u32,
+    depth: u32,
+    kind: u8,
+}
+
+struct StorageDepth {
+    decl: u32,
+    depth: u32,
+}
+
+struct BindingOrigin {
+    decl: u32,
+    storage: u32,
+    depth: u32,
+    kind: u8,
+}
+
+struct ExpressionOrigin {
+    expr: u32,
+    storage: u32,
+    depth: u32,
+    kind: u8,
+}
+
+struct RegionScope {
+    node: u32,
+    depth: u32,
+}
+
+struct EscapeAnalyzer {
+    depths_data: usize,
+    depths_len: usize,
+    depths_capacity: usize,
+    bindings_data: usize,
+    bindings_len: usize,
+    bindings_capacity: usize,
+    expressions_data: usize,
+    expressions_len: usize,
+    expressions_capacity: usize,
+    regions_data: usize,
+    regions_len: usize,
+    regions_capacity: usize,
+    depth: u32,
+    failed: u8,
+}
+
+fn new_analyzer() -> EscapeAnalyzer {
+    return EscapeAnalyzer{
+        .depths_data = 0, .depths_len = 0, .depths_capacity = 0,
+        .bindings_data = 0, .bindings_len = 0, .bindings_capacity = 0,
+        .expressions_data = 0, .expressions_len = 0, .expressions_capacity = 0,
+        .regions_data = 0, .regions_len = 0, .regions_capacity = 0,
+        .depth = 0, .failed = 0,
+    }
+}
+
+fn no_origin() -> EscapeOrigin {
+    return EscapeOrigin{ .storage = 0, .depth = 0, .kind = 0 }
+}
+
+fn has_origin(origin: EscapeOrigin) -> bool {
+    return origin.storage != 0
+}
+
+fn deepest(left: EscapeOrigin, right: EscapeOrigin) -> EscapeOrigin {
+    if !has_origin(left) { return right }
+    if !has_origin(right) { return left }
+    return if right.depth > left.depth { right } else { left }
+}
+
+fn canonical_decl(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u32) -> bool {
+    mut bound = check_context.empty_binding()
+    if !check_context.binding_at(&ctx.*, &graph.*, idx, &mut bound) || bound.decl_node == 0 || bound.kind > 1 { return false }
+    out.* = check_context.active_clone(&ctx.*, bound.decl_node)
+    return true
+}
+
+fn storage_name(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, decl: u32) -> String {
+    let node = check_context.node_at(&graph.*, decl)
+    if node.kind == ast.for_range_kind() as u8 || node.kind == ast.for_each_kind() as u8 {
+        let reference = ast.string_ref(node.ref1_start, node.ref1_end, node.ref1_source)
+        return check_context.name_of(&ctx.*, reference)
+    }
+    return check_context.name_of(&ctx.*, check_context.ref0_value(node))
+}
+
+fn region_name(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, origin: EscapeOrigin) -> String {
+    let node = check_context.node_at(&graph.*, origin.storage)
+    return check_context.name_of(&ctx.*, check_context.ref0_value(node))
+}
+
+fn record_storage(analyzer: &mut EscapeAnalyzer, decl: u32) {
+    {
+        mut depths = list.List[StorageDepth]{ .data = analyzer.depths_data, .len = analyzer.depths_len, .capacity = analyzer.depths_capacity }
+        let appended = { list.append(&mut depths, StorageDepth{ .decl = decl, .depth = analyzer.depth }) }
+        analyzer.depths_data = depths.data
+        analyzer.depths_len = depths.len
+        analyzer.depths_capacity = depths.capacity
+        if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+    }
+}
+
+fn storage_depth(analyzer: &EscapeAnalyzer, decl: u32, out: &mut u32) -> bool {
+    let depths = list.List[StorageDepth]{ .data = analyzer.depths_data, .len = analyzer.depths_len, .capacity = analyzer.depths_capacity }
+    mut index = depths.len
+    while index > 0 {
+        index -= 1 as usize
+        let entry = list.read_at[StorageDepth](depths.data, index)
+        if entry.decl == decl {
+            out.* = entry.depth
+            return true
+        }
+    }
+    return false
+}
+
+fn origin_for_storage(analyzer: &EscapeAnalyzer, decl: u32) -> EscapeOrigin {
+    {
+        mut depth: u32 = 0
+        if storage_depth(&analyzer.*, decl, &mut depth) {
+            return EscapeOrigin{ .storage = decl, .depth = depth, .kind = 0 }
+        }
+    }
+    return EscapeOrigin{ .storage = decl, .depth = analyzer.depth, .kind = 0 }
+}
+
+fn binding_origin(analyzer: &EscapeAnalyzer, decl: u32, out: &mut EscapeOrigin) -> bool {
+    let bindings = list.List[BindingOrigin]{ .data = analyzer.bindings_data, .len = analyzer.bindings_len, .capacity = analyzer.bindings_capacity }
+    mut index: usize = 0
+    while index < bindings.len {
+        let entry = list.read_at[BindingOrigin](bindings.data, index)
+        if entry.decl == decl {
+            out.* = EscapeOrigin{ .storage = entry.storage, .depth = entry.depth, .kind = entry.kind }
+            return true
+        }
+        index += 1 as usize
+    }
+    out.* = no_origin()
+    return false
+}
+
+fn remember_binding_origin(analyzer: &mut EscapeAnalyzer, decl: u32, origin: EscapeOrigin) {
+    if decl == 0 || !has_origin(origin) { return }
+    {
+        mut bindings = list.List[BindingOrigin]{ .data = analyzer.bindings_data, .len = analyzer.bindings_len, .capacity = analyzer.bindings_capacity }
+        mut index: usize = 0
+        while index < bindings.len {
+            let entry = list.read_at[BindingOrigin](bindings.data, index)
+            if entry.decl == decl {
+                if origin.depth > entry.depth {
+                    list.write_at[BindingOrigin](bindings.data, index, BindingOrigin{ .decl = decl, .storage = origin.storage, .depth = origin.depth, .kind = origin.kind })
+                }
+                return
+            }
+            index += 1 as usize
+        }
+        let appended = { list.append(&mut bindings, BindingOrigin{ .decl = decl, .storage = origin.storage, .depth = origin.depth, .kind = origin.kind }) }
+        analyzer.bindings_data = bindings.data
+        analyzer.bindings_len = bindings.len
+        analyzer.bindings_capacity = bindings.capacity
+        if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+    }
+}
+
+fn cached_expression_origin(analyzer: &EscapeAnalyzer, expr: u32, out: &mut EscapeOrigin) -> bool {
+    let expressions = list.List[ExpressionOrigin]{ .data = analyzer.expressions_data, .len = analyzer.expressions_len, .capacity = analyzer.expressions_capacity }
+    mut index: usize = 0
+    while index < expressions.len {
+        let entry = list.read_at[ExpressionOrigin](expressions.data, index)
+        if entry.expr == expr {
+            out.* = EscapeOrigin{ .storage = entry.storage, .depth = entry.depth, .kind = entry.kind }
+            return true
+        }
+        index += 1 as usize
+    }
+    out.* = no_origin()
+    return false
+}
+
+fn cache_expression_origin(analyzer: &mut EscapeAnalyzer, expr: u32, origin: EscapeOrigin) {
+    if !has_origin(origin) { return }
+    {
+        mut expressions = list.List[ExpressionOrigin]{ .data = analyzer.expressions_data, .len = analyzer.expressions_len, .capacity = analyzer.expressions_capacity }
+        let appended = { list.append(&mut expressions, ExpressionOrigin{ .expr = expr, .storage = origin.storage, .depth = origin.depth, .kind = origin.kind }) }
+        analyzer.expressions_data = expressions.data
+        analyzer.expressions_len = expressions.len
+        analyzer.expressions_capacity = expressions.capacity
+        if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+    }
+}
+
+fn regions_of(analyzer: &EscapeAnalyzer) -> list.List[RegionScope] {
+    return list.List[RegionScope]{ .data = analyzer.regions_data, .len = analyzer.regions_len, .capacity = analyzer.regions_capacity }
+}
+
+fn set_regions(analyzer: &mut EscapeAnalyzer, items: list.List[RegionScope]) {
+    analyzer.regions_data = items.data
+    analyzer.regions_len = items.len
+    analyzer.regions_capacity = items.capacity
+}
+
+fn push_region(analyzer: &mut EscapeAnalyzer, node: u32) {
+    mut regions = regions_of(&analyzer.*)
+    let appended = { list.append(&mut regions, RegionScope{ .node = node, .depth = analyzer.depth + 1 }) }
+    { set_regions(analyzer, regions) }
+    if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+}
+
+fn current_region_origin(analyzer: &EscapeAnalyzer) -> EscapeOrigin {
+    let regions = regions_of(&analyzer.*)
+    if regions.len == 0 { return no_origin() }
+    let active = list.read_at[RegionScope](regions.data, regions.len - 1 as usize)
+    return EscapeOrigin{ .storage = active.node, .depth = active.depth, .kind = 1 }
+}
+
+fn type_can_carry_reference(ctx: &check_context.Checker, ty: types.TypeIdx) -> bool {
+    if ty.value == 0 { return false }
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    return sem.kind == types.pointer_kind() as u8 || sem.kind == types.struct_kind() as u8 || sem.kind == types.applied_struct_kind() as u8 || sem.kind == types.enum_kind() as u8 || sem.kind == types.applied_enum_kind() as u8 || sem.kind == types.array_kind() as u8 || sem.kind == types.slice_kind() as u8 || sem.kind == types.function_kind() as u8 || sem.kind == types.applied_fn_kind() as u8
+}
+
+fn type_is_pointer(ctx: &check_context.Checker, idx: u32) -> bool {
+    let ty = check_context.stored_type(&ctx.*, idx)
+    if ty.value == 0 { return false }
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    return sem.kind == types.pointer_kind() as u8
+}
+
+fn address_origin(analyzer: &mut EscapeAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32) -> EscapeOrigin {
+    if idx == 0 { return no_origin() }
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.identifier_kind() as u8 {
+        {
+            mut decl: u32 = 0
+            if canonical_decl(&ctx.*, &graph.*, idx, &mut decl) { return origin_for_storage(&analyzer.*, decl) }
+        }
+        return no_origin()
+    }
+    if node.kind == ast.field_access_kind() as u8 || node.kind == ast.index_access_kind() as u8 {
+        if type_is_pointer(&ctx.*, node.child0) { return local_origin(analyzer, ctx, graph, node.child0) }
+        return address_origin(analyzer, ctx, graph, node.child0)
+    }
+    if node.kind == ast.deref_kind() as u8 { return local_origin(analyzer, ctx, graph, node.child0) }
+    if node.kind == ast.paren_expr_kind() as u8 { return address_origin(analyzer, ctx, graph, node.child0) }
+    return no_origin()
+}
+
+fn is_string_type(ctx: &check_context.Checker, ty: types.TypeIdx) -> bool {
+    if ty.value == 0 { return false }
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    if sem.kind != types.slice_kind() as u8 { return false }
+    mut elem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, types.type_index(sem.elem), &mut elem) }
+    return elem.kind == types.int_kind() as u8 && elem.signed == 0 && elem.bits == 8
+}
+
+fn append_unique(items: &mut list.List[u32], value: u32) -> bool {
+    mut index: usize = 0
+    while index < items.len {
+        if list.read_at[u32](items.data, index) == value { return true }
+        index += 1 as usize
+    }
+    let appended = { list.append(items, value) }
+    return match appended { Ok(_) => true, Err(_) => false }
+}
+
+fn contains(items: &list.List[u32], value: u32) -> bool {
+    mut index: usize = 0
+    while index < items.len {
+        if list.read_at[u32](items.data, index) == value { return true }
+        index += 1 as usize
+    }
+    return false
+}
+
+fn collect_locals(analyzer: &mut EscapeAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, locals: &mut list.List[u32]) {
+    if idx == 0 { return }
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.fn_decl_kind() as u8 { return }
+    if node.kind == ast.let_stmt_kind() as u8 || node.kind == ast.for_range_kind() as u8 || node.kind == ast.for_each_kind() as u8 || node.kind == ast.param_kind() as u8 {
+        if !append_unique(locals, idx) { analyzer.failed = 1 }
+    } else if node.kind == ast.identifier_kind() as u8 {
+        {
+            mut decl: u32 = 0
+            if canonical_decl(&ctx.*, &graph.*, idx, &mut decl) && decl == idx {
+                if !append_unique(locals, idx) { analyzer.failed = 1 }
+            }
+        }
+    }
+    if node.child0 != 0 { collect_locals(analyzer, ctx, graph, node.child0, locals) }
+    if node.child1 != 0 { collect_locals(analyzer, ctx, graph, node.child1, locals) }
+    if node.child2 != 0 { collect_locals(analyzer, ctx, graph, node.child2, locals) }
+    if node.child3 != 0 { collect_locals(analyzer, ctx, graph, node.child3, locals) }
+    if node.child4 != 0 { collect_locals(analyzer, ctx, graph, node.child4, locals) }
+    let list0 = check_context.list0_value(node)
+    let list1 = check_context.list1_value(node)
+    mut index: usize = 0
+    while index < list0.len {
+        collect_locals(analyzer, ctx, graph, list.read_at[ast.NodeIdx](list0.data, index).value, locals)
+        index += 1 as usize
+    }
+    index = 0
+    while index < list1.len {
+        collect_locals(analyzer, ctx, graph, list.read_at[ast.NodeIdx](list1.data, index).value, locals)
+        index += 1 as usize
+    }
+}
+
+fn collect_captures_walk(analyzer: &mut EscapeAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, locals: &list.List[u32], captures: &mut list.List[u32]) {
+    if idx == 0 { return }
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.fn_decl_kind() as u8 { return }
+    if node.kind == ast.identifier_kind() as u8 {
+        {
+            mut decl: u32 = 0
+            if canonical_decl(&ctx.*, &graph.*, idx, &mut decl) && !contains(&locals.*, decl) {
+                if !append_unique(captures, decl) { analyzer.failed = 1 }
+            }
+        }
+    }
+    if node.child0 != 0 { collect_captures_walk(analyzer, ctx, graph, node.child0, locals, captures) }
+    if node.child1 != 0 { collect_captures_walk(analyzer, ctx, graph, node.child1, locals, captures) }
+    if node.child2 != 0 { collect_captures_walk(analyzer, ctx, graph, node.child2, locals, captures) }
+    if node.child3 != 0 { collect_captures_walk(analyzer, ctx, graph, node.child3, locals, captures) }
+    if node.child4 != 0 { collect_captures_walk(analyzer, ctx, graph, node.child4, locals, captures) }
+    let list0 = check_context.list0_value(node)
+    let list1 = check_context.list1_value(node)
+    mut index: usize = 0
+    while index < list0.len {
+        collect_captures_walk(analyzer, ctx, graph, list.read_at[ast.NodeIdx](list0.data, index).value, locals, captures)
+        index += 1 as usize
+    }
+    index = 0
+    while index < list1.len {
+        collect_captures_walk(analyzer, ctx, graph, list.read_at[ast.NodeIdx](list1.data, index).value, locals, captures)
+        index += 1 as usize
+    }
+}
+
+fn closure_captures(analyzer: &mut EscapeAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, captures: &mut list.List[u32]) {
+    captures.* = list.new[u32]()
+    {
+        mut locals = list.new[u32]()
+        { collect_locals(analyzer, ctx, graph, idx, &mut locals) }
+        let node = check_context.node_at(&graph.*, idx)
+        { collect_captures_walk(analyzer, ctx, graph, node.child0, &locals, captures) }
+    }
+}
+
+fn closure_capture_origin(analyzer: &mut EscapeAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32) -> EscapeOrigin {
+    {
+        mut captures = list.new[u32]()
+        { closure_captures(analyzer, ctx, graph, idx, &mut captures) }
+        mut result = no_origin()
+        mut index: usize = 0
+        while index < captures.len {
+            let decl = list.read_at[u32](captures.data, index)
+            {
+                mut origin = no_origin()
+                if binding_origin(&analyzer.*, decl, &mut origin) { result = deepest(result, origin) }
+            }
+            index += 1 as usize
+        }
+        return result
+    }
+}
+
+fn mark_region_escaping_fn_value(analyzer: &mut EscapeAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) -> bool {
+    let ty = check_context.stored_type(&ctx.*, idx)
+    if ty.value == 0 { return false }
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    if sem.kind != types.function_kind() as u8 && sem.kind != types.applied_fn_kind() as u8 { return false }
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.closure_kind() as u8 {
+        {
+            mut captures = list.new[u32]()
+            { closure_captures(analyzer, &ctx.*, &graph.*, idx, &mut captures) }
+            mut index: usize = 0
+            while index < captures.len {
+                let capture = list.read_at[u32](captures.data, index)
+                {
+                    mut origin = no_origin()
+                    if binding_origin(&analyzer.*, capture, &mut origin) {
+                        if origin.kind == 0 { return false }
+                        let capture_node = check_context.node_at(&graph.*, capture)
+                        if capture_node.kind != ast.let_stmt_kind() as u8 || capture_node.child1 == 0 { return false }
+                        if !mark_region_escaping_fn_value(analyzer, ctx, graph, capture_node.child1) { return false }
+                    }
+                }
+                index += 1 as usize
+            }
+        }
+        { check_context.mark_region_escaping(ctx, idx) }
+        return true
+    }
+    if node.kind == ast.fn_ref_kind() as u8 {
+        { check_context.mark_region_escaping(ctx, idx) }
+        return true
+    }
+    if node.kind == ast.identifier_kind() as u8 {
+        {
+            mut decl: u32 = 0
+            if canonical_decl(&ctx.*, &graph.*, idx, &mut decl) {
+                let declaration = check_context.node_at(&graph.*, decl)
+                if declaration.kind != ast.let_stmt_kind() as u8 || declaration.child1 == 0 { return false }
+                return mark_region_escaping_fn_value(analyzer, ctx, graph, declaration.child1)
+            }
+        }
+        return false
+    }
+    if node.kind == ast.paren_expr_kind() as u8 || node.kind == ast.move_expr_kind() as u8 {
+        return mark_region_escaping_fn_value(analyzer, ctx, graph, node.child0)
+    }
+    if node.kind == ast.if_expr_kind() as u8 {
+        if !mark_region_escaping_fn_value(analyzer, ctx, graph, node.child1) { return false }
+        return node.child2 != 0 && mark_region_escaping_fn_value(analyzer, ctx, graph, node.child2)
+    }
+    if node.kind == ast.match_expr_kind() as u8 {
+        let arms = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < arms.len {
+            let arm = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](arms.data, index).value)
+            if !mark_region_escaping_fn_value(analyzer, ctx, graph, arm.child2) { return false }
+            index += 1 as usize
+        }
+        return true
+    }
+    if node.kind == ast.block_kind() as u8 {
+        let statements = check_context.list0_value(node)
+        if statements.len == 0 { return false }
+        let last = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](statements.data, statements.len - 1 as usize).value)
+        return last.kind == ast.expr_stmt_kind() as u8 && mark_region_escaping_fn_value(analyzer, ctx, graph, last.child0)
+    }
+    return false
+}
+
+fn check_escape_return(analyzer: &mut EscapeAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, value: u32) {
+    let origin = local_origin(analyzer, &ctx.*, &graph.*, value)
+    if !has_origin(origin) { return }
+    if origin.kind == 1 {
+        if mark_region_escaping_fn_value(analyzer, ctx, graph, value) { return }
+        let name = region_name(&ctx.*, &graph.*, origin)
+        { check_context.error_at(ctx, graph, value, "RegionReturnEscape", "value referencing region '" + name + "' cannot outlive the region through return") }
+        return
+    }
+    let name = storage_name(&ctx.*, &graph.*, origin.storage)
+    { check_context.error_at(ctx, graph, value, "LocalReturnEscape", "reference to local '" + name + "' escapes its block through return") }
+}
+
+fn check_escape_assignment(analyzer: &mut EscapeAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, target: u32, value: u32) {
+    let origin = local_origin(analyzer, &ctx.*, &graph.*, value)
+    if !has_origin(origin) { return }
+    let destination = address_origin(analyzer, &ctx.*, &graph.*, target)
+    if !has_origin(destination) || origin.depth > destination.depth {
+        if origin.kind == 1 && has_origin(destination) && mark_region_escaping_fn_value(analyzer, ctx, graph, value) { return }
+        if origin.kind == 1 {
+            let name = region_name(&ctx.*, &graph.*, origin)
+            { check_context.error_at(ctx, graph, value, "RegionAssignmentEscape", "value referencing region '" + name + "' escapes its region through assignment to longer-lived storage") }
+        } else {
+            let name = storage_name(&ctx.*, &graph.*, origin.storage)
+            { check_context.error_at(ctx, graph, value, "LocalAssignmentEscape", "reference to local '" + name + "' escapes its block through assignment to longer-lived storage") }
+        }
+        return
+    }
+    { remember_binding_origin(analyzer, destination.storage, origin) }
+}
+
+fn error_payload_type(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, operand: u32, out: &mut types.TypeIdx) -> bool {
+    let operand_ty = check_context.stored_type(&ctx.*, operand)
+    {
+        mut enum_decl: u32 = 0
+        mut args = list.new[types.TypeIdx]()
+        if !check_match.enum_details(&ctx.*, operand_ty, &mut enum_decl, &mut args) { return false }
+        let declaration = check_context.node_at(&graph.*, enum_decl)
+        let variants = check_context.list1_value(declaration)
+        if variants.len != 2 { return false }
+        {
+            mut success: usize = 4294967295 as usize
+            mut failure: usize = 4294967295 as usize
+            mut index: usize = 0
+            while index < variants.len {
+                let variant = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](variants.data, index).value)
+                let fields = check_context.list0_value(variant)
+                if fields.len == 1 && success == 4294967295 as usize {
+                    success = index
+                } else if fields.len <= 1 && failure == 4294967295 as usize {
+                    failure = index
+                } else {
+                    return false
+                }
+                index += 1 as usize
+            }
+            if success == 4294967295 as usize || failure == 4294967295 as usize { return false }
+            let failure_idx = list.read_at[ast.NodeIdx](variants.data, failure).value
+            let failure_variant = check_context.node_at(&graph.*, failure_idx)
+            let fields = check_context.list0_value(failure_variant)
+            if fields.len == 0 {
+                out.* = types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+                return true
+            }
+            let field = list.read_at[ast.NodeIdx](fields.data, 0 as usize).value
+            out.* = check_match.payload_type(ctx, field, args)
+            return true
+        }
+    }
+}
+
+fn check_escape_propagation(analyzer: &mut EscapeAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, site: u32, operand: u32) {
+    {
+        mut payload = types.none_type()
+        if !error_payload_type(ctx, &graph.*, operand, &mut payload) || !type_can_carry_reference(&ctx.*, payload) { return }
+        let origin = local_origin(analyzer, &ctx.*, &graph.*, operand)
+        if !has_origin(origin) { return }
+        if origin.kind == 1 {
+            let name = region_name(&ctx.*, &graph.*, origin)
+            { check_context.error_at(ctx, graph, site, "RegionPropagationEscape", "value referencing region '" + name + "' cannot outlive the region through error propagation") }
+        } else {
+            let name = storage_name(&ctx.*, &graph.*, origin.storage)
+            { check_context.error_at(ctx, graph, site, "LocalPropagationEscape", "reference to local '" + name + "' escapes its block through error propagation") }
+        }
+    }
+}
+
+fn local_origin(analyzer: &mut EscapeAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32) -> EscapeOrigin {
+    if idx == 0 { return no_origin() }
+    {
+        mut cached = no_origin()
+        if cached_expression_origin(&analyzer.*, idx, &mut cached) { return cached }
+    }
+    if !type_can_carry_reference(&ctx.*, check_context.stored_type(&ctx.*, idx)) { return no_origin() }
+    let node = check_context.node_at(&graph.*, idx)
+    let kind = node.kind
+    mut result = no_origin()
+    if kind == ast.identifier_kind() as u8 {
+        {
+            mut decl: u32 = 0
+            if canonical_decl(&ctx.*, &graph.*, idx, &mut decl) {
+                {
+                    mut found = no_origin()
+                    if binding_origin(&analyzer.*, decl, &mut found) { result = found }
+                }
+            }
+        }
+    } else if kind == ast.unary_operation_kind() as u8 {
+        if node.op == ast.ref_op() as u8 || node.op == ast.mut_ref_op() as u8 {
+            result = address_origin(analyzer, ctx, graph, node.child0)
+        }
+    } else if kind == ast.deref_kind() as u8 {
+        let address = local_origin(analyzer, ctx, graph, node.child0)
+        if has_origin(address) {
+            {
+                mut found = no_origin()
+                if binding_origin(&analyzer.*, address.storage, &mut found) { result = found }
+            }
+        }
+    } else if kind == ast.field_access_kind() as u8 {
+        if !type_is_pointer(&ctx.*, node.child0) {
+            result = local_origin(analyzer, ctx, graph, node.child0)
+        } else {
+            let base = local_origin(analyzer, ctx, graph, node.child0)
+            if has_origin(base) {
+                {
+                    mut found = no_origin()
+                    if binding_origin(&analyzer.*, base.storage, &mut found) { result = found }
+                }
+            }
+        }
+    } else if kind == ast.index_access_kind() as u8 {
+        let object_ty = check_context.stored_type(&ctx.*, node.child0)
+        let pool = check_context.pool_of(&ctx.*)
+        mut object_sem = types.new_sem_type(types.void_kind())
+        if object_ty.value != 0 { types.read_type(&pool, object_ty, &mut object_sem) }
+        let index_node = check_context.node_at(&graph.*, node.child1)
+        if index_node.kind == ast.range_expr_kind() as u8 {
+            if object_sem.kind == types.array_kind() as u8 {
+                result = address_origin(analyzer, ctx, graph, node.child0)
+            } else if object_sem.kind == types.pointer_kind() as u8 {
+                {
+                    mut elem = types.new_sem_type(types.void_kind())
+                    { types.read_type(&pool, types.type_index(object_sem.elem), &mut elem) }
+                    if elem.kind == types.array_kind() as u8 { result = local_origin(analyzer, ctx, graph, node.child0) }
+                }
+            }
+        }
+        if !has_origin(result) {
+            if object_sem.kind != types.pointer_kind() as u8 {
+                result = local_origin(analyzer, ctx, graph, node.child0)
+            } else {
+                let base = local_origin(analyzer, ctx, graph, node.child0)
+                if has_origin(base) {
+                    {
+                        mut found = no_origin()
+                        if binding_origin(&analyzer.*, base.storage, &mut found) { result = found }
+                    }
+                }
+            }
+        }
+    } else if kind == ast.paren_expr_kind() as u8 || kind == ast.move_expr_kind() as u8 || kind == ast.comptime_expr_kind() as u8 || kind == ast.try_propagate_kind() as u8 || kind == ast.unsafe_block_kind() as u8 {
+        result = local_origin(analyzer, ctx, graph, node.child0)
+    } else if kind == ast.binary_operation_kind() as u8 {
+        if node.op == 0 && is_string_type(&ctx.*, check_context.stored_type(&ctx.*, idx)) {
+            result = current_region_origin(&analyzer.*)
+        } else {
+            result = deepest(local_origin(analyzer, ctx, graph, node.child1), local_origin(analyzer, ctx, graph, node.child0))
+        }
+    } else if kind == ast.call_kind() as u8 {
+        {
+            mut argument_origin = no_origin()
+            let args = check_context.list0_value(node)
+            mut index: usize = 0
+            while index < args.len {
+                let origin = local_origin(analyzer, ctx, graph, list.read_at[ast.NodeIdx](args.data, index).value)
+                argument_origin = deepest(argument_origin, origin)
+                index += 1 as usize
+            }
+            mut bound = check_context.empty_binding()
+            let is_variant = check_context.binding_at(&ctx.*, &graph.*, node.child0, &mut bound) && bound.kind == 10
+            if is_variant {
+                result = argument_origin
+            } else if type_is_pointer(&ctx.*, idx) {
+                result = argument_origin
+            } else {
+                result = deepest(argument_origin, current_region_origin(&analyzer.*))
+            }
+        }
+    } else if kind == ast.cast_expr_kind() as u8 {
+        result = local_origin(analyzer, ctx, graph, node.child0)
+        if !has_origin(result) {
+            let cast = check_casts.cast_kind(&ctx.*, check_context.stored_type(&ctx.*, node.child0), check_context.stored_type(&ctx.*, idx)) as u8
+            if cast == check_casts.int_to_ptr_kind() as u8 { result = current_region_origin(&analyzer.*) }
+        }
+    } else if kind == ast.fn_ref_kind() as u8 {
+        result = current_region_origin(&analyzer.*)
+    } else if kind == ast.struct_init_kind() as u8 {
+        let fields = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < fields.len {
+            let field = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](fields.data, index).value)
+            result = deepest(result, local_origin(analyzer, ctx, graph, field.child0))
+            index += 1 as usize
+        }
+    } else if kind == ast.array_literal_kind() as u8 {
+        let elements = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < elements.len {
+            result = deepest(result, local_origin(analyzer, ctx, graph, list.read_at[ast.NodeIdx](elements.data, index).value))
+            index += 1 as usize
+        }
+    } else if kind == ast.if_expr_kind() as u8 {
+        result = local_origin(analyzer, ctx, graph, node.child1)
+        if node.child2 != 0 { result = deepest(result, local_origin(analyzer, ctx, graph, node.child2)) }
+    } else if kind == ast.match_expr_kind() as u8 {
+        let arms = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < arms.len {
+            let arm = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](arms.data, index).value)
+            result = deepest(result, local_origin(analyzer, ctx, graph, arm.child2))
+            index += 1 as usize
+        }
+    } else if kind == ast.pipeline_kind() as u8 {
+        result = deepest(local_origin(analyzer, ctx, graph, node.child1), local_origin(analyzer, ctx, graph, node.child0))
+    } else if kind == ast.closure_kind() as u8 {
+        result = deepest(closure_capture_origin(analyzer, ctx, graph, idx), current_region_origin(&analyzer.*))
+    } else if kind == ast.block_kind() as u8 {
+        let statements = check_context.list0_value(node)
+        if statements.len != 0 {
+            let last = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](statements.data, statements.len - 1 as usize).value)
+            if last.kind == ast.expr_stmt_kind() as u8 { result = local_origin(analyzer, ctx, graph, last.child0) }
+        }
+    }
+    { cache_expression_origin(analyzer, idx, result) }
+    return result
+}
+
+fn check_expr(analyzer: &mut EscapeAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    if idx == 0 { return }
+    let node = check_context.node_at(&graph.*, idx)
+    let kind = node.kind
+    if kind == ast.unary_operation_kind() as u8 || kind == ast.deref_kind() as u8 || kind == ast.paren_expr_kind() as u8 || kind == ast.move_expr_kind() as u8 || kind == ast.comptime_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.try_propagate_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        { check_escape_propagation(analyzer, ctx, graph, idx, node.child0) }
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.unsafe_block_kind() as u8 {
+        { check_stmt(analyzer, ctx, graph, node.child0) }
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.binary_operation_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        if node.op >= 18 && node.op <= 22 {
+            { check_escape_assignment(analyzer, ctx, graph, node.child0, node.child1) }
+        }
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.cast_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.call_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        let args = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < args.len {
+            check_expr(analyzer, ctx, graph, list.read_at[ast.NodeIdx](args.data, index).value)
+            index += 1 as usize
+        }
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.pipeline_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.field_access_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.index_access_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        let index_node = check_context.node_at(&graph.*, node.child1)
+        if index_node.kind == ast.range_expr_kind() as u8 {
+            let object_ty = check_context.stored_type(&ctx.*, node.child0)
+            if object_ty.value != 0 {
+                let pool = check_context.pool_of(&ctx.*)
+                mut object_sem = types.new_sem_type(types.void_kind())
+                { types.read_type(&pool, object_ty, &mut object_sem) }
+                if object_sem.kind == types.array_kind() as u8 && !borrow_check.is_lvalue(&ctx.*, &graph.*, node.child0) {
+                    { check_context.error_at(ctx, graph, idx, "SliceStorage", "slicing an array requires an lvalue with storage") }
+                }
+            }
+        }
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.array_literal_kind() as u8 {
+        let elements = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < elements.len {
+            check_expr(analyzer, ctx, graph, list.read_at[ast.NodeIdx](elements.data, index).value)
+            index += 1 as usize
+        }
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.struct_init_kind() as u8 {
+        let fields = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < fields.len {
+            let field = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](fields.data, index).value)
+            check_expr(analyzer, ctx, graph, field.child0)
+            index += 1 as usize
+        }
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.range_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        return
+    }
+    if kind == ast.fn_ref_kind() as u8 {
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.closure_kind() as u8 {
+        let saved_regions = regions_of(&analyzer.*)
+        { set_regions(analyzer, list.new[RegionScope]()) }
+        analyzer.depth += 1
+        let params = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < params.len {
+            { record_storage(analyzer, list.read_at[ast.NodeIdx](params.data, index).value) }
+            index += 1 as usize
+        }
+        let body = check_context.node_at(&graph.*, node.child0)
+        if body.kind == ast.block_kind() as u8 {
+            { check_stmt(analyzer, ctx, graph, node.child0) }
+        } else {
+            check_expr(analyzer, ctx, graph, node.child0)
+            { check_escape_return(analyzer, ctx, graph, node.child0) }
+        }
+        analyzer.depth -= 1
+        { set_regions(analyzer, saved_regions) }
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.comptime_block_kind() as u8 {
+        { check_stmt(analyzer, ctx, graph, node.child0) }
+        return
+    }
+    if kind == ast.comptime_call_kind() as u8 {
+        let args = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < args.len {
+            check_expr(analyzer, ctx, graph, list.read_at[ast.NodeIdx](args.data, index).value)
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.region_expr_kind() as u8 {
+        let saved_regions = regions_of(&analyzer.*)
+        { push_region(analyzer, idx) }
+        { check_stmt(analyzer, ctx, graph, node.child1) }
+        { set_regions(analyzer, saved_regions) }
+        return
+    }
+    if kind == ast.if_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        { check_stmt(analyzer, ctx, graph, node.child1) }
+        if node.child2 != 0 { check_stmt(analyzer, ctx, graph, node.child2) }
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.match_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        let arms = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < arms.len {
+            let arm = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](arms.data, index).value)
+            analyzer.depth += 1
+            check_expr(analyzer, ctx, graph, arm.child1)
+            check_expr(analyzer, ctx, graph, arm.child2)
+            analyzer.depth -= 1
+            index += 1 as usize
+        }
+        let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
+        return
+    }
+    if kind == ast.block_kind() as u8 || kind == ast.while_expr_kind() as u8 || kind == ast.for_range_kind() as u8 || kind == ast.for_each_kind() as u8 || kind == ast.let_stmt_kind() as u8 || kind == ast.return_stmt_kind() as u8 || kind == ast.expr_stmt_kind() as u8 || kind == ast.defer_stmt_kind() as u8 {
+        { check_stmt(analyzer, ctx, graph, idx) }
+    }
+}
+
+fn check_stmt(analyzer: &mut EscapeAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    if idx == 0 { return }
+    let node = check_context.node_at(&graph.*, idx)
+    let kind = node.kind
+    if kind == ast.block_kind() as u8 {
+        analyzer.depth += 1
+        let statements = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < statements.len {
+            check_stmt(analyzer, ctx, graph, list.read_at[ast.NodeIdx](statements.data, index).value)
+            index += 1 as usize
+        }
+        analyzer.depth -= 1
+        return
+    }
+    if kind == ast.let_stmt_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child1)
+        { record_storage(analyzer, idx) }
+        let origin = local_origin(analyzer, &ctx.*, &graph.*, node.child1)
+        if has_origin(origin) { remember_binding_origin(analyzer, idx, origin) }
+        return
+    }
+    if kind == ast.return_stmt_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        if node.child0 != 0 { check_escape_return(analyzer, ctx, graph, node.child0) }
+        return
+    }
+    if kind == ast.expr_stmt_kind() as u8 || kind == ast.defer_stmt_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        return
+    }
+    if kind == ast.while_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        { check_stmt(analyzer, ctx, graph, node.child1) }
+        return
+    }
+    if kind == ast.for_range_kind() as u8 || kind == ast.for_each_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        if kind == ast.for_range_kind() as u8 { check_expr(analyzer, ctx, graph, node.child1) }
+        analyzer.depth += 1
+        { record_storage(analyzer, idx) }
+        { check_stmt(analyzer, ctx, graph, if kind == ast.for_range_kind() as u8 { node.child2 } else { node.child1 }) }
+        analyzer.depth -= 1
+        return
+    }
+    if kind == ast.fn_decl_kind() as u8 || kind == ast.test_decl_kind() as u8 { return }
+    check_expr(analyzer, ctx, graph, idx)
+}
+
+fn check_function(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, params: list.List[ast.NodeIdx], body: u32) {
+    if body == 0 { return }
+    mut analyzer = new_analyzer()
+    analyzer.depth = 1
+    mut index: usize = 0
+    while index < params.len {
+        { record_storage(&mut analyzer, list.read_at[ast.NodeIdx](params.data, index).value) }
+        index += 1 as usize
+    }
+    { check_expr(&mut analyzer, ctx, graph, body) }
+    if analyzer.failed != 0 { ctx.failed = 1 }
+}

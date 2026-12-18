@@ -1,0 +1,8 @@
+wfr-memory-safety 1
+entry "borrow_valid.wfr"
+diagnostics
+rejected errors=2 warnings=0 notes=2 infos=0
+error semantic borrow_valid.wfr:35:15
+note semantic borrow_valid.wfr:34:24
+error semantic borrow_valid.wfr:35:23
+note semantic borrow_valid.wfr:34:32

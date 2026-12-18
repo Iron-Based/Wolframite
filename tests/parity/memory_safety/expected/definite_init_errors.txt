@@ -1,0 +1,19 @@
+wfr-memory-safety 1
+entry "definite_init_errors.wfr"
+diagnostics
+rejected errors=15 warnings=0 notes=0 infos=0
+error semantic definite_init_errors.wfr:42:5
+error semantic definite_init_errors.wfr:70:12
+error semantic definite_init_errors.wfr:6:12
+error semantic definite_init_errors.wfr:11:19
+error semantic definite_init_errors.wfr:18:21
+error semantic definite_init_errors.wfr:24:19
+error semantic definite_init_errors.wfr:31:12
+error semantic definite_init_errors.wfr:37:12
+error semantic definite_init_errors.wfr:41:9
+error semantic definite_init_errors.wfr:47:9
+error semantic definite_init_errors.wfr:53:5
+error semantic definite_init_errors.wfr:58:5
+error semantic definite_init_errors.wfr:59:12
+error semantic definite_init_errors.wfr:64:5
+error semantic definite_init_errors.wfr:65:12

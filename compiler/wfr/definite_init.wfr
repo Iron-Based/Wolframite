@@ -1,0 +1,558 @@
+// Flow-sensitive definite initialization for delayed local bindings.
+// Resolved declaration identities keep the analysis independent of source names;
+// closure boundaries clone incoming flow and never write it back.
+
+import ast
+import check_context
+import module_graph
+import resolve
+import lib::list
+import lib::string_builder
+
+struct InitState {
+    decl: u32,
+    value: u8,
+    closure_depth: u32,
+}
+
+struct InitFlow {
+    states_data: usize,
+    states_len: usize,
+    states_capacity: usize,
+    reachable: u8,
+}
+
+struct InitAnalyzer {
+    states_data: usize,
+    states_len: usize,
+    states_capacity: usize,
+    reachable: u8,
+    closure_depth: u32,
+    failed: u8,
+}
+
+fn empty_flow() -> InitFlow {
+    return InitFlow{ .states_data = 0, .states_len = 0, .states_capacity = 0, .reachable = 0 }
+}
+
+fn states_of(analyzer: &InitAnalyzer) -> list.List[InitState] {
+    return list.List[InitState]{ .data = analyzer.states_data, .len = analyzer.states_len, .capacity = analyzer.states_capacity }
+}
+
+fn set_states(analyzer: &mut InitAnalyzer, states: list.List[InitState]) {
+    analyzer.states_data = states.data
+    analyzer.states_len = states.len
+    analyzer.states_capacity = states.capacity
+}
+
+fn flow_states(flow: &InitFlow) -> list.List[InitState] {
+    return list.List[InitState]{ .data = flow.states_data, .len = flow.states_len, .capacity = flow.states_capacity }
+}
+
+fn set_flow_states(flow: &mut InitFlow, states: list.List[InitState]) {
+    flow.states_data = states.data
+    flow.states_len = states.len
+    flow.states_capacity = states.capacity
+}
+
+fn clone_states(states: list.List[InitState], out: &mut list.List[InitState]) -> bool {
+    out.* = list.new[InitState]()
+    mut index: usize = 0
+    while index < states.len {
+        let state = list.read_at[InitState](states.data, index)
+        let appended = { list.append(out, state) }
+        if match appended { Ok(_) => false, Err(_) => true } { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn capture_flow(analyzer: &InitAnalyzer, out: &mut InitFlow) -> bool {
+    out.* = empty_flow()
+    mut states = list.new[InitState]()
+    if !clone_states(states_of(&analyzer.*), &mut states) { return false }
+    { set_flow_states(out, states) }
+    out.reachable = analyzer.reachable
+    return true
+}
+
+fn take_flow(analyzer: &mut InitAnalyzer, out: &mut InitFlow) {
+    out.* = InitFlow{
+        .states_data = analyzer.states_data,
+        .states_len = analyzer.states_len,
+        .states_capacity = analyzer.states_capacity,
+        .reachable = analyzer.reachable,
+    }
+    analyzer.states_data = 0
+    analyzer.states_len = 0
+    analyzer.states_capacity = 0
+}
+
+fn restore_flow(analyzer: &mut InitAnalyzer, flow: &InitFlow) {
+    analyzer.states_data = flow.states_data
+    analyzer.states_len = flow.states_len
+    analyzer.states_capacity = flow.states_capacity
+    analyzer.reachable = flow.reachable
+}
+
+fn restore_clone(analyzer: &mut InitAnalyzer, flow: &InitFlow) -> bool {
+    mut states = list.new[InitState]()
+    if !clone_states(flow_states(&flow.*), &mut states) { return false }
+    { set_states(analyzer, states) }
+    analyzer.reachable = flow.reachable
+    return true
+}
+
+fn state_index(states: &list.List[InitState], decl: u32) -> usize {
+    mut index: usize = 0
+    while index < states.len {
+        if list.read_at[InitState](states.data, index).decl == decl { return index }
+        index += 1 as usize
+    }
+    return states.len
+}
+
+fn put_state(analyzer: &mut InitAnalyzer, state: InitState) {
+    mut states = states_of(&analyzer.*)
+    let index = { state_index(&states, state.decl) }
+    if index < states.len {
+        list.write_at[InitState](states.data, index, state)
+        return
+    }
+    let appended = { list.append(&mut states, state) }
+    { set_states(analyzer, states) }
+    if match appended { Ok(_) => false, Err(_) => true } { analyzer.failed = 1 }
+}
+
+fn merge_value(left: u8, right: u8) -> u8 {
+    if left == right { return left }
+    return 1
+}
+
+fn merge_into(destination: &mut InitFlow, source: &InitFlow) -> bool {
+    if source.reachable == 0 { return true }
+    if destination.reachable == 0 {
+        mut states = list.new[InitState]()
+        if !clone_states(flow_states(&source.*), &mut states) { return false }
+        { set_flow_states(destination, states) }
+        destination.reachable = 1
+        return true
+    }
+    mut dest_states = flow_states(&destination.*)
+    let source_states = flow_states(&source.*)
+    mut index: usize = 0
+    while index < source_states.len {
+        let incoming = list.read_at[InitState](source_states.data, index)
+        let found = { state_index(&dest_states, incoming.decl) }
+        if found < dest_states.len {
+            mut current = list.read_at[InitState](dest_states.data, found)
+            current.value = merge_value(current.value, incoming.value)
+            list.write_at[InitState](dest_states.data, found, current)
+        } else {
+            let appended = { list.append(&mut dest_states, incoming) }
+            if match appended { Ok(_) => false, Err(_) => true } { return false }
+        }
+        index += 1 as usize
+    }
+    { set_flow_states(destination, dest_states) }
+    return true
+}
+
+fn canonical_decl(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u32) -> bool {
+    mut bound = check_context.empty_binding()
+    if !check_context.binding_at(&ctx.*, &graph.*, idx, &mut bound) || bound.decl_node == 0 || bound.kind > 1 { return false }
+    out.* = check_context.active_clone(&ctx.*, bound.decl_node)
+    return true
+}
+
+fn direct_decl(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u32) -> bool {
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.identifier_kind() as u8 { return canonical_decl(ctx, graph, idx, out) }
+    if node.kind == ast.paren_expr_kind() as u8 { return direct_decl(ctx, graph, node.child0, out) }
+    return false
+}
+
+fn storage_name(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, decl: u32) -> String {
+    let node = check_context.node_at(&graph.*, decl)
+    if node.kind == ast.for_range_kind() as u8 || node.kind == ast.for_each_kind() as u8 {
+        let reference = ast.string_ref(node.ref1_start, node.ref1_end, node.ref1_source)
+        return check_context.name_of(&ctx.*, reference)
+    }
+    return check_context.name_of(&ctx.*, check_context.ref0_value(node))
+}
+
+fn declare(analyzer: &mut InitAnalyzer, decl: u32, value: u8) {
+    if decl == 0 { return }
+    { put_state(analyzer, InitState{ .decl = decl, .value = value, .closure_depth = analyzer.closure_depth }) }
+}
+
+fn report_uninitialized(analyzer: &mut InitAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, site: u32, state: InitState) {
+    if state.value == 2 { return }
+    let captured = state.closure_depth < analyzer.closure_depth
+    let name = storage_name(&ctx.*, &graph.*, state.decl)
+    if state.value == 0 {
+        if captured {
+            { check_context.error_at(ctx, graph, site, "UninitializedCapture", "cannot capture uninitialized binding '" + name + "' in a closure") }
+        } else {
+            { check_context.error_at(ctx, graph, site, "UninitializedRead", "use of uninitialized binding '" + name + "'") }
+        }
+    } else {
+        if captured {
+            { check_context.error_at(ctx, graph, site, "UninitializedCapture", "cannot capture possibly uninitialized binding '" + name + "' in a closure") }
+        } else {
+            { check_context.error_at(ctx, graph, site, "UninitializedRead", "use of possibly uninitialized binding '" + name + "'; not every path assigns it before this use") }
+        }
+    }
+}
+
+fn read_identifier(analyzer: &mut InitAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    mut decl: u32 = 0
+    if !canonical_decl(&ctx.*, &graph.*, idx, &mut decl) { return }
+    let states = states_of(&analyzer.*)
+    let found = state_index(&states, decl)
+    if found == states.len { return }
+    let state = list.read_at[InitState](states.data, found)
+    { report_uninitialized(analyzer, ctx, graph, idx, state) }
+}
+
+fn check_mutable_assignment(analyzer: &mut InitAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, target: u32) {
+    mut decl: u32 = 0
+    if !direct_decl(&ctx.*, &graph.*, target, &mut decl) { return }
+    let states = states_of(&analyzer.*)
+    let found = state_index(&states, decl)
+    if found == states.len { return }
+    let state = list.read_at[InitState](states.data, found)
+    if state.value == 0 { return }
+    let declaration = check_context.node_at(&graph.*, decl)
+    if declaration.kind == ast.let_stmt_kind() as u8 && (declaration.flags & 1) != 0 { return }
+    let name = storage_name(&ctx.*, &graph.*, decl)
+    { check_context.error_at(ctx, graph, target, "ImmutableAssignment", "cannot assign to immutable binding '" + name + "'; declare it with 'mut'") }
+}
+
+fn mark_assigned(analyzer: &mut InitAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, target: u32) {
+    mut decl: u32 = 0
+    if !direct_decl(&ctx.*, &graph.*, target, &mut decl) { return }
+    { check_mutable_assignment(analyzer, ctx, graph, target) }
+    let states = states_of(&analyzer.*)
+    let found = state_index(&states, decl)
+    if found < states.len {
+        let state = list.read_at[InitState](states.data, found)
+        if state.value != 2 && state.closure_depth < analyzer.closure_depth {
+            { report_uninitialized(analyzer, ctx, graph, target, state) }
+        }
+    }
+    { put_state(analyzer, InitState{ .decl = decl, .value = 2, .closure_depth = analyzer.closure_depth }) }
+}
+
+fn check_expr(analyzer: &mut InitAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    if analyzer.reachable == 0 || idx == 0 { return }
+    let node = check_context.node_at(&graph.*, idx)
+    let kind = node.kind
+    if kind == ast.identifier_kind() as u8 {
+        { read_identifier(analyzer, ctx, graph, idx) }
+        return
+    }
+    if kind == ast.binary_operation_kind() as u8 {
+        if node.op == 18 {
+            mut direct: u32 = 0
+            if !direct_decl(&ctx.*, &graph.*, node.child0, &mut direct) { check_expr(analyzer, ctx, graph, node.child0) }
+            check_expr(analyzer, ctx, graph, node.child1)
+            { mark_assigned(analyzer, ctx, graph, node.child0) }
+            return
+        }
+        if node.op >= 19 && node.op <= 22 {
+            check_expr(analyzer, ctx, graph, node.child0)
+            check_expr(analyzer, ctx, graph, node.child1)
+            { check_mutable_assignment(analyzer, ctx, graph, node.child0) }
+            return
+        }
+        if node.op == 16 || node.op == 17 {
+            check_expr(analyzer, ctx, graph, node.child0)
+            if analyzer.reachable == 0 { return }
+            mut short_circuit = empty_flow()
+            let captured = { capture_flow(&analyzer.*, &mut short_circuit) }
+            if !captured { analyzer.failed = 1 }
+            check_expr(analyzer, ctx, graph, node.child1)
+            mut evaluated = empty_flow()
+            { take_flow(analyzer, &mut evaluated) }
+            mut merged = empty_flow()
+            let short_merged = { merge_into(&mut merged, &short_circuit) }
+            let right_merged = { merge_into(&mut merged, &evaluated) }
+            if !short_merged || !right_merged { analyzer.failed = 1 }
+            { restore_flow(analyzer, &merged) }
+            return
+        }
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        return
+    }
+    if kind == ast.unary_operation_kind() as u8 || kind == ast.deref_kind() as u8 || kind == ast.paren_expr_kind() as u8 || kind == ast.try_propagate_kind() as u8 || kind == ast.move_expr_kind() as u8 || kind == ast.comptime_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        return
+    }
+    if kind == ast.cast_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        return
+    }
+    if kind == ast.call_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        let args = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < args.len {
+            check_expr(analyzer, ctx, graph, list.read_at[ast.NodeIdx](args.data, index).value)
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.field_access_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        return
+    }
+    if kind == ast.index_access_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        return
+    }
+    if kind == ast.array_literal_kind() as u8 {
+        let elements = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < elements.len {
+            check_expr(analyzer, ctx, graph, list.read_at[ast.NodeIdx](elements.data, index).value)
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.struct_init_kind() as u8 {
+        let fields = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < fields.len {
+            let field = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](fields.data, index).value)
+            check_expr(analyzer, ctx, graph, field.child0)
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.range_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        return
+    }
+    if kind == ast.closure_kind() as u8 {
+        { check_boundary(analyzer, ctx, graph, check_context.list0_value(node), node.child0) }
+        return
+    }
+    if kind == ast.comptime_block_kind() as u8 || kind == ast.unsafe_block_kind() as u8 {
+        { check_stmt(analyzer, ctx, graph, node.child0) }
+        return
+    }
+    if kind == ast.comptime_call_kind() as u8 {
+        let args = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < args.len {
+            check_expr(analyzer, ctx, graph, list.read_at[ast.NodeIdx](args.data, index).value)
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.pipeline_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        check_expr(analyzer, ctx, graph, node.child1)
+        return
+    }
+    if kind == ast.region_expr_kind() as u8 {
+        { check_stmt(analyzer, ctx, graph, node.child1) }
+        return
+    }
+    if kind == ast.block_kind() as u8 || kind == ast.if_expr_kind() as u8 || kind == ast.while_expr_kind() as u8 || kind == ast.for_range_kind() as u8 || kind == ast.for_each_kind() as u8 || kind == ast.match_expr_kind() as u8 || kind == ast.let_stmt_kind() as u8 || kind == ast.return_stmt_kind() as u8 || kind == ast.expr_stmt_kind() as u8 || kind == ast.defer_stmt_kind() as u8 || kind == ast.fn_decl_kind() as u8 || kind == ast.test_decl_kind() as u8 {
+        { check_stmt(analyzer, ctx, graph, idx) }
+    }
+}
+
+fn declare_pattern(analyzer: &mut InitAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32) {
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.paren_expr_kind() as u8 {
+        { declare_pattern(analyzer, ctx, graph, node.child0) }
+        return
+    }
+    if node.kind != ast.call_kind() as u8 { return }
+    let args = check_context.list0_value(node)
+    mut index: usize = 0
+    while index < args.len {
+        let arg = list.read_at[ast.NodeIdx](args.data, index).value
+        {
+            mut decl: u32 = 0
+            if canonical_decl(&ctx.*, &graph.*, arg, &mut decl) && decl == arg {
+                { declare(analyzer, decl, 2) }
+            }
+        }
+        index += 1 as usize
+    }
+}
+
+fn check_if(analyzer: &mut InitAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    let node = check_context.node_at(&graph.*, idx)
+    check_expr(analyzer, ctx, graph, node.child0)
+    if analyzer.reachable == 0 { return }
+    mut entry = empty_flow()
+    let captured = { capture_flow(&analyzer.*, &mut entry) }
+    if !captured { analyzer.failed = 1 }
+    check_stmt(analyzer, ctx, graph, node.child1)
+    mut then_flow = empty_flow()
+    { take_flow(analyzer, &mut then_flow) }
+    if !restore_clone(analyzer, &entry) { analyzer.failed = 1 }
+    if node.child2 != 0 { check_stmt(analyzer, ctx, graph, node.child2) }
+    mut else_flow = empty_flow()
+    { take_flow(analyzer, &mut else_flow) }
+    mut merged = empty_flow()
+    let then_merged = { merge_into(&mut merged, &then_flow) }
+    let else_merged = { merge_into(&mut merged, &else_flow) }
+    if !then_merged || !else_merged { analyzer.failed = 1 }
+    { restore_flow(analyzer, &merged) }
+}
+
+fn check_match(analyzer: &mut InitAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    let node = check_context.node_at(&graph.*, idx)
+    check_expr(analyzer, ctx, graph, node.child0)
+    if analyzer.reachable == 0 { return }
+    mut entry = empty_flow()
+    let captured = { capture_flow(&analyzer.*, &mut entry) }
+    if !captured { analyzer.failed = 1 }
+    mut merged = empty_flow()
+    let arms = check_context.list0_value(node)
+    mut index: usize = 0
+    while index < arms.len {
+        if !restore_clone(analyzer, &entry) { analyzer.failed = 1 }
+        let arm = check_context.node_at(&graph.*, list.read_at[ast.NodeIdx](arms.data, index).value)
+        { declare_pattern(analyzer, &ctx.*, &graph.*, arm.child0) }
+        check_expr(analyzer, ctx, graph, arm.child1)
+        check_expr(analyzer, ctx, graph, arm.child2)
+        mut arm_flow = empty_flow()
+        { take_flow(analyzer, &mut arm_flow) }
+        if !merge_into(&mut merged, &arm_flow) { analyzer.failed = 1 }
+        index += 1 as usize
+    }
+    { restore_flow(analyzer, &merged) }
+}
+
+fn check_stmt(analyzer: &mut InitAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    if analyzer.reachable == 0 || idx == 0 { return }
+    let node = check_context.node_at(&graph.*, idx)
+    let kind = node.kind
+    if kind == ast.block_kind() as u8 {
+        let statements = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < statements.len && analyzer.reachable != 0 {
+            check_stmt(analyzer, ctx, graph, list.read_at[ast.NodeIdx](statements.data, index).value)
+            index += 1 as usize
+        }
+        return
+    }
+    if kind == ast.let_stmt_kind() as u8 {
+        if node.child1 != 0 {
+            check_expr(analyzer, ctx, graph, node.child1)
+        } else if node.child0 == 0 {
+            let name = storage_name(&ctx.*, &graph.*, idx)
+            { check_context.error_at(ctx, graph, idx, "MissingBindingType", "uninitialized binding '" + name + "' requires a type annotation") }
+        }
+        { declare(analyzer, idx, if node.child1 == 0 { 0 as u8 } else { 2 as u8 }) }
+        return
+    }
+    if kind == ast.return_stmt_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        analyzer.reachable = 0
+        return
+    }
+    if kind == ast.break_stmt_kind() as u8 || kind == ast.continue_stmt_kind() as u8 || kind == ast.unreachable_stmt_kind() as u8 {
+        analyzer.reachable = 0
+        return
+    }
+    if kind == ast.expr_stmt_kind() as u8 || kind == ast.defer_stmt_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        return
+    }
+    if kind == ast.if_expr_kind() as u8 {
+        { check_if(analyzer, ctx, graph, idx) }
+        return
+    }
+    if kind == ast.while_expr_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        if analyzer.reachable == 0 { return }
+        mut entry = empty_flow()
+        let captured = { capture_flow(&analyzer.*, &mut entry) }
+    if !captured { analyzer.failed = 1 }
+        check_stmt(analyzer, ctx, graph, node.child1)
+        { restore_flow(analyzer, &entry) }
+        return
+    }
+    if kind == ast.for_range_kind() as u8 || kind == ast.for_each_kind() as u8 {
+        check_expr(analyzer, ctx, graph, node.child0)
+        if kind == ast.for_range_kind() as u8 { check_expr(analyzer, ctx, graph, node.child1) }
+        if analyzer.reachable == 0 { return }
+        mut entry = empty_flow()
+        let captured = { capture_flow(&analyzer.*, &mut entry) }
+    if !captured { analyzer.failed = 1 }
+        { declare(analyzer, idx, 2) }
+        check_stmt(analyzer, ctx, graph, if kind == ast.for_range_kind() as u8 { node.child2 } else { node.child1 })
+        { restore_flow(analyzer, &entry) }
+        return
+    }
+    if kind == ast.match_expr_kind() as u8 {
+        { check_match(analyzer, ctx, graph, idx) }
+        return
+    }
+    if kind == ast.fn_decl_kind() as u8 {
+        if check_context.list0_value(node).len == 0 {
+            { check_function(ctx, graph, check_context.list1_value(node), node.child1) }
+        }
+        return
+    }
+    if kind == ast.test_decl_kind() as u8 {
+        { check_function(ctx, graph, list.new[ast.NodeIdx](), node.child0) }
+        return
+    }
+    check_expr(analyzer, ctx, graph, idx)
+}
+
+fn check_boundary(analyzer: &mut InitAnalyzer, ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, params: list.List[ast.NodeIdx], body: u32) {
+    mut saved = empty_flow()
+    { take_flow(analyzer, &mut saved) }
+    if !restore_clone(analyzer, &saved) { analyzer.failed = 1 }
+    let previous_depth = analyzer.closure_depth
+    analyzer.closure_depth += 1
+    mut index: usize = 0
+    while index < params.len {
+        { declare(analyzer, list.read_at[ast.NodeIdx](params.data, index).value, 2) }
+        index += 1 as usize
+    }
+    check_expr(analyzer, ctx, graph, body)
+    analyzer.closure_depth = previous_depth
+    { restore_flow(analyzer, &saved) }
+}
+
+fn new_analyzer() -> InitAnalyzer {
+    return InitAnalyzer{ .states_data = 0, .states_len = 0, .states_capacity = 0, .reachable = 1, .closure_depth = 0, .failed = 0 }
+}
+
+fn check_function(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, params: list.List[ast.NodeIdx], body: u32) {
+    if body == 0 { return }
+    mut analyzer = new_analyzer()
+    { check_boundary(&mut analyzer, ctx, graph, params, body) }
+    if analyzer.failed != 0 { ctx.failed = 1 }
+}
+
+fn check_module(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, module_node: u32) {
+    let module = check_context.node_at(&graph.*, module_node)
+    let declarations = check_context.list0_value(module)
+    mut index: usize = 0
+    while index < declarations.len {
+        let decl = list.read_at[ast.NodeIdx](declarations.data, index).value
+        let node = check_context.node_at(&graph.*, decl)
+        if node.kind == ast.fn_decl_kind() as u8 && check_context.list0_value(node).len == 0 {
+            { check_function(ctx, graph, check_context.list1_value(node), node.child1) }
+        } else if node.kind == ast.test_decl_kind() as u8 {
+            { check_function(ctx, graph, list.new[ast.NodeIdx](), node.child0) }
+        }
+        index += 1 as usize
+    }
+}

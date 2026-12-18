@@ -1,0 +1,14 @@
+wfr-memory-safety 1
+entry "prelude_binder_collisions.wfr"
+diagnostics
+rejected errors=10 warnings=0 notes=0 infos=0
+error semantic prelude_binder_collisions.wfr:1:10
+error semantic prelude_binder_collisions.wfr:1:38
+error semantic prelude_binder_collisions.wfr:2:15
+error semantic prelude_binder_collisions.wfr:4:9
+error semantic prelude_binder_collisions.wfr:9:9
+error semantic prelude_binder_collisions.wfr:13:14
+error semantic prelude_binder_collisions.wfr:13:26
+error semantic prelude_binder_collisions.wfr:18:14
+error semantic prelude_binder_collisions.wfr:18:14
+error semantic prelude_binder_collisions.wfr:18:24

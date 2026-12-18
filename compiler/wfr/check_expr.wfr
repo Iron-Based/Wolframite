@@ -1,10 +1,14 @@
 // Recursive expression typing over the shared checker context.
 
 import ast
+import borrow_check
 import check_calls
 import check_casts
 import check_context
 import check_match
+import definite_init
+import escape_check
+import move_check
 import generics
 import module_graph
 import resolve
@@ -306,6 +310,28 @@ fn infer_index(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleG
             { check_context.error_at(ctx, graph, idx, "SliceType", "cannot slice a value of type '" + object_name + "'") }
             return finish(ctx, idx, types.type_index(check_context.builtins_of(&ctx.*).void_ty))
         }
+        if index_node.child0 != 0 {
+            let bound_ty = check_context.stored_type(&ctx.*, index_node.child0)
+            {
+                mut bound_sem = types.new_sem_type(types.void_kind())
+                { types.read_type(&pool, bound_ty, &mut bound_sem) }
+                if bound_sem.kind != types.int_kind() as u8 {
+                    let bound_name = check_context.type_name(&ctx.*, &graph.*, bound_ty)
+                    { check_context.error_at(ctx, graph, idx, "SliceBoundType", "slice bounds must be integers, got '" + bound_name + "'") }
+                }
+            }
+        }
+        if index_node.child1 != 0 {
+            let bound_ty = check_context.stored_type(&ctx.*, index_node.child1)
+            {
+                mut bound_sem = types.new_sem_type(types.void_kind())
+                { types.read_type(&pool, bound_ty, &mut bound_sem) }
+                if bound_sem.kind != types.int_kind() as u8 {
+                    let bound_name = check_context.type_name(&ctx.*, &graph.*, bound_ty)
+                    { check_context.error_at(ctx, graph, idx, "SliceBoundType", "slice bounds must be integers, got '" + bound_name + "'") }
+                }
+            }
+        }
         let sliced = check_context.add_slice(ctx, types.type_index(sem.elem))
         return finish(ctx, idx, sliced)
     }
@@ -590,6 +616,12 @@ fn check_generic_instance(ctx: &mut check_context.Checker, graph: &mut module_gr
     }
     { check_context.set_type(ctx, instance.clone, types.type_index(instance.sig)) }
     if declaration.child1 != 0 { check_stmt(ctx, graph, declaration.child1) }
+    if ctx.memory_safety != 0 {
+        { borrow_check.check_function(ctx, graph, declaration.child1) }
+        { escape_check.check_function(ctx, graph, check_context.list1_value(declaration), declaration.child1) }
+        { move_check.check_function(ctx, graph, check_context.list1_value(declaration), declaration.child1) }
+        { definite_init.check_function(ctx, graph, check_context.list1_value(declaration), declaration.child1) }
+    }
     { let _ = check_context.finish_type(ctx, instance.clone, types.type_index(instance.sig)) }
     ctx.return_type = previous_return
     ctx.in_function = previous_in_function
@@ -1208,7 +1240,7 @@ fn infer_unary(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleG
     let node = check_context.node_at(&graph.*, idx)
     if node.op == ast.ref_op() as u8 || node.op == ast.mut_ref_op() as u8 {
         let elem = infer_expr(ctx, graph, node.child0, types.none_type())
-        if !is_lvalue(&ctx.*, &graph.*, node.child0) {
+        if ctx.memory_safety == 0 && !is_lvalue(&ctx.*, &graph.*, node.child0) {
             { check_context.error_at(ctx, graph, idx, "AddressOfRvalue", "cannot take the address of an rvalue; address-of requires an lvalue") }
         }
         let result = check_context.add_pointer(ctx, elem, node.op == ast.mut_ref_op() as u8)
@@ -1421,6 +1453,11 @@ fn check_fn(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGrap
     ctx.return_type = if node.child0 != 0 { check_context.infer_type(ctx, &graph.*, node.child0).value } else { check_context.builtins_of(&ctx.*).void_ty }
     ctx.in_function = 1
     if node.child1 != 0 { check_stmt(ctx, graph, node.child1) }
+    if ctx.memory_safety != 0 {
+        { borrow_check.check_function(ctx, graph, node.child1) }
+        { escape_check.check_function(ctx, graph, check_context.list1_value(node), node.child1) }
+        { move_check.check_function(ctx, graph, check_context.list1_value(node), node.child1) }
+    }
     ctx.return_type = previous
     ctx.in_function = previous_in_function
     { let _ = finish(ctx, idx, check_context.stored_type(&ctx.*, idx)) }
@@ -1438,6 +1475,11 @@ fn check_decl(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
         ctx.return_type = check_context.builtins_of(&ctx.*).void_ty
         ctx.in_function = 1
         check_stmt(ctx, graph, node.child0)
+        if ctx.memory_safety != 0 {
+            { borrow_check.check_function(ctx, graph, node.child0) }
+            { escape_check.check_function(ctx, graph, list.new[ast.NodeIdx](), node.child0) }
+            { move_check.check_function(ctx, graph, list.new[ast.NodeIdx](), node.child0) }
+        }
         ctx.return_type = previous
         ctx.in_function = previous_in_function
         { let _ = finish(ctx, idx, types.type_index(check_context.builtins_of(&ctx.*).void_ty)) }
@@ -1446,13 +1488,16 @@ fn check_decl(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
     }
 }
 
-fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], generic_only: bool) -> bool {
+fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], mode: u8) -> bool {
+    let generic_only = mode == 1
+    let memory_only = mode == 2
     mut pool = types.new()
     let builtins = { types.init_builtins(&mut pool) }
     let inferred = { types.add_simple(&mut pool, types.inferred_kind()) }
     mut node_types = list.new[types.TypeIdx]()
     mut checked = list.new[u8]()
     mut computed = list.new[u32]()
+    mut escaping = list.new[u32]()
     mut origins = list.new[ast.CloneOrigin]()
     mut generic_cache = generics.new_cache()
     mut index: usize = 0
@@ -1487,6 +1532,9 @@ fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], g
         .computed_data = computed.data,
         .computed_len = computed.len,
         .computed_capacity = computed.capacity,
+        .escaping_data = escaping.data,
+        .escaping_len = escaping.len,
+        .escaping_capacity = escaping.capacity,
         .origins_data = origins.data,
         .origins_len = origins.len,
         .origins_capacity = origins.capacity,
@@ -1498,9 +1546,10 @@ fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], g
         .inferred_ty = inferred.value,
         .unsafe_depth = 0,
         .in_function = 0,
+        .memory_safety = if memory_only { 1 as u8 } else { 0 as u8 },
         .failed = 0,
     }
-    if !check_context.append_text(out, if generic_only { "wfr-generics 1\nentry " } else { "wfr-semantic-core 1\nentry " }) { return false }
+    if !check_context.append_text(out, if generic_only { "wfr-generics 1\nentry " } else if memory_only { "wfr-memory-safety 1\nentry " } else { "wfr-semantic-core 1\nentry " }) { return false }
     let entry = module_graph.display_path(&graph.*, module_graph.entry_path(&graph.*))
     let quoted = { ast.write_quoted(out, entry) }
     if match quoted { Ok(_) => false, Err(_) => true } { return false }
@@ -1508,7 +1557,7 @@ fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], g
     let initial = module_graph.diagnostics_of(&graph.*)
     if !diagnostics.has_errors(&initial) {
         { check_context.predeclare(&mut ctx, &graph.*) }
-        if !generic_only {
+        if mode == 0 {
             let abi_written = { check_calls.write_abi(&mut ctx, &graph.*, out) }
             if !abi_written { return false }
         }
@@ -1527,6 +1576,9 @@ fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], g
                     decl_index += 1 as usize
                 }
             }
+            if memory_only && module.node != 0 {
+                { definite_init.check_module(&mut ctx, graph, module.node) }
+            }
             module_index += 1 as usize
         }
     }
@@ -1542,9 +1594,13 @@ fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], g
 }
 
 fn write_semantic_core(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
-    return write_report(graph, out, false)
+    return write_report(graph, out, 0)
 }
 
 fn write_generics(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
-    return write_report(graph, out, true)
+    return write_report(graph, out, 1)
+}
+
+fn write_memory_safety(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
+    return write_report(graph, out, 2)
 }

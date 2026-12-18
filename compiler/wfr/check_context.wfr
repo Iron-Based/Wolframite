@@ -28,6 +28,9 @@ struct Checker {
     computed_data: usize,
     computed_len: usize,
     computed_capacity: usize,
+    escaping_data: usize,
+    escaping_len: usize,
+    escaping_capacity: usize,
     origins_data: usize,
     origins_len: usize,
     origins_capacity: usize,
@@ -39,6 +42,7 @@ struct Checker {
     inferred_ty: u32,
     unsafe_depth: u32,
     in_function: u8,
+    memory_safety: u8,
     failed: u8,
 }
 
@@ -132,6 +136,22 @@ fn is_computed_binding(ctx: &Checker, decl: u32) -> bool {
         index += 1 as usize
     }
     return false
+}
+
+fn mark_region_escaping(ctx: &mut Checker, idx: u32) {
+    mut index: usize = 0
+    while index < ctx.escaping_len {
+        if list.read_at[u32](ctx.escaping_data, index) == idx { return }
+        index += 1 as usize
+    }
+    {
+        mut items = list.List[u32]{ .data = ctx.escaping_data, .len = ctx.escaping_len, .capacity = ctx.escaping_capacity }
+        let appended = { list.append(&mut items, idx) }
+        ctx.escaping_data = items.data
+        ctx.escaping_len = items.len
+        ctx.escaping_capacity = items.capacity
+        if match appended { Ok(_) => false, Err(_) => true } { ctx.failed = 1 }
+    }
 }
 
 fn active_argument(ctx: &Checker, decl: u32) -> types.TypeIdx {
@@ -742,6 +762,16 @@ fn error_at(ctx: &mut Checker, graph: &mut module_graph.ModuleGraph, idx: u32, c
     let span = diagnostics.span(node.span_start, node.span_len, location.line, location.col)
     mut items = module_graph.diagnostics_of(&graph.*)
     { let _ = diagnostics.append_semantic_error(&mut items, ctx.current_source_id, code, span, message) }
+    { module_graph.set_diagnostics(graph, items) }
+}
+
+fn note_at(ctx: &mut Checker, graph: &mut module_graph.ModuleGraph, idx: u32, code: String, message: String) {
+    mut location = SourceLocation{ .line = 0, .col = 0 }
+    { location_for_node(&ctx.*, &graph.*, idx, &mut location) }
+    let node = node_at(&graph.*, idx)
+    let span = diagnostics.span(node.span_start, node.span_len, location.line, location.col)
+    mut items = module_graph.diagnostics_of(&graph.*)
+    { let _ = diagnostics.append_semantic_note(&mut items, ctx.current_source_id, code, span, message) }
     { module_graph.set_diagnostics(graph, items) }
 }
 

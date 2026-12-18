@@ -1,0 +1,5 @@
+wfr-memory-safety 1
+entry "import_cycle.wfr"
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic import_cycle_other.wfr:1:8

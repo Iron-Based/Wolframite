@@ -1,0 +1,58 @@
+struct Pair { a: i32, b: i32 }
+
+fn both(a: &mut i32, b: &mut i32) { }
+fn mixed(a: &mut i32, b: &i32) { }
+
+fn directExclusive() {
+    mut x = 1
+    both(&mut x, &mut x)
+}
+
+fn directMixed() {
+    mut x = 1
+    mixed(&mut x, &x)
+}
+
+fn existingReference() {
+    mut x = 1
+    let p = &mut x
+    both(p, p)
+}
+
+fn throughParameter(p: &mut i32) {
+    mixed(&mut p.*, &p.*)
+}
+
+fn projected() {
+    mut pair = Pair{ .a = 1, .b = 2 }
+    both(&mut pair.a, &mut pair.b)
+}
+
+fn sharedThenExclusive() {
+    mut x = 1
+    let shared = &x
+    let exclusive = &mut x
+}
+
+fn exclusiveThenShared() {
+    mut x = 1
+    let exclusive = &mut x
+    let shared = &x
+}
+
+enum Envelope[T] { RefPair(T, T) }
+
+fn pipelineAlias() {
+    mut x = 1
+    &mut x |> both(&mut x)
+}
+
+fn holeAlias() {
+    mut x = 1
+    &mut x |> mixed(_, &x)
+}
+
+fn constructorAlias() {
+    mut x = 1
+    let value = RefPair(&mut x, &mut x)
+}

@@ -1,0 +1,8 @@
+wfr-memory-safety 1
+entry "definite_flow_valid.wfr"
+diagnostics
+rejected errors=4 warnings=0 notes=0 infos=0
+error semantic definite_flow_valid.wfr:35:24
+error semantic definite_flow_valid.wfr:35:8
+error semantic definite_flow_valid.wfr:36:31
+error semantic definite_flow_valid.wfr:36:8

@@ -1,0 +1,11 @@
+wfr-memory-safety 1
+entry "region_escape_errors.wfr"
+diagnostics
+rejected errors=7 warnings=0 notes=0 infos=0
+error semantic region_escape_errors.wfr:3:16
+error semantic region_escape_errors.wfr:11:16
+error semantic region_escape_errors.wfr:19:19
+error semantic region_escape_errors.wfr:0:0
+error semantic region_escape_errors.wfr:27:21
+error semantic region_escape_errors.wfr:36:20
+error semantic region_escape_errors.wfr:47:23

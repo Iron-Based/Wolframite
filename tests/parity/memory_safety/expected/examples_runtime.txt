@@ -1,0 +1,4 @@
+wfr-memory-safety 1
+entry "runtime.wfr"
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

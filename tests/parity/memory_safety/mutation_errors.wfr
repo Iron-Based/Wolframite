@@ -1,0 +1,43 @@
+let global = 1
+mut mutable_global = 2
+
+fn make() -> i32 { return 1 }
+
+fn immutableGlobal() {
+    global = 3
+}
+
+fn immutableGlobalBorrow() {
+    let p = &mut global
+}
+
+fn sharedWrite(p: &i32) {
+    p.* = 1
+}
+
+fn throughShared(p: &i32) {
+    let q = &mut p.*
+}
+
+fn rvalues() {
+    let a = &1
+    let b = &make()
+}
+
+fn readOnlyLen() {
+    let values = [1, 2]
+    let slice = values[..]
+    slice.len = 1
+}
+
+fn sliceAssignment() {
+    mut values = [1, 2]
+    values[..] = values
+}
+
+fn legalGlobal() -> i32 {
+    mutable_global = 3
+    let p = &mut mutable_global
+    p.* = 4
+    return mutable_global
+}
