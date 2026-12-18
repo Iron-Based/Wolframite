@@ -6,6 +6,7 @@ import check_calls
 import check_casts
 import check_context
 import check_match
+import comptime_eval
 import definite_init
 import escape_check
 import move_check
@@ -17,6 +18,36 @@ import lib::diagnostics
 import lib::list
 import lib::mem
 import lib::string_builder
+
+fn eval_check_fn(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    let declaration = check_context.node_at(&graph.*, idx)
+    let previous = ctx.current_source_id
+    ctx.current_source_id = check_context.ref0_value(declaration).source_id
+    check_fn(ctx, graph, idx)
+    ctx.current_source_id = previous
+}
+
+fn eval_check_global(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    let declaration = check_context.node_at(&graph.*, idx)
+    let previous = ctx.current_source_id
+    ctx.current_source_id = check_context.ref0_value(declaration).source_id
+    check_global(ctx, graph, idx)
+    ctx.current_source_id = previous
+}
+
+fn eval_array_size(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u64) -> u8 {
+    let mutable_graph = unsafe { (graph as usize) as &mut module_graph.ModuleGraph }
+    { let _ = infer_expr(ctx, mutable_graph, idx, types.none_type()) }
+    let value = comptime_eval.evaluate(ctx, mutable_graph, idx, eval_check_fn, eval_check_global)
+    if value.kind != 2 { return 1 }
+    if value.int_value < 0 { return 2 }
+    out.* = value.int_value as u64
+    return 0
+}
+
+fn infer_type_checked(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) -> types.TypeIdx {
+    return check_context.infer_type_eval(ctx, &graph.*, idx, eval_array_size)
+}
 
 fn finish(ctx: &mut check_context.Checker, idx: u32, ty: types.TypeIdx) -> types.TypeIdx {
     return check_context.finish_type(ctx, idx, ty)
@@ -78,6 +109,13 @@ fn infer_value_name(ctx: &mut check_context.Checker, graph: &mut module_graph.Mo
     mut bound = check_context.empty_binding()
     if !check_context.binding_at(&ctx.*, &graph.*, idx, &mut bound) || bound.decl_node == 0 {
         return types.type_index(ctx.inferred_ty)
+    }
+    if bound.kind == 2 {
+        let status = comptime_eval.global_status(&ctx.*, bound.decl_node)
+        if status == 0 { check_global(ctx, graph, bound.decl_node) }
+        let existing = check_context.stored_type(&ctx.*, bound.decl_node)
+        if existing.value != 0 { return existing }
+        if status == 1 { return types.type_index(check_context.builtins_of(&ctx.*).void_ty) }
     }
     return check_context.ensure_type(ctx, bound.decl_node)
 }
@@ -292,7 +330,7 @@ fn infer_index(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleG
     let node = check_context.node_at(&graph.*, idx)
     mut bound = check_context.empty_binding()
     if check_context.binding_at(&ctx.*, &graph.*, node.child0, &mut bound) && (bound.kind == 4 || bound.kind == 5) {
-        let applied = check_context.infer_type(ctx, &graph.*, idx)
+        let applied = infer_type_checked(ctx, graph, idx)
         return finish(ctx, idx, applied)
     }
     let object = infer_expr(ctx, graph, node.child0, types.none_type())
@@ -343,6 +381,16 @@ fn infer_index(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleG
             let kind = if sem.kind == types.array_kind() as u8 { "array" } else { "slice" }
             let index_name = check_context.type_name(&ctx.*, &graph.*, index_ty)
             { check_context.error_at(ctx, graph, idx, "IndexType", kind + " index must be an integer, got '" + index_name + "'") }
+        } else if sem.kind == types.array_kind() as u8 && sem.has_size != 0 {
+            let constant = comptime_eval.evaluate(ctx, graph, node.child1, eval_check_fn, eval_check_global)
+            if constant.kind == 2 && (constant.int_value < 0 || constant.int_value >= sem.size as i64) {
+                mut message = string_builder.new()
+                { let _ = check_context.append_text(&mut message, "array index ") }
+                { let _ = string_builder.append_i64(&mut message, constant.int_value) }
+                { let _ = check_context.append_text(&mut message, " is out of bounds for length ") }
+                { let _ = check_context.append_number(&mut message, sem.size) }
+                { check_context.error_at(ctx, graph, idx, "IndexBounds", string_builder.to_string(&message)) }
+            }
         }
         return finish(ctx, idx, types.type_index(sem.elem))
     }
@@ -353,7 +401,7 @@ fn infer_index(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleG
 
 fn infer_struct_init(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) -> types.TypeIdx {
     let node = check_context.node_at(&graph.*, idx)
-    mut ty = check_context.infer_type(ctx, &graph.*, node.child0)
+    mut ty = infer_type_checked(ctx, graph, node.child0)
     let fields = check_context.list0_value(node)
     let initial_pool = check_context.pool_of(&ctx.*)
     mut initial_sem = types.new_sem_type(types.void_kind())
@@ -487,8 +535,8 @@ fn generic_callee_decl(ctx: &mut check_context.Checker, graph: &module_graph.Mod
     return true
 }
 
-fn explicit_type_args(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, callee_node: u32) -> list.List[types.TypeIdx] {
-    let callee = check_context.node_at(graph, callee_node)
+fn explicit_type_args(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, callee_node: u32) -> list.List[types.TypeIdx] {
+    let callee = check_context.node_at(&graph.*, callee_node)
     mut arg_nodes = list.new[ast.NodeIdx]()
     if callee.kind == ast.generic_app_kind() as u8 {
         arg_nodes = check_context.list0_value(callee)
@@ -499,7 +547,7 @@ fn explicit_type_args(ctx: &mut check_context.Checker, graph: &module_graph.Modu
     mut index: usize = 0
     while index < arg_nodes.len {
         let arg_node = list.read_at[ast.NodeIdx](arg_nodes.data, index)
-        let arg = check_context.infer_type(ctx, graph, arg_node.value)
+        let arg = infer_type_checked(ctx, graph, arg_node.value)
         { let _ = list.append(&mut result, arg) }
         index += 1 as usize
     }
@@ -610,7 +658,7 @@ fn check_generic_instance(ctx: &mut check_context.Checker, graph: &mut module_gr
     while index < params.len {
         let param_idx = list.read_at[ast.NodeIdx](params.data, index)
         let param = check_context.node_at(&graph.*, param_idx.value)
-        let param_type = check_context.infer_type(ctx, &graph.*, param.child0)
+        let param_type = infer_type_checked(ctx, graph, param.child0)
         { check_context.set_type(ctx, param_idx.value, param_type) }
         index += 1 as usize
     }
@@ -623,6 +671,7 @@ fn check_generic_instance(ctx: &mut check_context.Checker, graph: &mut module_gr
         { definite_init.check_function(ctx, graph, check_context.list1_value(declaration), declaration.child1) }
     }
     { let _ = check_context.finish_type(ctx, instance.clone, types.type_index(instance.sig)) }
+    { comptime_eval.clear_constraint_failed(ctx) }
     ctx.return_type = previous_return
     ctx.in_function = previous_in_function
     ctx.active_instance = previous_instance
@@ -805,6 +854,7 @@ fn infer_generic_call(
         { check_context.error_at(ctx, graph, idx, "GenericInstantiation", "cannot instantiate generic '" + name + "'") }
         return finish(ctx, idx, types.type_index(check_context.builtins_of(&ctx.*).void_ty))
     }
+    if !comptime_eval.record_instance(ctx, callee_node, instance_index) { ctx.failed = 1 }
     let cache = check_context.cache_of(&ctx.*)
     let instance = list.read_at[generics.GenericInstance](cache.instances_data, instance_index as usize)
     { check_context.set_type(ctx, callee_node, types.type_index(instance.sig)) }
@@ -850,7 +900,7 @@ fn infer_call(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
 
     mut generic_decl: u32 = 0
     if generic_callee_decl(ctx, &graph.*, node.child0, &mut generic_decl) {
-        let explicit = explicit_type_args(ctx, &graph.*, node.child0)
+        let explicit = explicit_type_args(ctx, graph, node.child0)
         return infer_generic_call(ctx, graph, idx, node.child0, generic_decl, args, true, explicit)
     }
     let callee = infer_expr(ctx, graph, node.child0, types.none_type())
@@ -904,7 +954,7 @@ fn infer_call_parts(ctx: &mut check_context.Checker, graph: &mut module_graph.Mo
     }
     mut generic_decl: u32 = 0
     if generic_callee_decl(ctx, &graph.*, callee_node, &mut generic_decl) {
-        let explicit = explicit_type_args(ctx, &graph.*, callee_node)
+        let explicit = explicit_type_args(ctx, graph, callee_node)
         return infer_generic_call(ctx, graph, idx, callee_node, generic_decl, args, true, explicit)
     }
     let callee = infer_expr(ctx, graph, callee_node, types.none_type())
@@ -944,7 +994,7 @@ fn infer_closure(ctx: &mut check_context.Checker, graph: &mut module_graph.Modul
         let param = check_context.node_at(&graph.*, param_node.value)
         mut param_type = types.type_index(ctx.inferred_ty)
         if param.child0 != 0 {
-            param_type = check_context.infer_type(ctx, &graph.*, param.child0)
+            param_type = infer_type_checked(ctx, graph, param.child0)
         } else if has_expected && index < expected_sem.items_len {
             param_type = list.read_at[types.TypeIdx](expected_sem.items_data, index)
         }
@@ -1037,7 +1087,7 @@ fn is_computed_pointer(ctx: &mut check_context.Checker, graph: &mut module_graph
 fn infer_let(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) -> types.TypeIdx {
     let node = check_context.node_at(&graph.*, idx)
     mut declared = types.none_type()
-    if node.child0 != 0 { declared = check_context.infer_type(ctx, &graph.*, node.child0) }
+    if node.child0 != 0 { declared = infer_type_checked(ctx, graph, node.child0) }
     mut result = declared
     if node.child1 != 0 {
         let actual = infer_expr_expected(ctx, graph, node.child1, declared)
@@ -1106,7 +1156,7 @@ fn infer_match(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleG
 }
 
 fn check_stmt(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
-    if check_context.is_checked(&ctx.*, idx) { return }
+    if comptime_eval.has_constraint_failed(&ctx.*) || check_context.is_checked(&ctx.*, idx) { return }
     let node = check_context.node_at(&graph.*, idx)
     let kind = node.kind
     if kind == ast.block_kind() as u8 {
@@ -1266,6 +1316,117 @@ fn infer_unary(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleG
     return finish(ctx, idx, operand)
 }
 
+fn infer_comptime_block(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, expected: types.TypeIdx) -> types.TypeIdx {
+    let node = check_context.node_at(&graph.*, idx)
+    let previous = ctx.in_comptime
+    ctx.in_comptime = 1
+    ctx.comptime_block_depth += 1
+    let result = infer_expr_expected(ctx, graph, node.child0, expected)
+    ctx.comptime_block_depth -= 1
+    ctx.in_comptime = previous
+    let value = comptime_eval.evaluate(ctx, graph, idx, eval_check_fn, eval_check_global)
+    if value.kind == 0 && result.value != check_context.builtins_of(&ctx.*).void_ty {
+        { check_context.error_at(ctx, graph, idx, "ComptimeBlockResult", "comptime block result must be known at compile time") }
+    }
+    if !comptime_eval.remember(ctx, idx, result, value) { ctx.failed = 1 }
+    return finish(ctx, idx, result)
+}
+
+fn infer_comptime_if(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, expected: types.TypeIdx) -> types.TypeIdx {
+    let wrapper = check_context.node_at(&graph.*, idx)
+    let condition_node = check_context.node_at(&graph.*, wrapper.child0)
+    let previous = ctx.in_comptime
+    ctx.in_comptime = 1
+    let condition = comptime_eval.evaluate(ctx, graph, condition_node.child0, eval_check_fn, eval_check_global)
+    ctx.in_comptime = previous
+    mut taken = false
+    if condition.kind == 1 {
+        taken = condition.bool_value != 0
+    } else if condition.kind == 0 {
+        { check_context.error_at(ctx, graph, idx, "ComptimeCondition", "a comptime condition must be known at compile time") }
+    } else {
+        { check_context.error_at(ctx, graph, idx, "ComptimeCondition", "a comptime condition must be a bool") }
+    }
+    if !comptime_eval.record_branch(ctx, wrapper.child0, taken) { ctx.failed = 1 }
+    mut branch: u32 = 0
+    if taken {
+        branch = condition_node.child1
+    } else {
+        branch = condition_node.child2
+    }
+    mut result = types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+    if branch != 0 { result = infer_expr_expected(ctx, graph, branch, expected) }
+    { check_context.set_type(ctx, wrapper.child0, result) }
+    return finish(ctx, idx, result)
+}
+
+fn infer_comptime_expr(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, expected: types.TypeIdx) -> types.TypeIdx {
+    let node = check_context.node_at(&graph.*, idx)
+    let inner = check_context.node_at(&graph.*, node.child0)
+    if inner.kind == ast.if_expr_kind() as u8 { return infer_comptime_if(ctx, graph, idx, expected) }
+    let previous = ctx.in_comptime
+    ctx.in_comptime = 1
+    let result = infer_expr_expected(ctx, graph, node.child0, expected)
+    ctx.in_comptime = previous
+    let value = comptime_eval.evaluate(ctx, graph, node.child0, eval_check_fn, eval_check_global)
+    if value.kind != 0 {
+        if !comptime_eval.remember(ctx, idx, result, value) { ctx.failed = 1 }
+    } else if ctx.comptime_block_depth == 0 {
+        { check_context.error_at(ctx, graph, idx, "ComptimeExpressionResult", "comptime expression must be known at compile time") }
+    }
+    return finish(ctx, idx, result)
+}
+
+fn infer_comptime_builtin(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) -> types.TypeIdx {
+    let node = check_context.node_at(&graph.*, idx)
+    let args = check_context.list0_value(node)
+    let name = check_context.name_of(&ctx.*, check_context.ref0_value(node))
+    mut index: usize = 0
+    if ctx.comptime_block_depth > 0 {
+        while index < args.len {
+            let arg = list.read_at[ast.NodeIdx](args.data, index)
+            { let _ = infer_expr(ctx, graph, arg.value, types.none_type()) }
+            index += 1 as usize
+        }
+    } else if string_eq(name, "typeOf") && args.len == 1 {
+        let arg = list.read_at[ast.NodeIdx](args.data, 0 as usize)
+        { let _ = infer_expr(ctx, graph, arg.value, types.none_type()) }
+    } else if string_eq(name, "field") && args.len != 0 {
+        let arg = list.read_at[ast.NodeIdx](args.data, 0 as usize)
+        { let _ = infer_expr(ctx, graph, arg.value, types.none_type()) }
+    }
+    let builtins = check_context.builtins_of(&ctx.*)
+    mut result = types.type_index(builtins.void_ty)
+    if string_eq(name, "typeOf") {
+        result = types.type_index(builtins.type_value_ty)
+    } else if string_eq(name, "sizeOf") || string_eq(name, "alignOf") {
+        result = types.type_index(builtins.u64_ty)
+    } else if string_eq(name, "hasField") {
+        result = types.type_index(builtins.bool_ty)
+    } else if string_eq(name, "field") {
+        if args.len != 2 {
+            { check_context.error_at(ctx, graph, idx, "ComptimeBuiltinArity", "@field expects a value and a field name") }
+        } else {
+            let object_node = list.read_at[ast.NodeIdx](args.data, 0 as usize)
+            let field_node = list.read_at[ast.NodeIdx](args.data, 1 as usize)
+            mut field_name: String = ""
+            if !comptime_eval.string_literal(&ctx.*, &graph.*, field_node.value, &mut field_name) {
+                { check_context.error_at(ctx, graph, idx, "ComptimeBuiltinField", "@field expects a string field name") }
+            } else {
+                let object_ty = check_context.stored_type(&ctx.*, object_node.value)
+                if !comptime_eval.field_type(ctx, &graph.*, object_ty, field_name, &mut result) {
+                    let object_name = check_context.type_name(&ctx.*, &graph.*, object_ty)
+                    { check_context.error_at(ctx, graph, idx, "ComptimeBuiltinField", "'" + object_name + "' has no field '" + field_name + "'") }
+                }
+            }
+        }
+    }
+    mut value = comptime_eval.none_value()
+    if ctx.comptime_block_depth == 0 { value = comptime_eval.evaluate(ctx, graph, idx, eval_check_fn, eval_check_global) }
+    if !comptime_eval.remember(ctx, idx, result, value) { ctx.failed = 1 }
+    return finish(ctx, idx, result)
+}
+
 fn infer_expr_expected(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, expected: types.TypeIdx) -> types.TypeIdx {
     if idx == 0 { return types.type_index(check_context.builtins_of(&ctx.*).void_ty) }
     if expected.value == 0 { return infer_expr(ctx, graph, idx, types.none_type()) }
@@ -1344,10 +1505,11 @@ fn infer_expr(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
         { check_context.error_at(ctx, graph, idx, "DereferenceType", "cannot dereference non-reference type '" + operand_name + "'") }
         return finish(ctx, idx, types.type_index(builtins.void_ty))
     }
-    if kind == ast.paren_expr_kind() as u8 || kind == ast.move_expr_kind() as u8 || kind == ast.comptime_expr_kind() as u8 {
+    if kind == ast.paren_expr_kind() as u8 || kind == ast.move_expr_kind() as u8 {
         let result = infer_expr_expected(ctx, graph, node.child0, expected)
         return finish(ctx, idx, result)
     }
+    if kind == ast.comptime_expr_kind() as u8 { return infer_comptime_expr(ctx, graph, idx, expected) }
     if kind == ast.unsafe_block_kind() as u8 {
         ctx.unsafe_depth += 1
         let result = infer_expr_expected(ctx, graph, node.child0, expected)
@@ -1356,7 +1518,7 @@ fn infer_expr(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
     }
     if kind == ast.array_literal_kind() as u8 { return infer_array(ctx, graph, idx, expected) }
     if kind == ast.array_type_kind() as u8 || kind == ast.generic_app_kind() as u8 || kind == ast.fn_type_kind() as u8 {
-        let result = check_context.infer_type(ctx, &graph.*, idx)
+        let result = infer_type_checked(ctx, graph, idx)
         return finish(ctx, idx, result)
     }
     if kind == ast.index_access_kind() as u8 { return infer_index(ctx, graph, idx) }
@@ -1365,7 +1527,7 @@ fn infer_expr(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
     if kind == ast.struct_init_kind() as u8 { return infer_struct_init(ctx, graph, idx) }
     if kind == ast.cast_expr_kind() as u8 {
         let operand = infer_expr(ctx, graph, node.child0, types.none_type())
-        let target = check_context.infer_type(ctx, &graph.*, node.child1)
+        let target = infer_type_checked(ctx, graph, node.child1)
         let result = check_casts.check_cast(ctx, graph, idx, operand, target)
         return finish(ctx, idx, result)
     }
@@ -1389,6 +1551,10 @@ fn infer_expr(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
     if kind == ast.pipeline_kind() as u8 { return infer_pipeline(ctx, graph, idx) }
     if kind == ast.try_propagate_kind() as u8 {
         let operand = infer_expr(ctx, graph, node.child0, types.none_type())
+        if ctx.in_comptime != 0 {
+            { check_context.error_at(ctx, graph, idx, "ComptimePropagation", "'?' cannot propagate at comptime") }
+            return finish(ctx, idx, operand)
+        }
         let result = check_match.check_propagate(ctx, graph, idx, operand)
         return finish(ctx, idx, result)
     }
@@ -1405,26 +1571,8 @@ fn infer_expr(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
     if kind == ast.match_expr_kind() as u8 {
         return infer_match(ctx, graph, idx)
     }
-    if kind == ast.comptime_block_kind() as u8 {
-        let result = infer_expr_expected(ctx, graph, node.child0, expected)
-        return finish(ctx, idx, result)
-    }
-    if kind == ast.comptime_call_kind() as u8 {
-        let args = check_context.list0_value(node)
-        mut index: usize = 0
-        while index < args.len {
-            let arg = list.read_at[ast.NodeIdx](args.data, index)
-            { let _ = infer_expr(ctx, graph, arg.value, types.none_type()) }
-            index += 1 as usize
-        }
-        let name = check_context.name_of(&ctx.*, check_context.ref0_value(node))
-        if string_eq(name, "sizeOf") || string_eq(name, "alignOf") {
-            return finish(ctx, idx, types.type_index(builtins.usize_ty))
-        }
-        if string_eq(name, "hasField") { return finish(ctx, idx, types.type_index(builtins.bool_ty)) }
-        if string_eq(name, "typeOf") { return finish(ctx, idx, types.type_index(builtins.type_value_ty)) }
-        return finish(ctx, idx, types.type_index(ctx.inferred_ty))
-    }
+    if kind == ast.comptime_block_kind() as u8 { return infer_comptime_block(ctx, graph, idx, expected) }
+    if kind == ast.comptime_call_kind() as u8 { return infer_comptime_builtin(ctx, graph, idx) }
     if kind == ast.let_stmt_kind() as u8 { return infer_let(ctx, graph, idx) }
     if kind == ast.return_stmt_kind() as u8 || kind == ast.expr_stmt_kind() as u8 || kind == ast.defer_stmt_kind() as u8 || kind == ast.while_expr_kind() as u8 || kind == ast.for_range_kind() as u8 || kind == ast.for_each_kind() as u8 {
         check_stmt(ctx, graph, idx)
@@ -1442,15 +1590,16 @@ fn infer_expr(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
 }
 
 fn check_fn(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
-    if check_context.is_checked(&ctx.*, idx) { return }
+    if check_context.is_checked(&ctx.*, idx) || comptime_eval.function_status(&ctx.*, idx) == 1 { return }
     let node = check_context.node_at(&graph.*, idx)
     if check_context.list0_value(node).len != 0 {
         { let _ = finish(ctx, idx, check_context.stored_type(&ctx.*, idx)) }
         return
     }
+    if !comptime_eval.mark_function(ctx, idx, 1) { ctx.failed = 1 }
     let previous = ctx.return_type
     let previous_in_function = ctx.in_function
-    ctx.return_type = if node.child0 != 0 { check_context.infer_type(ctx, &graph.*, node.child0).value } else { check_context.builtins_of(&ctx.*).void_ty }
+    ctx.return_type = if node.child0 != 0 { infer_type_checked(ctx, graph, node.child0).value } else { check_context.builtins_of(&ctx.*).void_ty }
     ctx.in_function = 1
     if node.child1 != 0 { check_stmt(ctx, graph, node.child1) }
     if ctx.memory_safety != 0 {
@@ -1461,6 +1610,30 @@ fn check_fn(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGrap
     ctx.return_type = previous
     ctx.in_function = previous_in_function
     { let _ = finish(ctx, idx, check_context.stored_type(&ctx.*, idx)) }
+    if !comptime_eval.mark_function(ctx, idx, 2) { ctx.failed = 1 }
+}
+
+fn check_global(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    if comptime_eval.global_status(&ctx.*, idx) != 0 { return }
+    if !comptime_eval.mark_global(ctx, idx, 1) {
+        ctx.failed = 1
+        return
+    }
+    let node = check_context.node_at(&graph.*, idx)
+    if node.child1 == 0 {
+        let name = check_context.name_of(&ctx.*, check_context.ref0_value(node))
+        { check_context.error_at(ctx, graph, idx, "MissingGlobalInitializer", "module-level binding '" + name + "' requires an initializer") }
+        { let _ = finish(ctx, idx, types.type_index(check_context.builtins_of(&ctx.*).void_ty)) }
+    } else {
+        { let _ = infer_let(ctx, graph, idx) }
+        let value = comptime_eval.evaluate(ctx, graph, node.child1, eval_check_fn, eval_check_global)
+        let ty = check_context.stored_type(&ctx.*, node.child1)
+        if !comptime_eval.remember(ctx, node.child1, ty, value) { ctx.failed = 1 }
+        if value.kind == 0 {
+            { check_context.error_at(ctx, graph, node.child1, "GlobalInitializer", "module-level initializer must be a comptime-foldable expression") }
+        }
+    }
+    if !comptime_eval.mark_global(ctx, idx, 2) { ctx.failed = 1 }
 }
 
 fn check_decl(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
@@ -1468,7 +1641,7 @@ fn check_decl(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
     if node.kind == ast.fn_decl_kind() as u8 {
         check_fn(ctx, graph, idx)
     } else if node.kind == ast.let_stmt_kind() as u8 {
-        { let _ = infer_let(ctx, graph, idx) }
+        check_global(ctx, graph, idx)
     } else if node.kind == ast.test_decl_kind() as u8 {
         let previous = ctx.return_type
         let previous_in_function = ctx.in_function
@@ -1491,6 +1664,7 @@ fn check_decl(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
 fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], mode: u8) -> bool {
     let generic_only = mode == 1
     let memory_only = mode == 2
+    let comptime_only = mode == 3
     mut pool = types.new()
     let builtins = { types.init_builtins(&mut pool) }
     let inferred = { types.add_simple(&mut pool, types.inferred_kind()) }
@@ -1500,6 +1674,7 @@ fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], m
     mut escaping = list.new[u32]()
     mut origins = list.new[ast.CloneOrigin]()
     mut generic_cache = generics.new_cache()
+    mut comptime_state = comptime_eval.new()
     mut index: usize = 0
     while index < graph.nodes_len {
         { let _ = list.append(&mut node_types, types.none_type()) }
@@ -1540,23 +1715,26 @@ fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], m
         .origins_capacity = origins.capacity,
         .builtins_data = unsafe { (&builtins) as usize },
         .generics_data = unsafe { (&generic_cache) as usize },
+        .comptime_data = unsafe { (&comptime_state) as usize },
         .active_instance = generics.no_instance_index(),
         .current_source_id = 0,
         .return_type = builtins.void_ty,
         .inferred_ty = inferred.value,
         .unsafe_depth = 0,
+        .comptime_block_depth = 0,
+        .in_comptime = 0,
         .in_function = 0,
-        .memory_safety = if memory_only { 1 as u8 } else { 0 as u8 },
+        .memory_safety = if memory_only || comptime_only { 1 as u8 } else { 0 as u8 },
         .failed = 0,
     }
-    if !check_context.append_text(out, if generic_only { "wfr-generics 1\nentry " } else if memory_only { "wfr-memory-safety 1\nentry " } else { "wfr-semantic-core 1\nentry " }) { return false }
+    if !check_context.append_text(out, if generic_only { "wfr-generics 1\nentry " } else if memory_only { "wfr-memory-safety 1\nentry " } else if comptime_only { "wfr-comptime 1\nentry " } else { "wfr-semantic-core 1\nentry " }) { return false }
     let entry = module_graph.display_path(&graph.*, module_graph.entry_path(&graph.*))
     let quoted = { ast.write_quoted(out, entry) }
     if match quoted { Ok(_) => false, Err(_) => true } { return false }
     if !check_context.append_byte(out, '\n') { return false }
     let initial = module_graph.diagnostics_of(&graph.*)
     if !diagnostics.has_errors(&initial) {
-        { check_context.predeclare(&mut ctx, &graph.*) }
+        { check_context.predeclare(&mut ctx, &graph.*, eval_array_size) }
         if mode == 0 {
             let abi_written = { check_calls.write_abi(&mut ctx, &graph.*, out) }
             if !abi_written { return false }
@@ -1569,6 +1747,13 @@ fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], m
             if module.node != 0 {
                 let module_node = check_context.node_at(&graph.*, module.node)
                 let declarations = check_context.list0_value(module_node)
+                mut global_index: usize = 0
+                while global_index < declarations.len {
+                    let decl = list.read_at[ast.NodeIdx](declarations.data, global_index)
+                    let declaration = check_context.node_at(&graph.*, decl.value)
+                    if declaration.kind == ast.let_stmt_kind() as u8 { check_global(&mut ctx, graph, decl.value) }
+                    global_index += 1 as usize
+                }
                 mut decl_index: usize = 0
                 while decl_index < declarations.len {
                     let decl = list.read_at[ast.NodeIdx](declarations.data, decl_index)
@@ -1576,7 +1761,7 @@ fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], m
                     decl_index += 1 as usize
                 }
             }
-            if memory_only && module.node != 0 {
+            if (memory_only || comptime_only) && module.node != 0 {
                 { definite_init.check_module(&mut ctx, graph, module.node) }
             }
             module_index += 1 as usize
@@ -1587,6 +1772,10 @@ fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], m
         let cache = check_context.cache_of(&ctx)
         let nodes = module_graph.nodes_of(&graph.*)
         if !generics.write_instance_set(&cache, &nodes, out) { return false }
+    }
+    if comptime_only {
+        if !comptime_eval.write_values(&ctx, &graph.*, out) { return false }
+        if !comptime_eval.write_branches(&ctx, &graph.*, out) { return false }
     }
     if !check_context.append_text(out, "diagnostics\n") { return false }
     if !module_graph.write_diagnostics(&graph.*, out) { return false }
@@ -1603,4 +1792,8 @@ fn write_generics(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8])
 
 fn write_memory_safety(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
     return write_report(graph, out, 2)
+}
+
+fn write_comptime(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
+    return write_report(graph, out, 3)
 }

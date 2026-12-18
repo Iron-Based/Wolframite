@@ -1,0 +1,10 @@
+fn runtime() -> i32 { return 1 }
+extern fn external() -> i32
+
+let missing: i32
+let runtime_global = print("runtime")
+let extern_global = external()
+let negative: [0 - 1]i32 = []
+let unknown: [runtime()]i32 = []
+
+fn main() -> i32 { return 0 }

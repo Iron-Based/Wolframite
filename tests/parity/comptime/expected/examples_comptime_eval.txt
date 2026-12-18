@@ -1,0 +1,22 @@
+wfr-comptime 1
+entry "comptime_eval.wfr"
+values
+value type=12638152016183539244 none
+value type=12638152016183539244 none
+value type=12638152016183539244 none
+value type=12638152016183539244 none
+value type=16283348398407043051 int 24
+value type=16283348398407043051 int 10
+value type=16283348398407043051 int 6
+value type=16283348398407043051 int 24
+value type=16283348398407043051 int 4
+value type=16319996603432684396 array [int 0, int 1, int 4, int 9]
+value type=598331171193127094 struct 5 [int 5, int 9]
+value type=12638152016183539244 bool true
+value type=16283348398407043051 int 3
+value type=16319996603432684396 array [int 0, int 1, int 4, int 9]
+value type=598331171193127094 struct 5 [int 5, int 9]
+value type=16319998802455940818 array [int 1, int 2, int 3, int 4, int 5, int 6]
+branches
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

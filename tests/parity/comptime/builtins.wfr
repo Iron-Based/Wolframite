@@ -1,0 +1,23 @@
+struct Sized { len: i32, value: i32 }
+
+let sized = comptime Sized{ .len = 4, .value = 9 }
+let byte_size = @sizeOf([4]i64)
+let alignment = @alignOf(i16)
+let has_len = @hasField(Sized, "len")
+let field_value = @field(sized, "len")
+let same_type = @typeOf(sized) == Sized
+let narrowed: u8 = 1000 as u8
+let scale: f64 = 3 as f64
+
+comptime {
+    @assert(byte_size == 32)
+    @assert(alignment == 2)
+    @assert(has_len && field_value == 4 && same_type)
+    @assert(narrowed == 232 as u8 && scale == 3.0)
+}
+
+fn main() -> i32 {
+    if sized.value != 9 { return 1 }
+    print("comptime builtins ok")
+    return 0
+}

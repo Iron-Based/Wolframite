@@ -1,0 +1,7 @@
+wfr-comptime 1
+entry "casts.wfr"
+values
+value type=16282427007662791458 int 8
+branches
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

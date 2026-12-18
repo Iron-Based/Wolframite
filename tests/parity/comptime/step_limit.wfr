@@ -1,0 +1,7 @@
+let invalid = comptime {
+    mut i: i32 = 0
+    while true { i += 1 }
+    i
+}
+
+fn main() -> i32 { return 0 }

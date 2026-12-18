@@ -1,0 +1,15 @@
+fn runtime_target() -> i32 {
+    let runtime = 1
+    return comptime {
+        runtime = 2
+        runtime
+    }
+}
+
+let compound_division = comptime {
+    mut value: i32 = 4
+    value /= 0
+    value
+}
+
+fn main() -> i32 { return 0 }

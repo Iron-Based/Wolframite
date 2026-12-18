@@ -1,0 +1,4 @@
+fn recurse(n: i32) -> i32 { return recurse(n + 1) }
+let invalid = comptime recurse(0)
+
+fn main() -> i32 { return 0 }

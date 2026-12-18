@@ -558,6 +558,37 @@ wildcards, missing enum variants, and guards that all fail are covered by
 `match_fallbacks.wfr`; their no-arm behavior is the existing source-located
 runtime panic, locked by the ordinary H1–H7 snapshots, not a semantic rejection.
 
+Comptime evaluation and branch selection are run from the repository root:
+
+```text
+zig build ore -- test compiler/wfr/comptime_parity.wfr
+```
+
+`compiler/wfr/comptime_parity.manifest` selects **152** inputs: all 130
+memory-safety inputs plus `examples/comptime_branches.wfr` and 21 focused
+comptime fixtures. Every `wfr-comptime 1` record matches the seed byte-for-byte
+on two independent graph loads and verifies ambient-region release. The seed
+producer is `zig build parity -- comptime <source> <output-file>`. Records contain
+canonical comptime values and their structural type hashes, selected `comptime
+if` branches, and the ordinary semantic diagnostic record. Values are ordered by
+source module, comptime-form rank, best-effort source location, and finally AST
+order for locationless nodes; internal node handles are not serialized.
+
+`comptime_eval.wfr` interprets scalar operations, short-circuiting and numeric
+casts; lexical blocks, assignment, loops and unlabeled control flow; arrays,
+strings and structs with value-copy semantics and zero-initialized omitted
+fields; direct ordinary and monomorphized calls in fresh frames; all six
+builtins; forward global initializers and dependency cycles; computed array
+sizes and match values; and `comptime if` selection. Evaluation shares the
+100,000-step budget and 256-call-depth limit with the seed. Only the selected
+branch is typechecked and visited by definite-initialization, move, borrow, and
+escape analysis. Cached values and lexical entries use flat scalar columns,
+which avoids nested-aggregate layout corruption and keeps all storage in the
+ambient region. Focused fixtures cover runtime values, invalid conditions,
+bounds and division failures, missing returns, static-initializer failures,
+builtin arity/type errors, assertions and generic constraints, labeled control,
+propagation, and both execution limits.
+
 ### 4.2 Explicit baseline divergences
 
 The following current behaviors are recorded, not hidden by the green harness:
@@ -795,3 +826,14 @@ R43–R46, R48, R51, and R64–R65 accept/reject behavior, diagnostic counts, an
 statement-level locations. Snapshot text uses LF on every host; the existing
 semantic-core snapshot directory has a scoped `.gitattributes` rule for the
 same determinism requirement.
+
+### 5.14 Comptime inputs
+
+`compiler/wfr/comptime_parity.manifest` maps 152 entries to seed-generated
+`wfr-comptime 1` records under `tests/parity/comptime/expected/`. It includes the
+complete memory-safety manifest, both ordinary comptime examples, and focused
+sources under `tests/parity/comptime/` for builtins, generic specialization,
+cross-module calls, scalar and aggregate values, every comptime diagnostic
+class, and execution limits. `cross_module_math.wfr` is import support rather
+than a separate entry. Snapshot text uses LF on every host, enforced by the
+scoped `.gitattributes` rule in the expected directory.

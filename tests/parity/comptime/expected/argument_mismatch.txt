@@ -1,0 +1,7 @@
+wfr-comptime 1
+entry "argument_mismatch.wfr"
+values
+branches
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic argument_mismatch.wfr:6:17

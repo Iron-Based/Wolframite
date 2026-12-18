@@ -13,6 +13,7 @@ const type_parity = @import("type_parity.zig");
 const semantic_core_parity = @import("semantic_core_parity.zig");
 const generics_parity = @import("generics_parity.zig");
 const memory_safety_parity = @import("memory_safety_parity.zig");
+const comptime_parity = @import("comptime_parity.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -174,6 +175,9 @@ fn runMain(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     if (args.len > 0 and std.mem.eql(u8, args[0], "memory-safety")) {
         return runMemorySafetyCommand(gpa, io, args[1..]);
     }
+    if (args.len > 0 and std.mem.eql(u8, args[0], "comptime")) {
+        return runComptimeCommand(gpa, io, args[1..]);
+    }
 
     var options: Options = .{ .target = hostTarget() };
     var i: usize = 0;
@@ -280,6 +284,15 @@ fn runMemorySafetyCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 
     const first = try memory_safety_parity.produce(gpa, io, args[0]);
     const second = try memory_safety_parity.produce(gpa, io, args[0]);
     try expectEqualBytes(first, second, error.MemorySafetyDumpNotDeterministic);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[1], .data = first });
+    return 0;
+}
+
+fn runComptimeCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
+    if (args.len != 2) return usageError(io, "comptime requires a source path and output file");
+    const first = try comptime_parity.produce(gpa, io, args[0]);
+    const second = try comptime_parity.produce(gpa, io, args[0]);
+    try expectEqualBytes(first, second, error.ComptimeDumpNotDeterministic);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[1], .data = first });
     return 0;
 }
@@ -1121,6 +1134,7 @@ fn printHelp(io: Io) void {
         \\  zig build parity -- semantic-core <source> <output-file>
         \\  zig build parity -- generics <source> <output-file>
         \\  zig build parity -- memory-safety <source> <output-file>
+        \\  zig build parity -- comptime <source> <output-file>
         \\  <compiler> snapshot <source> <output-dir> [--target <triple>] [--run|--no-run]
         \\                  [--stdin <path>] [--expect accept|reject]
         \\

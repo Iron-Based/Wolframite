@@ -1,0 +1,10 @@
+import cross_module_math as math
+
+let answer = comptime math.based(3)
+let values: [comptime math.triangular(2)]i32 = [10, 20, 30]
+
+comptime {
+    @assert(answer == 9 && values[2] == 30)
+}
+
+fn main() -> i32 { return 0 }

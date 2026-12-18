@@ -1,0 +1,9 @@
+wfr-comptime 1
+entry "main.wfr"
+values
+value type=16282365435011611642 int 232
+value type=586855568331759587 float 3
+value type=16283348398407043051 int 3
+branches
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

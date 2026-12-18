@@ -1,0 +1,11 @@
+wfr-comptime 1
+entry "cycles.wfr"
+values
+value type=12638152016183539244 none
+value type=12638152016183539244 none
+branches
+diagnostics
+rejected errors=3 warnings=0 notes=0 infos=0
+error semantic cycles.wfr:2:14
+error semantic cycles.wfr:2:14
+error semantic cycles.wfr:1:13

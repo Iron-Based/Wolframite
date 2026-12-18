@@ -1,0 +1,16 @@
+fn main() -> i32 {
+    comptime if 1 { return 0 } else { return 1 }
+}
+
+fn invalid_block() -> i32 {
+    return comptime {
+        if 1 { 2 } else { 3 }
+    }
+}
+
+fn invalid_while() -> i32 {
+    return comptime {
+        while 1 { }
+        0
+    }
+}

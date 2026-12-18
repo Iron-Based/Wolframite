@@ -1,0 +1,11 @@
+wfr-comptime 1
+entry "functions.wfr"
+values
+value type=12638152016183539244 none
+value type=16283348398407043051 int 120
+value type=16283348398407043051 int 15
+value type=16283348398407043051 int 12
+value type=12638152016183539244 bool true
+branches
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

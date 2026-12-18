@@ -28,6 +28,7 @@ import definite_init
 import move_check
 import borrow_check
 import escape_check
+import comptime_eval
 import lib::diagnostics
 import lib::fs
 import lib::intern

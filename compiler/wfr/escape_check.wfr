@@ -6,6 +6,7 @@ import ast
 import borrow_check
 import check_casts
 import check_context
+import comptime_eval
 import check_match
 import module_graph
 import types
@@ -698,6 +699,13 @@ fn check_expr(analyzer: &mut EscapeAnalyzer, ctx: &mut check_context.Checker, gr
     if idx == 0 { return }
     let node = check_context.node_at(&graph.*, idx)
     let kind = node.kind
+    if kind == ast.comptime_expr_kind() as u8 {
+        mut branch: u32 = 0
+        if comptime_eval.selected_branch(&ctx.*, &graph.*, idx, &mut branch) {
+            check_stmt(analyzer, ctx, graph, idx)
+            return
+        }
+    }
     if kind == ast.unary_operation_kind() as u8 || kind == ast.deref_kind() as u8 || kind == ast.paren_expr_kind() as u8 || kind == ast.move_expr_kind() as u8 || kind == ast.comptime_expr_kind() as u8 {
         check_expr(analyzer, ctx, graph, node.child0)
         let _ = local_origin(analyzer, &ctx.*, &graph.*, idx)
@@ -871,6 +879,16 @@ fn check_stmt(analyzer: &mut EscapeAnalyzer, ctx: &mut check_context.Checker, gr
     if idx == 0 { return }
     let node = check_context.node_at(&graph.*, idx)
     let kind = node.kind
+    if kind == ast.comptime_expr_kind() as u8 {
+        mut branch: u32 = 0
+        if comptime_eval.selected_branch(&ctx.*, &graph.*, idx, &mut branch) {
+            let wrapper = check_context.node_at(&graph.*, idx)
+            let condition = check_context.node_at(&graph.*, wrapper.child0)
+            check_expr(analyzer, ctx, graph, condition.child0)
+            if branch != 0 { check_stmt(analyzer, ctx, graph, branch) }
+            return
+        }
+    }
     if kind == ast.block_kind() as u8 {
         analyzer.depth += 1
         let statements = check_context.list0_value(node)

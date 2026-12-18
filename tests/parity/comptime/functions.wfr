@@ -1,0 +1,31 @@
+fn factorial(n: i32) -> i32 {
+    if n <= 1 { return 1 }
+    return n * factorial(n - 1)
+}
+
+fn sum_to[T](n: T) -> T {
+    if n == 0 { return 0 }
+    return n + sum_to(n - 1)
+}
+
+fn loop_total(limit: i32) -> i32 {
+    mut total: i32 = 0
+    mut index: i32 = 0
+    while true {
+        index += 1
+        if index == 3 { continue }
+        if index > limit { break }
+        total += index
+    }
+    return total
+}
+
+let recursive = comptime factorial(5)
+let generic = comptime sum_to(5)
+let looped = comptime loop_total(5)
+
+comptime {
+    @assert(recursive == 120 && generic == 15 && looped == 12)
+}
+
+fn main() -> i32 { return 0 }

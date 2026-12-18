@@ -1,0 +1,19 @@
+wfr-comptime 1
+entry "local_escape_errors.wfr"
+values
+branches
+diagnostics
+rejected errors=13 warnings=0 notes=0 infos=0
+error semantic local_escape_errors.wfr:5:13
+error semantic local_escape_errors.wfr:11:12
+error semantic local_escape_errors.wfr:15:13
+error semantic local_escape_errors.wfr:20:12
+error semantic local_escape_errors.wfr:26:12
+error semantic local_escape_errors.wfr:0:0
+error semantic local_escape_errors.wfr:35:17
+error semantic local_escape_errors.wfr:0:0
+error semantic local_escape_errors.wfr:48:16
+error semantic local_escape_errors.wfr:55:14
+error semantic local_escape_errors.wfr:62:12
+error semantic local_escape_errors.wfr:68:12
+error semantic local_escape_errors.wfr:0:0

@@ -1,0 +1,11 @@
+fn expression() -> i32 {
+    let runtime = 42
+    return comptime runtime
+}
+
+fn block() -> i32 {
+    let runtime = 42
+    return comptime { runtime }
+}
+
+fn main() -> i32 { return 0 }

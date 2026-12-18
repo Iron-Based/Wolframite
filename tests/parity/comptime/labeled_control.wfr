@@ -1,0 +1,18 @@
+let break_error = comptime {
+    mut first = true
+    outer: while first {
+        first = false
+        break outer
+    }
+    0
+}
+let continue_error = comptime {
+    mut first = true
+    outer: while first {
+        first = false
+        continue outer
+    }
+    0
+}
+
+fn main() -> i32 { return 0 }

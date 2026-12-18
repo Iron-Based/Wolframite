@@ -1,0 +1,7 @@
+wfr-comptime 1
+entry "link_description.wfr"
+values
+value type=598337768262896360 struct 15 [string "windows", string "hello.exe", string "_main", string "console", string "wfr_std.lib", string "hello.obj", bool false]
+branches
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

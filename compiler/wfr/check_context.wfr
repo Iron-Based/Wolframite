@@ -36,11 +36,14 @@ struct Checker {
     origins_capacity: usize,
     builtins_data: usize,
     generics_data: usize,
+    comptime_data: usize,
     active_instance: u32,
     current_source_id: u32,
     return_type: u32,
     inferred_ty: u32,
     unsafe_depth: u32,
+    comptime_block_depth: u32,
+    in_comptime: u8,
     in_function: u8,
     memory_safety: u8,
     failed: u8,
@@ -499,18 +502,22 @@ fn substitute_type(ctx: &mut Checker, ty: types.TypeIdx, args: list.List[types.T
     return types.type_index(result.value)
 }
 
-fn const_array_size(ctx: &Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u64) -> bool {
-    let node = node_at(graph, idx)
-    if node.kind == ast.int_literal_kind() as u8 {
-        if node.int_value < 0 { return false }
-        out.* = node.int_value as u64
-        return true
-    }
-    if node.kind == ast.paren_expr_kind() as u8 { return const_array_size(ctx, graph, node.child0, out) }
-    return false
+fn array_size_unavailable(_ctx: &mut Checker, _graph: &module_graph.ModuleGraph, _idx: u32, _out: &mut u64) -> u8 {
+    return 1
 }
 
-fn infer_type(ctx: &mut Checker, graph: &module_graph.ModuleGraph, idx: u32) -> types.TypeIdx {
+fn const_array_size(ctx: &mut Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u64, eval_size: fn(&mut Checker, &module_graph.ModuleGraph, u32, &mut u64) -> u8) -> u8 {
+    let node = node_at(graph, idx)
+    if node.kind == ast.int_literal_kind() as u8 {
+        if node.int_value < 0 { return 2 }
+        out.* = node.int_value as u64
+        return 0
+    }
+    if node.kind == ast.paren_expr_kind() as u8 { return const_array_size(ctx, graph, node.child0, out, eval_size) }
+    return eval_size(ctx, graph, idx, out)
+}
+
+fn infer_type_eval(ctx: &mut Checker, graph: &module_graph.ModuleGraph, idx: u32, eval_size: fn(&mut Checker, &module_graph.ModuleGraph, u32, &mut u64) -> u8) -> types.TypeIdx {
     if idx == 0 { return types.type_index(ctx.inferred_ty) }
     let cached = stored_type(&ctx.*, idx)
     if cached.value != 0 { return cached }
@@ -525,17 +532,22 @@ fn infer_type(ctx: &mut Checker, graph: &module_graph.ModuleGraph, idx: u32) -> 
         }
     } else if node.kind == ast.unary_operation_kind() as u8 {
         if node.op == ast.ref_op() as u8 || node.op == ast.mut_ref_op() as u8 {
-            let elem = infer_type(ctx, graph, node.child0)
+            let elem = infer_type_eval(ctx, graph, node.child0, eval_size)
             result = add_pointer(ctx, elem, node.op == ast.mut_ref_op() as u8)
         }
     } else if node.kind == ast.array_type_kind() as u8 {
-        let elem = infer_type(ctx, graph, node.child1)
+        let elem = infer_type_eval(ctx, graph, node.child1, eval_size)
         if node.child0 == 0 {
             result = add_slice(ctx, elem)
         } else {
             mut size: u64 = 0
-            let has_size = const_array_size(&ctx.*, graph, node.child0, &mut size)
-            result = add_array(ctx, elem, size, has_size)
+            let status = const_array_size(ctx, graph, node.child0, &mut size, eval_size)
+            if status == 1 {
+                { error_at(ctx, unsafe { (graph as usize) as &mut module_graph.ModuleGraph }, idx, "ArrayLengthType", "array length must be a comptime integer") }
+            } else if status == 2 {
+                { error_at(ctx, unsafe { (graph as usize) as &mut module_graph.ModuleGraph }, idx, "ArrayLengthNegative", "array length must be non-negative") }
+            }
+            result = add_array(ctx, elem, size, true)
         }
     } else if node.kind == ast.generic_app_kind() as u8 {
         result = apply_type(ctx, graph, node.child0, list0_value(node))
@@ -549,15 +561,19 @@ fn infer_type(ctx: &mut Checker, graph: &module_graph.ModuleGraph, idx: u32) -> 
         mut index: usize = 0
         while index < param_nodes.len {
             let param_node = list.read_at[ast.NodeIdx](param_nodes.data, index)
-            let param = infer_type(ctx, graph, param_node.value)
+            let param = infer_type_eval(ctx, graph, param_node.value, eval_size)
             { let _ = list.append(&mut params, param) }
             index += 1 as usize
         }
-        let return_type = infer_type(ctx, graph, node.child0)
+        let return_type = infer_type_eval(ctx, graph, node.child0, eval_size)
         result = add_function(ctx, params, return_type)
     }
     { set_type(ctx, idx, result) }
     return types.type_index(result.value)
+}
+
+fn infer_type(ctx: &mut Checker, graph: &module_graph.ModuleGraph, idx: u32) -> types.TypeIdx {
+    return infer_type_eval(ctx, graph, idx, array_size_unavailable)
 }
 
 fn enum_for_variant(graph: &module_graph.ModuleGraph, variant: u32) -> u32 {
@@ -579,7 +595,7 @@ fn enum_for_variant(graph: &module_graph.ModuleGraph, variant: u32) -> u32 {
     return 0
 }
 
-fn predeclare(ctx: &mut Checker, graph: &module_graph.ModuleGraph) {
+fn predeclare(ctx: &mut Checker, graph: &module_graph.ModuleGraph, eval_size: fn(&mut Checker, &module_graph.ModuleGraph, u32, &mut u64) -> u8) {
     let nodes = module_graph.nodes_of(&graph.*)
     mut raw: usize = 1
     while raw < nodes.len {
@@ -614,24 +630,21 @@ fn predeclare(ctx: &mut Checker, graph: &module_graph.ModuleGraph) {
             while index < param_nodes.len {
                 let param_node = list.read_at[ast.NodeIdx](param_nodes.data, index)
                 let param = node_at(graph, param_node.value)
-                let param_type = infer_type(ctx, graph, param.child0)
+                let param_type = infer_type_eval(ctx, graph, param.child0, eval_size)
                 { set_type(ctx, param_node.value, param_type) }
                 let appended = { list.append(&mut params, param_type) }
                 if match appended { Ok(_) => false, Err(_) => true } { ctx.failed = 1 }
                 index += 1 as usize
             }
-            let return_type = if node.child0 != 0 { infer_type(ctx, graph, node.child0) } else { types.type_index(builtins_of(&ctx.*).void_ty) }
+            let return_type = if node.child0 != 0 { infer_type_eval(ctx, graph, node.child0, eval_size) } else { types.type_index(builtins_of(&ctx.*).void_ty) }
             let signature = add_function(ctx, params, return_type)
             { set_type(ctx, idx, signature) }
         } else if node.kind == ast.param_kind() as u8 {
-            let param_type = infer_type(ctx, graph, node.child0)
+            let param_type = infer_type_eval(ctx, graph, node.child0, eval_size)
             { set_type(ctx, idx, param_type) }
         } else if node.kind == ast.field_kind() as u8 {
             let field_type = infer_type_repr(ctx, graph, node.child0, node.type_repr)
             { set_type(ctx, idx, field_type) }
-        } else if node.kind == ast.let_stmt_kind() as u8 && node.child0 != 0 {
-            let declared = infer_type(ctx, graph, node.child0)
-            { set_type(ctx, idx, declared) }
         }
         raw += 1 as usize
     }
@@ -652,7 +665,7 @@ fn predeclare(ctx: &mut Checker, graph: &module_graph.ModuleGraph) {
                     mut index: usize = 0
                     while index < fields.len {
                         let field = list.read_at[ast.NodeIdx](fields.data, index)
-                        let field_type = infer_type(ctx, graph, field.value)
+                        let field_type = infer_type_eval(ctx, graph, field.value, eval_size)
                         let appended = { list.append(&mut params, field_type) }
                         if match appended { Ok(_) => false, Err(_) => true } { ctx.failed = 1 }
                         index += 1 as usize

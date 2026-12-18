@@ -1,0 +1,8 @@
+wfr-comptime 1
+entry "unknown_condition.wfr"
+values
+branches
+branch else
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic unknown_condition.wfr:3:17

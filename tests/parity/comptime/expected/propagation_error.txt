@@ -1,0 +1,8 @@
+wfr-comptime 1
+entry "propagation_error.wfr"
+values
+value type=12638152016183539244 none
+branches
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic propagation_error.wfr:3:21

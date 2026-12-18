@@ -1,0 +1,7 @@
+comptime {
+    @assert(false, "answer must be zero")
+    @assert(1)
+    @assert()
+}
+
+fn main() -> i32 { return 0 }

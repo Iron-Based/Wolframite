@@ -1,0 +1,7 @@
+wfr-comptime 1
+entry "missing_module_member.wfr"
+values
+branches
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic missing_module_member.wfr:3:17

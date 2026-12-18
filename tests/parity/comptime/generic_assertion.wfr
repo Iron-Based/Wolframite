@@ -1,0 +1,13 @@
+struct Plain { value: i32 }
+
+fn require_len[T](value: T) -> i32 {
+    comptime {
+        @assert(@hasField(T, "len"), "len is required")
+    }
+    return 0
+}
+
+fn main() -> i32 {
+    let plain = Plain{ .value = 1 }
+    return require_len(plain)
+}

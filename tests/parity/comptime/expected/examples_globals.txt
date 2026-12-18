@@ -1,0 +1,10 @@
+wfr-comptime 1
+entry "globals.wfr"
+values
+value type=16283348398407043051 int 7
+value type=16319995503921056185 array [int 3, int 5, int 8]
+value type=16283348398407043051 int 0
+value type=1562469458259774366 string "globals ok"
+branches
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

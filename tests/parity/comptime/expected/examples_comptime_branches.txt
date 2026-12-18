@@ -1,0 +1,9 @@
+wfr-comptime 1
+entry "comptime_branches.wfr"
+values
+value type=12638155314718423877 bool true
+branches
+branch then
+branch then
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

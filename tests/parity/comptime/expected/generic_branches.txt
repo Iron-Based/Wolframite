@@ -1,0 +1,8 @@
+wfr-comptime 1
+entry "generic_branches.wfr"
+values
+branches
+branch then
+branch else
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -4,6 +4,7 @@
 
 import ast
 import check_context
+import comptime_eval
 import module_graph
 import types
 import lib::list
@@ -600,6 +601,13 @@ fn check_expr(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, grap
     if analyzer.reachable == 0 || idx == 0 { return }
     let node = check_context.node_at(&graph.*, idx)
     let kind = node.kind
+    if kind == ast.comptime_expr_kind() as u8 {
+        mut branch: u32 = 0
+        if comptime_eval.selected_branch(&ctx.*, &graph.*, idx, &mut branch) {
+            check_stmt(analyzer, ctx, graph, idx)
+            return
+        }
+    }
     if kind == ast.identifier_kind() as u8 {
         let place = place_for(analyzer, &ctx.*, &graph.*, idx)
         if place != 0 { let _ = read_place(analyzer, ctx, graph, idx, place) }
@@ -982,6 +990,16 @@ fn check_stmt(analyzer: &mut MoveAnalyzer, ctx: &mut check_context.Checker, grap
     if analyzer.reachable == 0 || idx == 0 { return }
     let node = check_context.node_at(&graph.*, idx)
     let kind = node.kind
+    if kind == ast.comptime_expr_kind() as u8 {
+        mut branch: u32 = 0
+        if comptime_eval.selected_branch(&ctx.*, &graph.*, idx, &mut branch) {
+            let wrapper = check_context.node_at(&graph.*, idx)
+            let condition = check_context.node_at(&graph.*, wrapper.child0)
+            check_expr(analyzer, ctx, graph, condition.child0)
+            if branch != 0 { check_stmt(analyzer, ctx, graph, branch) }
+            return
+        }
+    }
     if kind == ast.block_kind() as u8 {
         { push_scope(analyzer) }
         let statements = check_context.list0_value(node)

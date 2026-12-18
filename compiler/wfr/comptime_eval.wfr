@@ -1,0 +1,1791 @@
+// Comptime values, interpreter state, and deterministic parity serialization.
+// All persistent storage belongs to the caller's ambient region.
+
+import ast
+import check_context
+import check_casts
+import generics
+import module_graph
+import types
+import lib::list
+import lib::mem
+import lib::string_builder
+
+extern fn wfr_std_f64toa(bits: u64) -> String
+
+let no_instance: u32 = 4294967295
+
+struct Value {
+    kind: u8,
+    bool_value: u8,
+    int_value: i64,
+    float_value: f64,
+    type_value: u32,
+    decl: u32,
+    data: usize,
+    len: usize,
+}
+
+struct ValueBinding {
+    node: u32,
+    ty: u32,
+    kind: u8,
+    bool_value: u8,
+    int_value: i64,
+    float_value: f64,
+    type_value: u32,
+    decl: u32,
+    data: usize,
+    len: usize,
+}
+
+struct BranchMark {
+    node: u32,
+    taken: u8,
+}
+
+struct CheckState {
+    decl: u32,
+    state: u8,
+}
+
+struct InstanceSite {
+    callee: u32,
+    instance: u32,
+}
+
+struct EnvBinding {
+    owner: u32,
+    kind: u8,
+    bool_value: u8,
+    int_value: i64,
+    float_value: f64,
+    type_value: u32,
+    decl: u32,
+    data: usize,
+    len: usize,
+}
+
+struct State {
+    values_data: usize,
+    values_len: usize,
+    values_capacity: usize,
+    branches_data: usize,
+    branches_len: usize,
+    branches_capacity: usize,
+    globals_data: usize,
+    globals_len: usize,
+    globals_capacity: usize,
+    functions_data: usize,
+    functions_len: usize,
+    functions_capacity: usize,
+    instances_data: usize,
+    instances_len: usize,
+    instances_capacity: usize,
+    env_data: usize,
+    env_len: usize,
+    env_capacity: usize,
+    eval_depth: u32,
+    fn_depth: u32,
+    steps: u32,
+    env_active: u8,
+    limit_reported: u8,
+    constraint_failed: u8,
+}
+
+fn new() -> State {
+    return State{
+        .values_data = 0, .values_len = 0, .values_capacity = 0,
+        .branches_data = 0, .branches_len = 0, .branches_capacity = 0,
+        .globals_data = 0, .globals_len = 0, .globals_capacity = 0,
+        .functions_data = 0, .functions_len = 0, .functions_capacity = 0,
+        .instances_data = 0, .instances_len = 0, .instances_capacity = 0,
+        .env_data = 0, .env_len = 0, .env_capacity = 0,
+        .eval_depth = 0,
+        .fn_depth = 0,
+        .steps = 0,
+        .env_active = 0,
+        .limit_reported = 0,
+        .constraint_failed = 0,
+    }
+}
+
+fn none_value() -> Value {
+    return Value{ .kind = 0, .bool_value = 0, .int_value = 0, .float_value = 0.0, .type_value = 0, .decl = 0, .data = 0, .len = 0 }
+}
+
+fn bool_value(item: bool) -> Value {
+    mut result = none_value()
+    result.kind = 1
+    result.bool_value = if item { 1 as u8 } else { 0 as u8 }
+    return result
+}
+
+fn int_value(item: i64) -> Value {
+    mut result = none_value()
+    result.kind = 2
+    result.int_value = item
+    return result
+}
+
+fn float_value(item: f64) -> Value {
+    mut result = none_value()
+    result.kind = 3
+    result.float_value = item
+    return result
+}
+
+fn raw_string(value: String) -> Value {
+    mut result = none_value()
+    result.kind = 4
+    result.len = value.len as usize
+    if value.len != 0 {
+        let descriptor = unsafe { (&value) as usize }
+        result.data = unsafe { (descriptor as &u64).* } as usize
+    }
+    return result
+}
+
+fn array_value(items: list.List[Value]) -> Value {
+    mut result = none_value()
+    result.kind = 5
+    result.data = items.data
+    result.len = items.len
+    return result
+}
+
+fn struct_value(decl: u32, items: list.List[Value]) -> Value {
+    mut result = array_value(items)
+    result.kind = 6
+    result.decl = decl
+    return result
+}
+
+fn type_value(item: types.TypeIdx) -> Value {
+    mut result = none_value()
+    result.kind = 7
+    result.type_value = item.value
+    return result
+}
+
+fn string_of(value: Value) -> String {
+    return mem.raw_slice[u8](value.data, value.len)
+}
+
+fn make_binding(node: u32, ty: types.TypeIdx, value: Value) -> ValueBinding {
+    return ValueBinding{
+        .node = node, .ty = ty.value, .kind = value.kind, .bool_value = value.bool_value,
+        .int_value = value.int_value, .float_value = value.float_value,
+        .type_value = value.type_value, .decl = value.decl, .data = value.data, .len = value.len,
+    }
+}
+
+fn empty_value_binding() -> ValueBinding {
+    return make_binding(0, types.none_type(), none_value())
+}
+
+fn binding_value(item: ValueBinding) -> Value {
+    return Value{
+        .kind = item.kind, .bool_value = item.bool_value, .int_value = item.int_value,
+        .float_value = item.float_value, .type_value = item.type_value,
+        .decl = item.decl, .data = item.data, .len = item.len,
+    }
+}
+
+fn make_env(owner: u32, value: Value) -> EnvBinding {
+    return EnvBinding{
+        .owner = owner, .kind = value.kind, .bool_value = value.bool_value,
+        .int_value = value.int_value, .float_value = value.float_value,
+        .type_value = value.type_value, .decl = value.decl, .data = value.data, .len = value.len,
+    }
+}
+
+fn env_value(item: EnvBinding) -> Value {
+    return Value{
+        .kind = item.kind, .bool_value = item.bool_value, .int_value = item.int_value,
+        .float_value = item.float_value, .type_value = item.type_value,
+        .decl = item.decl, .data = item.data, .len = item.len,
+    }
+}
+
+fn values_of(state: &State) -> list.List[ValueBinding] {
+    return list.List[ValueBinding]{ .data = state.values_data, .len = state.values_len, .capacity = state.values_capacity }
+}
+
+fn cached(ctx: &check_context.Checker, node: u32, out: &mut ValueBinding) -> bool {
+    if ctx.comptime_data == 0 { return false }
+    let state = unsafe { ctx.comptime_data as &State }
+    let values = values_of(state)
+    mut index: usize = 0
+    while index < values.len {
+        let item = list.read_at[ValueBinding](values.data, index)
+        if item.node == node {
+            out.* = item
+            return true
+        }
+        index += 1 as usize
+    }
+    return false
+}
+
+fn remember(ctx: &mut check_context.Checker, node: u32, ty: types.TypeIdx, value: Value) -> bool {
+    if ctx.comptime_data == 0 { return false }
+    let state = unsafe { ctx.comptime_data as &mut State }
+    mut values = list.List[ValueBinding]{ .data = state.values_data, .len = state.values_len, .capacity = state.values_capacity }
+    mut index: usize = 0
+    while index < values.len {
+        if list.read_at[ValueBinding](values.data, index).node == node {
+            list.write_at[ValueBinding](values.data, index, make_binding(node, ty, value))
+            return true
+        }
+        index += 1 as usize
+    }
+    let appended = { list.append(&mut values, make_binding(node, ty, value)) }
+    state.values_data = values.data
+    state.values_len = values.len
+    state.values_capacity = values.capacity
+    return match appended { Ok(_) => true, Err(_) => false }
+}
+
+fn record_branch(ctx: &mut check_context.Checker, node: u32, taken: bool) -> bool {
+    if ctx.comptime_data == 0 { return false }
+    let state = unsafe { ctx.comptime_data as &mut State }
+    mut items = list.List[BranchMark]{ .data = state.branches_data, .len = state.branches_len, .capacity = state.branches_capacity }
+    let mark = BranchMark{ .node = node, .taken = if taken { 1 as u8 } else { 0 as u8 } }
+    mut index: usize = 0
+    while index < items.len {
+        if list.read_at[BranchMark](items.data, index).node == node {
+            list.write_at[BranchMark](items.data, index, mark)
+            return true
+        }
+        index += 1 as usize
+    }
+    let appended = { list.append(&mut items, mark) }
+    state.branches_data = items.data
+    state.branches_len = items.len
+    state.branches_capacity = items.capacity
+    return match appended { Ok(_) => true, Err(_) => false }
+}
+
+fn branch_taken(ctx: &check_context.Checker, node: u32, out: &mut bool) -> bool {
+    if ctx.comptime_data == 0 { return false }
+    let state = unsafe { ctx.comptime_data as &State }
+    mut index: usize = 0
+    while index < state.branches_len {
+        let item = list.read_at[BranchMark](state.branches_data, index)
+        if item.node == node {
+            out.* = item.taken != 0
+            return true
+        }
+        index += 1 as usize
+    }
+    return false
+}
+
+fn selected_branch(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, wrapper: u32, out: &mut u32) -> bool {
+    let node = check_context.node_at(graph, wrapper)
+    if node.kind != ast.comptime_expr_kind() as u8 { return false }
+    let condition = check_context.node_at(graph, node.child0)
+    if condition.kind != ast.if_expr_kind() as u8 { return false }
+    mut taken = false
+    if !branch_taken(ctx, node.child0, &mut taken) { return false }
+    out.* = if taken { condition.child1 } else { condition.child2 }
+    return true
+}
+
+fn check_status(items_data: usize, items_len: usize, decl: u32) -> u8 {
+    mut index: usize = 0
+    while index < items_len {
+        let item = list.read_at[CheckState](items_data, index)
+        if item.decl == decl { return item.state }
+        index += 1 as usize
+    }
+    return 0
+}
+
+fn mark_status(ctx: &mut check_context.Checker, decl: u32, status: u8, function: bool) -> bool {
+    if ctx.comptime_data == 0 { return false }
+    let state = unsafe { ctx.comptime_data as &mut State }
+    mut items = if function {
+        list.List[CheckState]{ .data = state.functions_data, .len = state.functions_len, .capacity = state.functions_capacity }
+    } else {
+        list.List[CheckState]{ .data = state.globals_data, .len = state.globals_len, .capacity = state.globals_capacity }
+    }
+    mut index: usize = 0
+    while index < items.len {
+        if list.read_at[CheckState](items.data, index).decl == decl {
+            list.write_at[CheckState](items.data, index, CheckState{ .decl = decl, .state = status })
+            return true
+        }
+        index += 1 as usize
+    }
+    let appended = { list.append(&mut items, CheckState{ .decl = decl, .state = status }) }
+    if function {
+        state.functions_data = items.data
+        state.functions_len = items.len
+        state.functions_capacity = items.capacity
+    } else {
+        state.globals_data = items.data
+        state.globals_len = items.len
+        state.globals_capacity = items.capacity
+    }
+    return match appended { Ok(_) => true, Err(_) => false }
+}
+
+fn global_status(ctx: &check_context.Checker, decl: u32) -> u8 {
+    if ctx.comptime_data == 0 { return 0 }
+    let state = unsafe { ctx.comptime_data as &State }
+    return check_status(state.globals_data, state.globals_len, decl)
+}
+
+fn function_status(ctx: &check_context.Checker, decl: u32) -> u8 {
+    if ctx.comptime_data == 0 { return 0 }
+    let state = unsafe { ctx.comptime_data as &State }
+    return check_status(state.functions_data, state.functions_len, decl)
+}
+
+fn mark_global(ctx: &mut check_context.Checker, decl: u32, status: u8) -> bool {
+    return mark_status(ctx, decl, status, false)
+}
+
+fn mark_function(ctx: &mut check_context.Checker, decl: u32, status: u8) -> bool {
+    return mark_status(ctx, decl, status, true)
+}
+
+fn record_instance(ctx: &mut check_context.Checker, callee: u32, instance: u32) -> bool {
+    if ctx.comptime_data == 0 { return false }
+    let state = unsafe { ctx.comptime_data as &mut State }
+    mut items = list.List[InstanceSite]{ .data = state.instances_data, .len = state.instances_len, .capacity = state.instances_capacity }
+    mut index: usize = 0
+    while index < items.len {
+        if list.read_at[InstanceSite](items.data, index).callee == callee {
+            list.write_at[InstanceSite](items.data, index, InstanceSite{ .callee = callee, .instance = instance })
+            return true
+        }
+        index += 1 as usize
+    }
+    let appended = { list.append(&mut items, InstanceSite{ .callee = callee, .instance = instance }) }
+    state.instances_data = items.data
+    state.instances_len = items.len
+    state.instances_capacity = items.capacity
+    return match appended { Ok(_) => true, Err(_) => false }
+}
+
+fn instance_for_callee(ctx: &check_context.Checker, callee: u32) -> u32 {
+    if ctx.comptime_data == 0 { return no_instance }
+    let state = unsafe { ctx.comptime_data as &State }
+    mut index: usize = 0
+    while index < state.instances_len {
+        let item = list.read_at[InstanceSite](state.instances_data, index)
+        if item.callee == callee { return item.instance }
+        index += 1 as usize
+    }
+    return no_instance
+}
+
+fn set_constraint_failed(ctx: &mut check_context.Checker) {
+    if ctx.comptime_data == 0 { return }
+    let state = unsafe { ctx.comptime_data as &mut State }
+    state.constraint_failed = 1
+}
+
+fn clear_constraint_failed(ctx: &mut check_context.Checker) {
+    if ctx.comptime_data == 0 { return }
+    let state = unsafe { ctx.comptime_data as &mut State }
+    state.constraint_failed = 0
+}
+
+fn has_constraint_failed(ctx: &check_context.Checker) -> bool {
+    if ctx.comptime_data == 0 { return false }
+    let state = unsafe { ctx.comptime_data as &State }
+    return state.constraint_failed != 0
+}
+
+fn clone_value(value: Value) -> Value {
+    if value.kind != 5 && value.kind != 6 { return value }
+    mut copied = list.new[Value]()
+    mut index: usize = 0
+    while index < value.len {
+        let item = list.read_at[Value](value.data, index)
+        let child = clone_value(item)
+        { let _ = list.append(&mut copied, child) }
+        index += 1 as usize
+    }
+    if value.kind == 5 { return array_value(copied) }
+    return struct_value(value.decl, copied)
+}
+
+fn string_content(ctx: &check_context.Checker, reference: ast.StringRef) -> String {
+    let raw = check_context.name_of(ctx, reference)
+    let end = raw.len as usize - 1 as usize
+    if raw.len >= 2 && raw[0] == '"' && raw[end] == '"' {
+        return raw[1..end]
+    }
+    return raw
+}
+
+fn char_code(ctx: &check_context.Checker, reference: ast.StringRef) -> i64 {
+    let raw = check_context.name_of(ctx, reference)
+    if raw.len < 2 { return 0 }
+    let end = raw.len as usize - 1 as usize
+    let body = raw[1..end]
+    if body.len == 0 { return 0 }
+    if body[0] != '\\' { return body[0] as i64 }
+    if body.len < 2 { return 0 }
+    if body[1] == 'n' { return '\n' as i64 }
+    if body[1] == 'r' { return '\r' as i64 }
+    if body[1] == 't' { return '\t' as i64 }
+    if body[1] == '0' { return 0 }
+    if body[1] == '\\' { return '\\' as i64 }
+    if body[1] == '"' { return '"' as i64 }
+    if body[1] == '\'' { return '\'' as i64 }
+    return body[1] as i64
+}
+
+fn compare_bytes(left: String, right: String) -> i32 {
+    let common = if left.len < right.len { left.len as usize } else { right.len as usize }
+    mut index: usize = 0
+    while index < common {
+        if left[index] < right[index] { return -1 }
+        if left[index] > right[index] { return 1 }
+        index += 1 as usize
+    }
+    if left.len < right.len { return -1 }
+    if left.len > right.len { return 1 }
+    return 0
+}
+
+fn shift_left_value(value: i64, count: i64) -> i64 {
+    mut result = value
+    mut remaining = count & 63
+    while remaining > 0 {
+        result = result * 2
+        remaining -= 1
+    }
+    return result
+}
+
+fn shift_right_value(value: i64, count: i64) -> i64 {
+    mut result = value
+    mut remaining = count & 63
+    while remaining > 0 {
+        let odd = result % 2 != 0
+        let negative = result < 0
+        result = result / 2
+        if negative && odd { result -= 1 }
+        remaining -= 1
+    }
+    return result
+}
+
+fn int_operation(op: u8, left: i64, right: i64) -> Value {
+    if op == 0 { return int_value(left + right) }
+    if op == 1 { return int_value(left - right) }
+    if op == 2 { return int_value(left * right) }
+    if op == 3 { return if right == 0 { none_value() } else { int_value(left / right) } }
+    if op == 4 { return if right == 0 { none_value() } else { int_value(left % right) } }
+    if op == 5 { return int_value(left & right) }
+    if op == 6 { return int_value(left | right) }
+    if op == 7 { return int_value(left ^ right) }
+    if op == 8 { return int_value(shift_left_value(left, right)) }
+    if op == 9 { return int_value(shift_right_value(left, right)) }
+    if op == 10 { return bool_value(left == right) }
+    if op == 11 { return bool_value(left != right) }
+    if op == 12 { return bool_value(left < right) }
+    if op == 13 { return bool_value(left > right) }
+    if op == 14 { return bool_value(left <= right) }
+    if op == 15 { return bool_value(left >= right) }
+    if op == 16 { return bool_value(left != 0 && right != 0) }
+    if op == 17 { return bool_value(left != 0 || right != 0) }
+    return none_value()
+}
+
+fn float_operation(op: u8, left: f64, right: f64) -> Value {
+    if op == 0 { return float_value(left + right) }
+    if op == 1 { return float_value(left - right) }
+    if op == 2 { return float_value(left * right) }
+    if op == 3 { return float_value(left / right) }
+    if op == 10 { return bool_value(left == right) }
+    if op == 11 { return bool_value(left != right) }
+    if op == 12 { return bool_value(left < right) }
+    if op == 13 { return bool_value(left > right) }
+    if op == 14 { return bool_value(left <= right) }
+    if op == 15 { return bool_value(left >= right) }
+    return none_value()
+}
+
+fn canonical_decl(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u32) -> bool {
+    mut bound = check_context.empty_binding()
+    if !check_context.binding_at(ctx, graph, idx, &mut bound) || bound.decl_node == 0 { return false }
+    out.* = check_context.active_clone(ctx, bound.decl_node)
+    return true
+}
+
+fn env_lookup(ctx: &check_context.Checker, decl: u32, out: &mut Value) -> bool {
+    let state = unsafe { ctx.comptime_data as &State }
+    mut index = state.env_len
+    while index > 0 {
+        index -= 1 as usize
+        let item = list.read_at[EnvBinding](state.env_data, index)
+        if item.owner == decl {
+            out.* = env_value(item)
+            return true
+        }
+    }
+    return false
+}
+
+fn env_bind(ctx: &mut check_context.Checker, decl: u32, value: Value) -> bool {
+    let state = unsafe { ctx.comptime_data as &mut State }
+    mut items = list.List[EnvBinding]{ .data = state.env_data, .len = state.env_len, .capacity = state.env_capacity }
+    let appended = { list.append(&mut items, make_env(decl, value)) }
+    state.env_data = items.data
+    state.env_len = items.len
+    state.env_capacity = items.capacity
+    return match appended { Ok(_) => true, Err(_) => false }
+}
+
+fn env_write(ctx: &mut check_context.Checker, decl: u32, value: Value) -> bool {
+    let state = unsafe { ctx.comptime_data as &mut State }
+    mut index = state.env_len
+    while index > 0 {
+        index -= 1 as usize
+        if list.read_at[EnvBinding](state.env_data, index).owner == decl {
+            list.write_at[EnvBinding](state.env_data, index, make_env(decl, value))
+            return true
+        }
+    }
+    return false
+}
+
+fn evaluate_identifier(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    idx: u32,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> Value {
+    mut decl: u32 = 0
+    if !canonical_decl(&ctx.*, &graph.*, idx, &mut decl) { return none_value() }
+    mut local = none_value()
+    if env_lookup(&ctx.*, decl, &mut local) { return clone_value(local) }
+    mut bound = check_context.empty_binding()
+    if !check_context.binding_at(&ctx.*, &graph.*, idx, &mut bound) || bound.kind != 2 { return none_value() }
+    let status = global_status(&ctx.*, bound.decl_node)
+    if status == 1 {
+        let name = check_context.name_of(&ctx.*, check_context.ref0_value(check_context.node_at(&graph.*, idx)))
+        { check_context.error_at(ctx, graph, idx, "ComptimeGlobalCycle", "cyclic comptime evaluation of global '" + name + "'") }
+        return none_value()
+    }
+    if status == 0 { check_global(ctx, graph, bound.decl_node) }
+    let declaration = check_context.node_at(&graph.*, bound.decl_node)
+    if declaration.kind != ast.let_stmt_kind() as u8 || declaration.child1 == 0 { return none_value() }
+    mut binding = empty_value_binding()
+    if !cached(&ctx.*, declaration.child1, &mut binding) { return none_value() }
+    return clone_value(binding_value(binding))
+}
+
+fn eval_statement(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    idx: u32,
+    value: &mut Value,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> u8 {
+    if has_constraint_failed(&ctx.*) { return 0 }
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.block_kind() as u8 { return eval_block(ctx, graph, idx, value, check_fn, check_global) }
+    if node.kind == ast.comptime_block_kind() as u8 { return eval_block(ctx, graph, node.child0, value, check_fn, check_global) }
+    if node.kind == ast.let_stmt_kind() as u8 {
+        mut initial = none_value()
+        if node.child1 != 0 { initial = evaluate(ctx, graph, node.child1, check_fn, check_global) }
+        if !env_bind(ctx, idx, initial) { ctx.failed = 1 }
+        value.* = none_value()
+        return 0
+    }
+    if node.kind == ast.return_stmt_kind() as u8 {
+        value.* = if node.child0 != 0 { evaluate(ctx, graph, node.child0, check_fn, check_global) } else { none_value() }
+        return 3
+    }
+    if node.kind == ast.expr_stmt_kind() as u8 {
+        value.* = evaluate(ctx, graph, node.child0, check_fn, check_global)
+        return 0
+    }
+    if node.kind == ast.if_expr_kind() as u8 {
+        let condition = evaluate(ctx, graph, node.child0, check_fn, check_global)
+        if condition.kind != 1 {
+            { check_context.error_at(ctx, graph, node.child0, "ComptimeIfCondition", "comptime if condition must be a known bool") }
+            value.* = none_value()
+            return 0
+        }
+        if condition.bool_value != 0 { return eval_statement(ctx, graph, node.child1, value, check_fn, check_global) }
+        if node.child2 == 0 {
+            value.* = none_value()
+            return 0
+        }
+        return eval_statement(ctx, graph, node.child2, value, check_fn, check_global)
+    }
+    if node.kind == ast.while_expr_kind() as u8 {
+        value.* = none_value()
+        while !has_constraint_failed(&ctx.*) {
+            let condition = evaluate(ctx, graph, node.child0, check_fn, check_global)
+            if condition.kind != 1 {
+                { check_context.error_at(ctx, graph, node.child0, "ComptimeWhileCondition", "comptime while condition must be a known bool") }
+                return 0
+            }
+            if condition.bool_value == 0 { break }
+            mut discarded = none_value()
+            let control = eval_statement(ctx, graph, node.child1, &mut discarded, check_fn, check_global)
+            if control == 3 { return control }
+            if control == 1 { break }
+        }
+        return 0
+    }
+    if node.kind == ast.break_stmt_kind() as u8 {
+        if (node.flags & 2) != 0 {
+            { check_context.error_at(ctx, graph, idx, "ComptimeLabeledBreak", "labeled break is not supported during comptime evaluation") }
+            return 0
+        }
+        return 1
+    }
+    if node.kind == ast.continue_stmt_kind() as u8 {
+        if (node.flags & 2) != 0 {
+            { check_context.error_at(ctx, graph, idx, "ComptimeLabeledContinue", "labeled continue is not supported during comptime evaluation") }
+            return 0
+        }
+        return 2
+    }
+    value.* = evaluate(ctx, graph, idx, check_fn, check_global)
+    return 0
+}
+
+fn eval_block(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    idx: u32,
+    value: &mut Value,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> u8 {
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind != ast.block_kind() as u8 { return eval_statement(ctx, graph, idx, value, check_fn, check_global) }
+    let state = unsafe { ctx.comptime_data as &mut State }
+    let saved_len = state.env_len
+    let saved_active = state.env_active
+    state.env_active = 1
+    value.* = none_value()
+    mut control: u8 = 0
+    let statements = check_context.list0_value(node)
+    mut index: usize = 0
+    while index < statements.len {
+        let statement = list.read_at[ast.NodeIdx](statements.data, index)
+        control = eval_statement(ctx, graph, statement.value, value, check_fn, check_global)
+        if control != 0 { break }
+        if index + 1 as usize == statements.len {
+            let statement_node = check_context.node_at(&graph.*, statement.value)
+            if statement_node.kind != ast.expr_stmt_kind() as u8 { value.* = none_value() }
+        }
+        index += 1 as usize
+    }
+    state.env_len = saved_len
+    state.env_active = saved_active
+    return control
+}
+
+fn int_to_float(value: i64) -> f64 {
+    let high = value / 4294967296
+    let low = value % 4294967296
+    return (high as i32 as f64) * 4294967296.0 + (low as i32 as f64)
+}
+
+fn struct_field_index(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, decl: u32, name: String) -> usize {
+    let declaration = check_context.node_at(graph, decl)
+    if declaration.kind != ast.struct_decl_kind() as u8 { return 0 }
+    let fields = check_context.list1_value(declaration)
+    mut index: usize = 0
+    while index < fields.len {
+        let field_idx = list.read_at[ast.NodeIdx](fields.data, index)
+        let field = check_context.node_at(graph, field_idx.value)
+        if string_eq(check_context.name_of(ctx, check_context.ref0_value(field)), name) { return index }
+        index += 1 as usize
+    }
+    return fields.len
+}
+
+fn field_type(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, object: types.TypeIdx, name: String, out: &mut types.TypeIdx) -> bool {
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, object, &mut sem) }
+    if sem.kind == types.pointer_kind() as u8 {
+        return field_type(ctx, graph, types.type_index(sem.elem), name, out)
+    }
+    if sem.kind != types.struct_kind() as u8 && sem.kind != types.applied_struct_kind() as u8 { return false }
+    let declaration = check_context.node_at(graph, sem.decl)
+    let fields = check_context.list1_value(declaration)
+    mut index: usize = 0
+    while index < fields.len {
+        let field_idx = list.read_at[ast.NodeIdx](fields.data, index)
+        let field = check_context.node_at(graph, field_idx.value)
+        if string_eq(check_context.name_of(&ctx.*, check_context.ref0_value(field)), name) {
+            let declared = check_context.ensure_type(ctx, field_idx.value)
+            if sem.kind == types.applied_struct_kind() as u8 {
+                let args = list.List[types.TypeIdx]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+                out.* = check_context.substitute_type(ctx, declared, args)
+            } else {
+                out.* = declared
+            }
+            return true
+        }
+        index += 1 as usize
+    }
+    return false
+}
+
+fn struct_field(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, value: Value, name: String, out: &mut Value) -> bool {
+    if value.kind != 6 { return false }
+    let index = struct_field_index(ctx, graph, value.decl, name)
+    let declaration = check_context.node_at(graph, value.decl)
+    let fields = check_context.list1_value(declaration)
+    if index >= fields.len || index >= value.len { return false }
+    out.* = list.read_at[Value](value.data, index)
+    return true
+}
+
+fn zero_value(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, ty: types.TypeIdx) -> Value {
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    if sem.kind == types.int_kind() as u8 { return int_value(0) }
+    if sem.kind == types.float_kind() as u8 { return float_value(0.0) }
+    if sem.kind == types.bool_kind() as u8 { return bool_value(false) }
+    if sem.kind == types.slice_kind() as u8 { return raw_string("") }
+    if sem.kind == types.array_kind() as u8 {
+        mut items = list.new[Value]()
+        let count = if sem.has_size != 0 { sem.size } else { 0 as u64 }
+        mut index: u64 = 0
+        while index < count {
+            let item = zero_value(ctx, graph, types.type_index(sem.elem))
+            { let _ = list.append(&mut items, item) }
+            index += 1
+        }
+        return array_value(items)
+    }
+    if sem.kind == types.struct_kind() as u8 || sem.kind == types.applied_struct_kind() as u8 {
+        let declaration = check_context.node_at(graph, sem.decl)
+        let fields = check_context.list1_value(declaration)
+        mut items = list.new[Value]()
+        mut index: usize = 0
+        while index < fields.len {
+            let field_idx = list.read_at[ast.NodeIdx](fields.data, index)
+            let field = check_context.node_at(graph, field_idx.value)
+            mut field_ty = types.none_type()
+            if !field_type(ctx, graph, ty, check_context.name_of(&ctx.*, check_context.ref0_value(field)), &mut field_ty) { return none_value() }
+            let item = zero_value(ctx, graph, field_ty)
+            { let _ = list.append(&mut items, item) }
+            index += 1 as usize
+        }
+        return struct_value(sem.decl, items)
+    }
+    return none_value()
+}
+
+fn evaluate_struct(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    idx: u32,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> Value {
+    let node = check_context.node_at(&graph.*, idx)
+    let ty = check_context.stored_type(&ctx.*, idx)
+    let pool = check_context.pool_of(&ctx.*)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    if sem.kind != types.struct_kind() as u8 && sem.kind != types.applied_struct_kind() as u8 { return none_value() }
+    let declaration = check_context.node_at(&graph.*, sem.decl)
+    let fields = check_context.list1_value(declaration)
+    let initializers = check_context.list0_value(node)
+    mut items = list.new[Value]()
+    mut index: usize = 0
+    while index < fields.len {
+        let field_idx = list.read_at[ast.NodeIdx](fields.data, index)
+        let field = check_context.node_at(&graph.*, field_idx.value)
+        let field_name = check_context.name_of(&ctx.*, check_context.ref0_value(field))
+        mut found = false
+        mut init_index: usize = 0
+        while init_index < initializers.len {
+            let init_idx = list.read_at[ast.NodeIdx](initializers.data, init_index)
+            let init = check_context.node_at(&graph.*, init_idx.value)
+            if string_eq(check_context.name_of(&ctx.*, check_context.ref0_value(init)), field_name) {
+                let item = evaluate(ctx, graph, init.child0, check_fn, check_global)
+                { let _ = list.append(&mut items, item) }
+                found = true
+                break
+            }
+            init_index += 1 as usize
+        }
+        if !found {
+            mut field_ty = types.none_type()
+            if !field_type(ctx, &graph.*, ty, field_name, &mut field_ty) { return none_value() }
+            let item = zero_value(ctx, &graph.*, field_ty)
+            { let _ = list.append(&mut items, item) }
+        }
+        index += 1 as usize
+    }
+    return struct_value(sem.decl, items)
+}
+
+fn evaluate_field(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    node: ast.Node,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> Value {
+    let object = evaluate(ctx, graph, node.child0, check_fn, check_global)
+    let name = check_context.name_of(&ctx.*, check_context.ref0_value(node))
+    if string_eq(name, "len") {
+        if object.kind == 5 || object.kind == 4 { return int_value(object.len as i64) }
+    }
+    mut result = none_value()
+    if !struct_field(&ctx.*, &graph.*, object, name, &mut result) { return none_value() }
+    return result
+}
+
+fn index_error(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, kind: String, index: i64, len: usize) {
+    mut message = string_builder.new()
+    { let _ = append_text(&mut message, "comptime " + kind + " index ") }
+    { let _ = append_signed(&mut message, index) }
+    { let _ = append_text(&mut message, " is out of bounds for length ") }
+    { let _ = append_number(&mut message, len as u64) }
+    { check_context.error_at(ctx, graph, idx, "ComptimeIndexBounds", string_builder.to_string(&message)) }
+}
+
+fn evaluate_index(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    idx: u32,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> Value {
+    let node = check_context.node_at(&graph.*, idx)
+    let object = evaluate(ctx, graph, node.child0, check_fn, check_global)
+    let subscript = evaluate(ctx, graph, node.child1, check_fn, check_global)
+    if subscript.kind != 2 { return none_value() }
+    let index = subscript.int_value
+    if object.kind == 5 {
+        if index < 0 || index >= object.len as i64 {
+            { index_error(ctx, graph, idx, "array", index, object.len) }
+            return none_value()
+        }
+        return list.read_at[Value](object.data, index as usize)
+    }
+    if object.kind == 4 {
+        if index < 0 || index >= object.len as i64 {
+            { index_error(ctx, graph, idx, "string", index, object.len) }
+            return none_value()
+        }
+        return int_value(string_of(object)[index as usize] as i64)
+    }
+    return none_value()
+}
+
+fn evaluate_array(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    node: ast.Node,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> Value {
+    let elements = check_context.list0_value(node)
+    mut items = list.new[Value]()
+    mut index: usize = 0
+    while index < elements.len {
+        let element = list.read_at[ast.NodeIdx](elements.data, index)
+        let item = evaluate(ctx, graph, element.value, check_fn, check_global)
+        { let _ = list.append(&mut items, item) }
+        index += 1 as usize
+    }
+    return array_value(items)
+}
+
+fn write_lvalue(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    idx: u32,
+    value: Value,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> bool {
+    let node = check_context.node_at(&graph.*, idx)
+    if node.kind == ast.identifier_kind() as u8 {
+        mut decl: u32 = 0
+        if !canonical_decl(&ctx.*, &graph.*, idx, &mut decl) { return false }
+        return env_write(ctx, decl, value)
+    }
+    if node.kind == ast.paren_expr_kind() as u8 { return write_lvalue(ctx, graph, node.child0, value, check_fn, check_global) }
+    if node.kind == ast.index_access_kind() as u8 {
+        mut parent = evaluate(ctx, graph, node.child0, check_fn, check_global)
+        let subscript = evaluate(ctx, graph, node.child1, check_fn, check_global)
+        if parent.kind != 5 || subscript.kind != 2 || subscript.int_value < 0 || subscript.int_value >= parent.len as i64 { return false }
+        list.write_at[Value](parent.data, subscript.int_value as usize, value)
+        return write_lvalue(ctx, graph, node.child0, parent, check_fn, check_global)
+    }
+    if node.kind == ast.field_access_kind() as u8 {
+        mut parent = evaluate(ctx, graph, node.child0, check_fn, check_global)
+        if parent.kind != 6 { return false }
+        let field_index = struct_field_index(&ctx.*, &graph.*, parent.decl, check_context.name_of(&ctx.*, check_context.ref0_value(node)))
+        if field_index >= parent.len { return false }
+        list.write_at[Value](parent.data, field_index, value)
+        return write_lvalue(ctx, graph, node.child0, parent, check_fn, check_global)
+    }
+    return false
+}
+
+fn evaluate_assignment(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    node: ast.Node,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> Value {
+    let right = evaluate(ctx, graph, node.child1, check_fn, check_global)
+    if right.kind == 0 { return none_value() }
+    mut result = right
+    if node.op != 18 {
+        let left = evaluate(ctx, graph, node.child0, check_fn, check_global)
+        let op = node.op - 19
+        if left.kind == 2 && right.kind == 2 {
+            if op == 3 && right.int_value == 0 {
+                { check_context.error_at(ctx, graph, node.child1, "ComptimeDivisionByZero", "division by zero during comptime evaluation") }
+                return none_value()
+            }
+            result = int_operation(op, left.int_value, right.int_value)
+        } else if left.kind == 3 && (right.kind == 2 || right.kind == 3) {
+            let right_float = if right.kind == 2 { int_to_float(right.int_value) } else { right.float_value }
+            result = float_operation(op, left.float_value, right_float)
+        } else {
+            return none_value()
+        }
+    }
+    if !write_lvalue(ctx, graph, node.child0, result, check_fn, check_global) {
+        { check_context.error_at(ctx, graph, node.child0, "ComptimeAssignmentTarget", "assignment target is not a mutable comptime value") }
+        return none_value()
+    }
+    return result
+}
+
+fn wrap_int(value: i64, signed: bool, bits: u16) -> i64 {
+    if bits >= 64 { return value }
+    mut modulus: u64 = 1
+    mut index: u16 = 0
+    while index < bits {
+        modulus *= 2
+        index += 1
+    }
+    let raw = (unsafe { value as u64 }) % modulus
+    if signed && raw >= modulus / 2 { return (raw - modulus) as i64 }
+    return raw as i64
+}
+
+fn float_to_int(value: f64, out: &mut i64) -> bool {
+    if value >= 9223372036854775808.0 || value < -9223372036854775808.0 { return false }
+    let high = (value / 4294967296.0) as i32
+    mut base = high as i64 * 4294967296
+    let remainder = value - (high as f64) * 4294967296.0
+    if remainder > 2147483647.0 {
+        base += (remainder - 4294967296.0) as i32 as i64
+    } else if remainder < -2147483648.0 {
+        base += (remainder + 4294967296.0) as i32 as i64
+    } else {
+        base += remainder as i32 as i64
+    }
+    out.* = base
+    return true
+}
+
+fn evaluate_cast(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void, check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void) -> Value {
+    let node = check_context.node_at(&graph.*, idx)
+    let operand = evaluate(ctx, graph, node.child0, check_fn, check_global)
+    if operand.kind == 0 { return none_value() }
+    let source_ty = check_context.stored_type(&ctx.*, node.child0)
+    let target_ty = check_context.stored_type(&ctx.*, idx)
+    let conversion = check_casts.cast_kind(&ctx.*, source_ty, target_ty) as u8
+    if conversion > 1 { return none_value() }
+    let pool = check_context.pool_of(&ctx.*)
+    mut target = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, target_ty, &mut target) }
+    if target.kind == types.int_kind() as u8 {
+        if operand.kind == 2 { return int_value(wrap_int(operand.int_value, target.signed != 0, target.bits)) }
+        if operand.kind == 3 {
+            mut converted: i64 = 0
+            if !float_to_int(operand.float_value, &mut converted) { return none_value() }
+            return int_value(wrap_int(converted, target.signed != 0, target.bits))
+        }
+    }
+    if target.kind == types.float_kind() as u8 && operand.kind == 2 {
+        return float_value(int_to_float(operand.int_value))
+    }
+    return none_value()
+}
+
+fn type_arg(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut types.TypeIdx) -> bool {
+    let node = check_context.node_at(graph, idx)
+    if node.kind == ast.identifier_kind() as u8 {
+        let name = check_context.name_of(&ctx.*, check_context.ref0_value(node))
+        let builtin = check_context.builtin_type(&ctx.*, name)
+        if builtin.value != 0 {
+            out.* = builtin
+            return true
+        }
+        mut bound = check_context.empty_binding()
+        if !check_context.binding_at(&ctx.*, graph, idx, &mut bound) { return false }
+        if bound.kind != 4 && bound.kind != 5 && bound.kind != 6 { return false }
+        let argument = check_context.active_argument(&ctx.*, bound.decl_node)
+        if argument.value != 0 {
+            out.* = argument
+            return true
+        }
+        out.* = check_context.ensure_type(ctx, bound.decl_node)
+        return out.value != 0
+    }
+    if node.kind == ast.unary_operation_kind() as u8 && (node.op == 3 || node.op == 4) {
+        mut elem = types.none_type()
+        if !type_arg(ctx, graph, node.child0, &mut elem) { return false }
+        out.* = check_context.add_pointer(ctx, elem, node.op == 4)
+        return true
+    }
+    if node.kind == ast.array_type_kind() as u8 || node.kind == ast.fn_type_kind() as u8 || node.kind == ast.generic_app_kind() as u8 || node.kind == ast.index_access_kind() as u8 {
+        let existing = check_context.stored_type(&ctx.*, idx)
+        if existing.value != 0 {
+            out.* = existing
+            return true
+        }
+        out.* = check_context.infer_type(ctx, graph, idx)
+        return out.value != 0
+    }
+    return false
+}
+
+fn enum_payload_slots(graph: &module_graph.ModuleGraph, decl: u32) -> i64 {
+    let declaration = check_context.node_at(graph, decl)
+    if declaration.kind != ast.enum_decl_kind() as u8 { return 0 }
+    let variants = check_context.list1_value(declaration)
+    mut widest: usize = 0
+    mut index: usize = 0
+    while index < variants.len {
+        let variant_idx = list.read_at[ast.NodeIdx](variants.data, index)
+        let variant = check_context.node_at(graph, variant_idx.value)
+        let fields = check_context.list0_value(variant)
+        if fields.len > widest { widest = fields.len }
+        index += 1 as usize
+    }
+    return widest as i64
+}
+
+fn size_of(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, ty: types.TypeIdx) -> i64 {
+    let pool = check_context.pool_of(ctx)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    if sem.kind == types.void_kind() as u8 { return 0 }
+    if sem.kind == types.bool_kind() as u8 { return 1 }
+    if sem.kind == types.int_kind() as u8 { return sem.bits as i64 / 8 }
+    if sem.kind == types.float_kind() as u8 {
+        if sem.float_kind == types.f16_kind() as u8 { return 2 }
+        if sem.float_kind == types.f32_kind() as u8 { return 4 }
+        return 8
+    }
+    if sem.kind == types.pointer_kind() as u8 || sem.kind == types.generic_param_kind() as u8 || sem.kind == types.type_value_kind() as u8 || sem.kind == types.inferred_kind() as u8 { return 8 }
+    if sem.kind == types.function_kind() as u8 || sem.kind == types.applied_fn_kind() as u8 || sem.kind == types.slice_kind() as u8 { return 16 }
+    if sem.kind == types.struct_kind() as u8 || sem.kind == types.applied_struct_kind() as u8 {
+        let declaration = check_context.node_at(graph, sem.decl)
+        return check_context.list1_value(declaration).len as i64 * 8
+    }
+    if sem.kind == types.enum_kind() as u8 || sem.kind == types.applied_enum_kind() as u8 {
+        return (enum_payload_slots(graph, sem.decl) + 1) * 8
+    }
+    if sem.kind == types.array_kind() as u8 {
+        let count = if sem.has_size != 0 { sem.size as i64 } else { 0 as i64 }
+        return count * size_of(ctx, graph, types.type_index(sem.elem))
+    }
+    return 8
+}
+
+fn align_of(ctx: &check_context.Checker, ty: types.TypeIdx) -> i64 {
+    let pool = check_context.pool_of(ctx)
+    mut sem = types.new_sem_type(types.void_kind())
+    { types.read_type(&pool, ty, &mut sem) }
+    if sem.kind == types.bool_kind() as u8 { return 1 }
+    if sem.kind == types.int_kind() as u8 {
+        if sem.bits <= 8 { return 1 }
+        if sem.bits <= 16 { return 2 }
+        if sem.bits <= 32 { return 4 }
+        return 8
+    }
+    if sem.kind == types.float_kind() as u8 {
+        if sem.float_kind == types.f16_kind() as u8 { return 2 }
+        if sem.float_kind == types.f32_kind() as u8 { return 4 }
+    }
+    return 8
+}
+
+fn string_literal(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut String) -> bool {
+    let node = check_context.node_at(graph, idx)
+    if node.kind != ast.string_literal_kind() as u8 { return false }
+    out.* = string_content(ctx, check_context.ref0_value(node))
+    return true
+}
+
+fn generic_param_mention(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, out: &mut u32) -> bool {
+    if idx == 0 { return false }
+    let node = check_context.node_at(graph, idx)
+    if node.kind == ast.identifier_kind() as u8 {
+        mut bound = check_context.empty_binding()
+        if check_context.binding_at(ctx, graph, idx, &mut bound) && bound.kind == 6 {
+            out.* = bound.decl_node
+            return true
+        }
+        return false
+    }
+    if node.kind == ast.binary_operation_kind() as u8 || node.kind == ast.cast_expr_kind() as u8 {
+        if generic_param_mention(ctx, graph, node.child0, out) { return true }
+        return generic_param_mention(ctx, graph, node.child1, out)
+    }
+    if node.kind == ast.unary_operation_kind() as u8 || node.kind == ast.paren_expr_kind() as u8 || node.kind == ast.comptime_expr_kind() as u8 {
+        return generic_param_mention(ctx, graph, node.child0, out)
+    }
+    if node.kind == ast.comptime_call_kind() as u8 || node.kind == ast.call_kind() as u8 {
+        let args = check_context.list0_value(node)
+        mut index: usize = 0
+        while index < args.len {
+            if generic_param_mention(ctx, graph, list.read_at[ast.NodeIdx](args.data, index).value, out) { return true }
+            index += 1 as usize
+        }
+    }
+    return false
+}
+
+fn constraint_failure(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, condition: u32, message: String) {
+    mut param: u32 = 0
+    if generic_param_mention(&ctx.*, &graph.*, condition, &mut param) {
+        let arg = check_context.active_argument(&ctx.*, param)
+        let declaration = check_context.node_at(&graph.*, param)
+        let name = check_context.name_of(&ctx.*, check_context.ref0_value(declaration))
+        let type_name = check_context.type_name(&ctx.*, &graph.*, arg)
+        { check_context.error_at(ctx, graph, idx, "GenericConstraint", "generic constraint not satisfied: " + name + " = " + type_name + " does not satisfy the comptime assertion") }
+    } else if message.len != 0 {
+        { check_context.error_at(ctx, graph, idx, "ComptimeAssertion", message) }
+    } else {
+        { check_context.error_at(ctx, graph, idx, "ComptimeAssertion", "comptime assertion failed") }
+    }
+    { set_constraint_failed(ctx) }
+}
+
+fn evaluate_builtin(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    idx: u32,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> Value {
+    let node = check_context.node_at(&graph.*, idx)
+    let name = check_context.name_of(&ctx.*, check_context.ref0_value(node))
+    let args = check_context.list0_value(node)
+    if string_eq(name, "typeOf") {
+        if args.len != 1 {
+            { check_context.error_at(ctx, graph, idx, "ComptimeBuiltinArity", "@typeOf expects one argument") }
+            return none_value()
+        }
+        let arg = list.read_at[ast.NodeIdx](args.data, 0 as usize)
+        return type_value(check_context.stored_type(&ctx.*, arg.value))
+    }
+    if string_eq(name, "sizeOf") || string_eq(name, "alignOf") {
+        if args.len != 1 {
+            { check_context.error_at(ctx, graph, idx, "ComptimeBuiltinArity", "@" + name + " expects one type argument") }
+            return none_value()
+        }
+        let arg = list.read_at[ast.NodeIdx](args.data, 0 as usize)
+        mut ty = types.none_type()
+        if !type_arg(ctx, &graph.*, arg.value, &mut ty) {
+            { check_context.error_at(ctx, graph, idx, "ComptimeBuiltinType", "@" + name + " expects a type argument") }
+            return none_value()
+        }
+        return int_value(if string_eq(name, "sizeOf") { size_of(&ctx.*, &graph.*, ty) } else { align_of(&ctx.*, ty) })
+    }
+    if string_eq(name, "hasField") {
+        if args.len != 2 {
+            { check_context.error_at(ctx, graph, idx, "ComptimeBuiltinArity", "@hasField expects a type and a field name") }
+            return none_value()
+        }
+        let type_node = list.read_at[ast.NodeIdx](args.data, 0 as usize)
+        let field_node = list.read_at[ast.NodeIdx](args.data, 1 as usize)
+        mut ty = types.none_type()
+        if !type_arg(ctx, &graph.*, type_node.value, &mut ty) {
+            { check_context.error_at(ctx, graph, idx, "ComptimeBuiltinType", "@hasField expects a type argument") }
+            return none_value()
+        }
+        mut field_name: String = ""
+        if !string_literal(&ctx.*, &graph.*, field_node.value, &mut field_name) {
+            { check_context.error_at(ctx, graph, idx, "ComptimeBuiltinField", "@hasField expects a string field name") }
+            return none_value()
+        }
+        mut ignored = types.none_type()
+        return bool_value(field_type(ctx, &graph.*, ty, field_name, &mut ignored))
+    }
+    if string_eq(name, "field") {
+        if args.len != 2 {
+            { check_context.error_at(ctx, graph, idx, "ComptimeBuiltinArity", "@field expects a value and a field name") }
+            return none_value()
+        }
+        let field_node = list.read_at[ast.NodeIdx](args.data, 1 as usize)
+        mut field_name: String = ""
+        if !string_literal(&ctx.*, &graph.*, field_node.value, &mut field_name) {
+            { check_context.error_at(ctx, graph, idx, "ComptimeBuiltinField", "@field expects a string field name") }
+            return none_value()
+        }
+        let object_node = list.read_at[ast.NodeIdx](args.data, 0 as usize)
+        let object = evaluate(ctx, graph, object_node.value, check_fn, check_global)
+        mut result = none_value()
+        if !struct_field(&ctx.*, &graph.*, object, field_name, &mut result) { return none_value() }
+        return result
+    }
+    if string_eq(name, "assert") {
+        if args.len == 0 || args.len > 2 {
+            { check_context.error_at(ctx, graph, idx, "ComptimeBuiltinArity", "@assert expects a condition and an optional message") }
+            return none_value()
+        }
+        let condition_node = list.read_at[ast.NodeIdx](args.data, 0 as usize)
+        let condition = evaluate(ctx, graph, condition_node.value, check_fn, check_global)
+        mut message: String = ""
+        if args.len == 2 {
+            let message_node = list.read_at[ast.NodeIdx](args.data, 1 as usize)
+            { let _ = string_literal(&ctx.*, &graph.*, message_node.value, &mut message) }
+        }
+        if condition.kind == 1 {
+            if condition.bool_value == 0 { constraint_failure(ctx, graph, idx, condition_node.value, message) }
+        } else if condition.kind == 0 {
+            { check_context.error_at(ctx, graph, idx, "ComptimeAssertionCondition", "@assert needs a comptime condition") }
+        } else {
+            { check_context.error_at(ctx, graph, idx, "ComptimeAssertionCondition", "@assert needs a bool condition") }
+        }
+        return bool_value(true)
+    }
+    { check_context.error_at(ctx, graph, idx, "UnknownComptimeBuiltin", "unknown comptime builtin '@" + name + "'") }
+    return none_value()
+}
+
+fn evaluate_call(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    idx: u32,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> Value {
+    let node = check_context.node_at(&graph.*, idx)
+    let instance_index = instance_for_callee(&ctx.*, node.child0)
+    mut fn_idx: u32 = 0
+    mut generic_instance = generics.GenericInstance{
+        .decl = 0, .module = 0,
+        .generic_params_data = 0, .generic_params_len = 0, .generic_params_capacity = 0,
+        .args_data = 0, .args_len = 0, .args_capacity = 0,
+        .mangled_data = 0, .mangled_len = 0,
+        .clone = 0, .clone_limit = 0, .sig = 0, .return_type = 0,
+        .hash = 0, .next_with_hash = no_instance,
+    }
+    if instance_index != no_instance {
+        let cache = check_context.cache_of(&ctx.*)
+        if instance_index as usize >= cache.instances_len { return none_value() }
+        generic_instance = list.read_at[generics.GenericInstance](cache.instances_data, instance_index as usize)
+        fn_idx = generic_instance.clone
+    } else {
+        mut bound = check_context.empty_binding()
+        if !check_context.binding_at(&ctx.*, &graph.*, node.child0, &mut bound) { return none_value() }
+        if bound.kind == 8 {
+            { check_context.error_at(ctx, graph, idx, "ComptimePreludeCall", "cannot call a runtime prelude function at comptime") }
+            return none_value()
+        }
+        if bound.kind != 3 || bound.decl_node == 0 { return none_value() }
+        fn_idx = bound.decl_node
+    }
+    let declaration = check_context.node_at(&graph.*, fn_idx)
+    if declaration.kind != ast.fn_decl_kind() as u8 { return none_value() }
+    let function_name = check_context.name_of(&ctx.*, check_context.ref0_value(declaration))
+    if (declaration.flags & 1) != 0 || declaration.child1 == 0 {
+        { check_context.error_at(ctx, graph, idx, "ComptimeExternCall", "extern function '" + function_name + "' cannot be called at comptime") }
+        return none_value()
+    }
+    let state = unsafe { ctx.comptime_data as &mut State }
+    if state.fn_depth >= 256 {
+        { check_context.error_at(ctx, graph, idx, "ComptimeCallDepth", "comptime function evaluation exceeded the 256-call depth limit") }
+        return none_value()
+    }
+    if instance_index == no_instance { check_fn(ctx, graph, fn_idx) }
+    let args = check_context.list0_value(node)
+    let params = check_context.list1_value(declaration)
+    if args.len != params.len { return none_value() }
+    mut arg_values = list.new[Value]()
+    mut index: usize = 0
+    while index < args.len {
+        let arg = list.read_at[ast.NodeIdx](args.data, index)
+        let arg_value = evaluate(ctx, graph, arg.value, check_fn, check_global)
+        if arg_value.kind == 0 { return none_value() }
+        { let _ = list.append(&mut arg_values, arg_value) }
+        index += 1 as usize
+    }
+
+    let saved_data = state.env_data
+    let saved_len = state.env_len
+    let saved_capacity = state.env_capacity
+    let saved_active = state.env_active
+    let saved_instance = ctx.active_instance
+    let saved_source = ctx.current_source_id
+    state.env_data = 0
+    state.env_len = 0
+    state.env_capacity = 0
+    state.env_active = 1
+    state.fn_depth += 1
+    ctx.active_instance = instance_index
+    ctx.current_source_id = check_context.ref0_value(declaration).source_id
+    index = 0
+    while index < params.len {
+        let param = list.read_at[ast.NodeIdx](params.data, index)
+        if !env_bind(ctx, param.value, list.read_at[Value](arg_values.data, index)) { ctx.failed = 1 }
+        index += 1 as usize
+    }
+    mut result = none_value()
+    let control = eval_statement(ctx, graph, declaration.child1, &mut result, check_fn, check_global)
+    state.env_data = saved_data
+    state.env_len = saved_len
+    state.env_capacity = saved_capacity
+    state.env_active = saved_active
+    state.fn_depth -= 1
+    ctx.active_instance = saved_instance
+    ctx.current_source_id = saved_source
+    if control == 3 { return result }
+
+    mut return_ty = types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+    if instance_index != no_instance {
+        return_ty = types.type_index(generic_instance.return_type)
+    } else if declaration.child0 != 0 {
+        return_ty = check_context.stored_type(&ctx.*, declaration.child0)
+    }
+    if return_ty.value != check_context.builtins_of(&ctx.*).void_ty && state.limit_reported == 0 && state.constraint_failed == 0 {
+        { check_context.error_at(ctx, graph, idx, "ComptimeMissingReturn", "comptime function '" + function_name + "' completed without returning a value") }
+    }
+    return none_value()
+}
+
+fn evaluate_unary(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    node: ast.Node,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> Value {
+    let operand = evaluate(ctx, graph, node.child0, check_fn, check_global)
+    if operand.kind == 2 {
+        if node.op == 0 { return int_value(0 - operand.int_value) }
+        if node.op == 2 { return int_value(~operand.int_value) }
+    }
+    if operand.kind == 3 && node.op == 0 { return float_value(-operand.float_value) }
+    if operand.kind == 1 && node.op == 1 { return bool_value(operand.bool_value == 0) }
+    return none_value()
+}
+
+fn evaluate_binary(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    node: ast.Node,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> Value {
+    if node.op >= 18 && node.op <= 22 { return evaluate_assignment(ctx, graph, node, check_fn, check_global) }
+    let left = evaluate(ctx, graph, node.child0, check_fn, check_global)
+    if node.op == 16 && left.kind == 1 && left.bool_value == 0 { return bool_value(false) }
+    if node.op == 17 && left.kind == 1 && left.bool_value != 0 { return bool_value(true) }
+    let right = evaluate(ctx, graph, node.child1, check_fn, check_global)
+    if (node.op == 3 || node.op == 4) && left.kind == 2 && right.kind == 2 && right.int_value == 0 {
+        { check_context.error_at(ctx, graph, node.child1, "ComptimeDivisionByZero", "division by zero during comptime evaluation") }
+        return none_value()
+    }
+    if left.kind == 7 || right.kind == 7 {
+        mut left_ty = types.none_type()
+        mut right_ty = types.none_type()
+        if left.kind == 7 {
+            left_ty = types.type_index(left.type_value)
+            if right.kind == 7 {
+                right_ty = types.type_index(right.type_value)
+            } else if !type_arg(ctx, &graph.*, node.child1, &mut right_ty) {
+                return none_value()
+            }
+        } else {
+            right_ty = types.type_index(right.type_value)
+            if !type_arg(ctx, &graph.*, node.child0, &mut left_ty) { return none_value() }
+        }
+        let pool = check_context.pool_of(&ctx.*)
+        let equal = types.types_equal(&pool, left_ty, right_ty)
+        if node.op == 10 { return bool_value(equal) }
+        if node.op == 11 { return bool_value(!equal) }
+        return none_value()
+    }
+    if left.kind == 2 {
+        if right.kind == 2 { return int_operation(node.op, left.int_value, right.int_value) }
+        if right.kind == 3 { return float_operation(node.op, int_to_float(left.int_value), right.float_value) }
+    }
+    if left.kind == 3 {
+        if right.kind == 2 { return float_operation(node.op, left.float_value, int_to_float(right.int_value)) }
+        if right.kind == 3 { return float_operation(node.op, left.float_value, right.float_value) }
+    }
+    if left.kind == 1 && right.kind == 1 {
+        if node.op == 10 { return bool_value(left.bool_value == right.bool_value) }
+        if node.op == 11 { return bool_value(left.bool_value != right.bool_value) }
+        if node.op == 16 { return bool_value(left.bool_value != 0 && right.bool_value != 0) }
+        if node.op == 17 { return bool_value(left.bool_value != 0 || right.bool_value != 0) }
+    }
+    if left.kind == 4 && right.kind == 4 {
+        let order = compare_bytes(string_of(left), string_of(right))
+        if node.op == 10 { return bool_value(order == 0) }
+        if node.op == 11 { return bool_value(order != 0) }
+        if node.op == 12 { return bool_value(order < 0) }
+        if node.op == 13 { return bool_value(order > 0) }
+        if node.op == 14 { return bool_value(order <= 0) }
+        if node.op == 15 { return bool_value(order >= 0) }
+    }
+    return none_value()
+}
+
+fn evaluate(
+    ctx: &mut check_context.Checker,
+    graph: &mut module_graph.ModuleGraph,
+    idx: u32,
+    check_fn: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+    check_global: fn(&mut check_context.Checker, &mut module_graph.ModuleGraph, u32) -> void,
+) -> Value {
+    if idx == 0 { return none_value() }
+    let state = unsafe { ctx.comptime_data as &mut State }
+    let top_level = state.eval_depth == 0
+    if top_level {
+        state.steps = 0
+        state.limit_reported = 0
+    }
+    state.eval_depth += 1
+    if state.env_active == 0 {
+        mut binding = empty_value_binding()
+        if cached(&ctx.*, idx, &mut binding) {
+            state.eval_depth -= 1
+            return binding_value(binding)
+        }
+    }
+    if state.steps >= 100000 {
+        if state.limit_reported == 0 {
+            { check_context.error_at(ctx, graph, idx, "ComptimeStepLimit", "comptime evaluation exceeded the 100000-step limit") }
+            state.limit_reported = 1
+        }
+        state.eval_depth -= 1
+        return none_value()
+    }
+    state.steps += 1
+    let node = check_context.node_at(&graph.*, idx)
+    mut result = none_value()
+    if node.kind == ast.int_literal_kind() as u8 {
+        result = int_value(node.int_value)
+    } else if node.kind == ast.float_literal_kind() as u8 {
+        result = float_value(node.float_value)
+    } else if node.kind == ast.string_literal_kind() as u8 {
+        result = raw_string(string_content(&ctx.*, check_context.ref0_value(node)))
+    } else if node.kind == ast.char_literal_kind() as u8 {
+        result = int_value(char_code(&ctx.*, check_context.ref0_value(node)))
+    } else if node.kind == ast.bool_literal_kind() as u8 {
+        result = bool_value((node.flags & 1) != 0)
+    } else if node.kind == ast.identifier_kind() as u8 {
+        result = evaluate_identifier(ctx, graph, idx, check_fn, check_global)
+    } else if node.kind == ast.paren_expr_kind() as u8 || node.kind == ast.comptime_expr_kind() as u8 || node.kind == ast.move_expr_kind() as u8 {
+        result = evaluate(ctx, graph, node.child0, check_fn, check_global)
+    } else if node.kind == ast.unary_operation_kind() as u8 {
+        result = evaluate_unary(ctx, graph, node, check_fn, check_global)
+    } else if node.kind == ast.binary_operation_kind() as u8 {
+        result = evaluate_binary(ctx, graph, node, check_fn, check_global)
+    } else if node.kind == ast.cast_expr_kind() as u8 {
+        result = evaluate_cast(ctx, graph, idx, check_fn, check_global)
+    } else if node.kind == ast.call_kind() as u8 {
+        result = evaluate_call(ctx, graph, idx, check_fn, check_global)
+    } else if node.kind == ast.comptime_call_kind() as u8 {
+        result = evaluate_builtin(ctx, graph, idx, check_fn, check_global)
+    } else if node.kind == ast.array_literal_kind() as u8 {
+        result = evaluate_array(ctx, graph, node, check_fn, check_global)
+    } else if node.kind == ast.struct_init_kind() as u8 {
+        result = evaluate_struct(ctx, graph, idx, check_fn, check_global)
+    } else if node.kind == ast.field_access_kind() as u8 {
+        result = evaluate_field(ctx, graph, node, check_fn, check_global)
+    } else if node.kind == ast.index_access_kind() as u8 {
+        result = evaluate_index(ctx, graph, idx, check_fn, check_global)
+    } else if node.kind == ast.comptime_block_kind() as u8 {
+        { let _ = eval_block(ctx, graph, node.child0, &mut result, check_fn, check_global) }
+    } else if node.kind == ast.block_kind() as u8 {
+        { let _ = eval_block(ctx, graph, idx, &mut result, check_fn, check_global) }
+    } else if node.kind == ast.if_expr_kind() as u8 || node.kind == ast.while_expr_kind() as u8 || node.kind == ast.let_stmt_kind() as u8 || node.kind == ast.return_stmt_kind() as u8 || node.kind == ast.expr_stmt_kind() as u8 || node.kind == ast.break_stmt_kind() as u8 || node.kind == ast.continue_stmt_kind() as u8 {
+        { let _ = eval_statement(ctx, graph, idx, &mut result, check_fn, check_global) }
+    }
+    state.eval_depth -= 1
+    return result
+}
+
+fn append_text(out: &mut list.List[u8], text: String) -> bool {
+    let result = { string_builder.append(out, text) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_byte(out: &mut list.List[u8], byte: u8) -> bool {
+    let result = { string_builder.append_byte(out, byte) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_number(out: &mut list.List[u8], number: u64) -> bool {
+    let result = { string_builder.append_u64(out, number) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_signed(out: &mut list.List[u8], number: i64) -> bool {
+    let result = { string_builder.append_i64(out, number) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn write_value(pool: &types.TypePool, out: &mut list.List[u8], value: Value) -> bool {
+    if value.kind == 0 { return append_text(out, "none") }
+    if value.kind == 1 { return append_text(out, if value.bool_value != 0 { "bool true" } else { "bool false" }) }
+    if value.kind == 2 {
+        if !append_text(out, "int ") { return false }
+        return append_signed(out, value.int_value)
+    }
+    if value.kind == 3 {
+        if !append_text(out, "float ") { return false }
+        return append_text(out, wfr_std_f64toa(unsafe { value.float_value as u64 }))
+    }
+    if value.kind == 4 {
+        if !append_text(out, "string ") { return false }
+        let quoted = { ast.write_quoted(out, string_of(value)) }
+        return match quoted { Ok(_) => true, Err(_) => false }
+    }
+    if value.kind == 5 || value.kind == 6 {
+        if value.kind == 5 {
+            if !append_text(out, "array [") { return false }
+        } else {
+            if !append_text(out, "struct ") { return false }
+            if !append_number(out, value.decl as u64) { return false }
+            if !append_text(out, " [") { return false }
+        }
+        mut index: usize = 0
+        while index < value.len {
+            if index != 0 && !append_text(out, ", ") { return false }
+            let item = list.read_at[Value](value.data, index)
+            if !write_value(pool, out, item) { return false }
+            index += 1 as usize
+        }
+        return append_byte(out, ']')
+    }
+    if value.kind == 7 {
+        if !append_text(out, "type ") { return false }
+        return append_number(out, generics.type_hash(pool, types.type_index(value.type_value)))
+    }
+    return append_text(out, "none")
+}
+
+fn record_source(graph: &module_graph.ModuleGraph, idx: u32, depth: u32) -> u32 {
+    if idx == 0 || depth > 32 { return 0 }
+    let node = check_context.node_at(graph, idx)
+    if node.ref0_source != 0 { return node.ref0_source }
+    if node.ref1_source != 0 { return node.ref1_source }
+    if node.child0 != 0 {
+        let source = record_source(graph, node.child0, depth + 1)
+        if source != 0 { return source }
+    }
+    if node.child1 != 0 {
+        let source = record_source(graph, node.child1, depth + 1)
+        if source != 0 { return source }
+    }
+    let children = check_context.list0_value(node)
+    if children.len != 0 {
+        let first = list.read_at[ast.NodeIdx](children.data, 0 as usize)
+        return record_source(graph, first.value, depth + 1)
+    }
+    return 0
+}
+
+fn record_rank(node: ast.Node) -> u8 {
+    if node.kind == ast.comptime_call_kind() as u8 { return 0 }
+    if node.kind == ast.comptime_expr_kind() as u8 { return 1 }
+    if node.kind == ast.comptime_block_kind() as u8 { return 2 }
+    return 3
+}
+
+fn record_less(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, left: u32, right: u32) -> bool {
+    let left_source = record_source(graph, left, 0)
+    let right_source = record_source(graph, right, 0)
+    if left_source != right_source { return left_source < right_source }
+    let left_node = check_context.node_at(graph, left)
+    let right_node = check_context.node_at(graph, right)
+    let left_rank = record_rank(left_node)
+    let right_rank = record_rank(right_node)
+    if left_rank != right_rank { return left_rank < right_rank }
+    mut left_location = check_context.SourceLocation{ .line = 0, .col = 0 }
+    mut right_location = check_context.SourceLocation{ .line = 0, .col = 0 }
+    { check_context.location_for_node(ctx, graph, left, &mut left_location) }
+    { check_context.location_for_node(ctx, graph, right, &mut right_location) }
+    if left_location.line != right_location.line { return left_location.line < right_location.line }
+    if left_location.col != right_location.col { return left_location.col > right_location.col }
+    return left < right
+}
+
+fn sort_records(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, items: &mut list.List[ValueBinding]) {
+    mut index: usize = 1
+    while index < items.len {
+        let item = list.read_at[ValueBinding](items.data, index)
+        mut position = index
+        while position > 0 {
+            let previous = list.read_at[ValueBinding](items.data, position - 1 as usize)
+            if !record_less(ctx, graph, item.node, previous.node) { break }
+            list.write_at[ValueBinding](items.data, position, previous)
+            position -= 1 as usize
+        }
+        list.write_at[ValueBinding](items.data, position, item)
+        index += 1 as usize
+    }
+}
+
+fn sort_branches(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, items: &mut list.List[BranchMark]) {
+    mut index: usize = 1
+    while index < items.len {
+        let item = list.read_at[BranchMark](items.data, index)
+        mut position = index
+        while position > 0 {
+            let previous = list.read_at[BranchMark](items.data, position - 1 as usize)
+            if !record_less(ctx, graph, item.node, previous.node) { break }
+            list.write_at[BranchMark](items.data, position, previous)
+            position -= 1 as usize
+        }
+        list.write_at[BranchMark](items.data, position, item)
+        index += 1 as usize
+    }
+}
+
+fn write_values(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
+    if !append_text(out, "values\n") { return false }
+    let pool = check_context.pool_of(ctx)
+    let state = unsafe { ctx.comptime_data as &State }
+    mut values = values_of(state)
+    { sort_records(ctx, graph, &mut values) }
+    mut index: usize = 0
+    while index < values.len {
+        let binding = list.read_at[ValueBinding](values.data, index)
+        if !append_text(out, "value type=") { return false }
+        if !append_number(out, generics.type_hash(&pool, types.type_index(binding.ty))) { return false }
+        if !append_byte(out, ' ') { return false }
+        if !write_value(&pool, out, binding_value(binding)) { return false }
+        if !append_byte(out, '\n') { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn write_branches(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
+    if !append_text(out, "branches\n") { return false }
+    let state = unsafe { ctx.comptime_data as &State }
+    mut items = list.List[BranchMark]{ .data = state.branches_data, .len = state.branches_len, .capacity = state.branches_capacity }
+    { sort_branches(ctx, graph, &mut items) }
+    mut index: usize = 0
+    while index < items.len {
+        let item = list.read_at[BranchMark](items.data, index)
+        if !append_text(out, if item.taken != 0 { "branch then\n" } else { "branch else\n" }) { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+test "scalar comptime operators and aggregate copies" {
+    let baseline = mem.allocation_count()
+    region work {
+        assert(int_operation(0, 20, 22).int_value == 42)
+        assert(int_operation(3, -7, 2).int_value == -3)
+        assert(int_operation(4, -7, 2).int_value == -1)
+        assert(int_operation(8, 1, 65).int_value == 2)
+        assert(int_operation(9, -3, 1).int_value == -2)
+        assert(int_operation(9, -1, 1).int_value == -1)
+        assert(int_operation(10, 9, 9).bool_value != 0)
+        assert(float_operation(2, 1.5, 4.0).float_value == 6.0)
+        assert(compare_bytes("a", "aa") < 0)
+        mut items = list.new[Value]()
+        { let _ = list.append(&mut items, int_value(7)) }
+        let original = array_value(items)
+        let copied = clone_value(original)
+        list.write_at[Value](copied.data, 0 as usize, int_value(9))
+        assert(list.read_at[Value](original.data, 0 as usize).int_value == 7)
+        assert(list.read_at[Value](copied.data, 0 as usize).int_value == 9)
+    }
+    assert(mem.allocation_count() == baseline)
+}
+
+test "comptime binding storage retains scalar payloads across growth" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut bindings = list.new[ValueBinding]()
+        mut index: usize = 0
+        while index < 20 {
+            { let _ = list.append(&mut bindings, make_binding(index as u32, types.type_index(1), int_value(index as i64))) }
+            index += 1 as usize
+        }
+        index = 0
+        while index < bindings.len {
+            let item = list.read_at[ValueBinding](bindings.data, index)
+            let stored = binding_value(item)
+            assert(stored.kind == 2 && stored.int_value == index as i64)
+            index += 1 as usize
+        }
+        mut env = list.new[EnvBinding]()
+        index = 0
+        while index < 20 {
+            { let _ = list.append(&mut env, make_env(index as u32, int_value(index as i64))) }
+            index += 1 as usize
+        }
+        index = 0
+        while index < env.len {
+            assert(env_value(list.read_at[EnvBinding](env.data, index)).kind == 2)
+            index += 1 as usize
+        }
+    }
+    assert(mem.allocation_count() == baseline)
+}
+
+test "numeric comptime casts retain target width and signedness" {
+    region work {
+        assert(wrap_int(1000, false, 8) == 232)
+        assert(wrap_int(255, true, 8) == -1)
+        assert(wrap_int(-2, false, 16) == 65534)
+        mut converted: i64 = 0
+        { assert(float_to_int(-42.75, &mut converted)) }
+        assert(converted == -42)
+        { assert(float_to_int(9223372036854774784.0, &mut converted)) }
+        assert(int_to_float(4294967297) == 4294967297.0)
+    }
+}
+
+test "comptime value serialization covers scalars strings and aggregates" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut pool = types.new()
+        let i32_ty = { types.add_int(&mut pool, true, 32) }
+        mut items = list.new[Value]()
+        { let _ = list.append(&mut items, int_value(2)) }
+        { let _ = list.append(&mut items, bool_value(true)) }
+        mut fields = list.new[Value]()
+        { let _ = list.append(&mut fields, raw_string("a\n")) }
+        { let _ = list.append(&mut fields, type_value(i32_ty)) }
+        mut aggregate = list.new[Value]()
+        { let _ = list.append(&mut aggregate, array_value(items)) }
+        { let _ = list.append(&mut aggregate, struct_value(5, fields)) }
+        mut out = string_builder.new()
+        { assert(write_value(&pool, &mut out, array_value(aggregate))) }
+        assert(string_eq(string_builder.bytes(&out), "array [array [int 2, bool true], struct 5 [string \"a\\n\", type 16283348398407043051]]"))
+    }
+    assert(mem.allocation_count() == baseline)
+}

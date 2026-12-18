@@ -1,0 +1,7 @@
+wfr-comptime 1
+entry "extern_fn_value.wfr"
+values
+branches
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic extern_fn_value.wfr:3:13

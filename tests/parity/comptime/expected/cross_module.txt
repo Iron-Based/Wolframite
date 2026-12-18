@@ -1,0 +1,12 @@
+wfr-comptime 1
+entry "cross_module.wfr"
+values
+value type=12638152016183539244 none
+value type=16283348398407043051 int 9
+value type=16283348398407043051 int 3
+value type=12638152016183539244 bool true
+value type=16319995503921056185 array [int 10, int 20, int 30]
+value type=16283348398407043051 int 3
+branches
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -1,0 +1,11 @@
+wfr-comptime 1
+entry "assertion_errors.wfr"
+values
+value type=12638152016183539244 none
+value type=12638152016183539244 none
+value type=12638152016183539244 none
+value type=12638152016183539244 bool true
+branches
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic assertion_errors.wfr:2:6

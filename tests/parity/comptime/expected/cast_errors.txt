@@ -1,0 +1,19 @@
+wfr-comptime 1
+entry "cast_errors.wfr"
+values
+branches
+diagnostics
+rejected errors=13 warnings=0 notes=0 infos=0
+error semantic cast_errors.wfr:10:18
+error semantic cast_errors.wfr:14:18
+error semantic cast_errors.wfr:18:18
+error semantic cast_errors.wfr:22:18
+error semantic cast_errors.wfr:26:18
+error semantic cast_errors.wfr:30:18
+error semantic cast_errors.wfr:34:18
+error semantic cast_errors.wfr:38:18
+error semantic cast_errors.wfr:42:18
+error semantic cast_errors.wfr:46:18
+error semantic cast_errors.wfr:50:27
+error semantic cast_errors.wfr:54:27
+error semantic cast_errors.wfr:58:27

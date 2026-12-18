@@ -1,0 +1,11 @@
+extern fn external() -> i32
+
+fn no_return(value: i32) -> i32 {
+    if value != 0 { return value }
+}
+
+let extern_error = comptime external()
+let prelude_error = comptime print("runtime")
+let return_error = comptime no_return(0)
+
+fn main() -> i32 { return 0 }

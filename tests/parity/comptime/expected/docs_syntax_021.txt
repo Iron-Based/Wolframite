@@ -1,0 +1,9 @@
+wfr-comptime 1
+entry "main.wfr"
+values
+value type=16319995503921056185 array [int 1, int 2, int 3]
+value type=16350605907644395225 array [int 1, int 2, int 3]
+value type=16319992205386171552 array []
+branches
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

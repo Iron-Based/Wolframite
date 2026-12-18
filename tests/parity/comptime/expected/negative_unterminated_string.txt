@@ -1,0 +1,7 @@
+wfr-comptime 1
+entry "unterminated_string.wfr"
+values
+branches
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error lexer unterminated_string.wfr:2:11

@@ -1,0 +1,7 @@
+wfr-comptime 1
+entry "error_propagation.wfr"
+values
+value type=16283348398407043051 int 0
+branches
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

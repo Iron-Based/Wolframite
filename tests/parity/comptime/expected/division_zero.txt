@@ -1,0 +1,10 @@
+wfr-comptime 1
+entry "division_zero.wfr"
+values
+value type=16283348398407043051 none
+branches
+diagnostics
+rejected errors=3 warnings=0 notes=0 infos=0
+error semantic division_zero.wfr:0:0
+error semantic division_zero.wfr:0:0
+error semantic division_zero.wfr:0:0

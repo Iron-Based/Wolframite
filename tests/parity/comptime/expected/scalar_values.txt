@@ -1,0 +1,19 @@
+wfr-comptime 1
+entry "scalar_values.wfr"
+values
+value type=12638152016183539244 none
+value type=12638152016183539244 none
+value type=12638152016183539244 none
+value type=12638152016183539244 none
+value type=16283348398407043051 int 2
+value type=16283348398407043051 int -2
+value type=16282365435011611642 int 10
+value type=12638155314718423877 bool true
+value type=12638155314718423877 bool false
+value type=16283348398407043051 int -42
+value type=598344365332665626 struct 9 [bool false, int 7, float 0, string ""]
+value type=12638152016183539244 bool true
+branches
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic scalar_values.wfr:0:0

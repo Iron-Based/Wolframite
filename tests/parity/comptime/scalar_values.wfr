@@ -1,0 +1,18 @@
+struct Zeroed { flag: bool, count: i32, ratio: f64, text: String }
+
+let shifted = comptime { 1 << 65 }
+let signed_shift = comptime { (0 - 3) >> 1 }
+let character = comptime { '\n' }
+let string_order = comptime { "a" < "aa" }
+let short_circuit = comptime { false && (1 / 0 == 0) }
+let float_integer = comptime { (0 - 42.75) as i32 }
+let zeroed = comptime { Zeroed{ .count = 7 } }
+
+comptime {
+    @assert(shifted == 2 && signed_shift == -2)
+    @assert(character == 10 && string_order && short_circuit == false)
+    @assert(float_integer == -42)
+    @assert(zeroed.flag == false && zeroed.count == 7 && zeroed.ratio == 0.0 && zeroed.text.len == 0)
+}
+
+fn main() -> i32 { return 0 }

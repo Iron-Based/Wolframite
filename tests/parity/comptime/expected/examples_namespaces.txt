@@ -1,0 +1,6 @@
+wfr-comptime 1
+entry "namespaces.wfr"
+values
+branches
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

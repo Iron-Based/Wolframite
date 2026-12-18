@@ -1,0 +1,4 @@
+let array_error = comptime { [1, 2][2] }
+let string_error = comptime { "ab"[2] }
+
+fn main() -> i32 { return 0 }
