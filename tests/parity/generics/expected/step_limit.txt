@@ -1,0 +1,9 @@
+wfr-generics 1
+entry "step_limit.wfr"
+instances
+diagnostics
+rejected errors=4 warnings=0 notes=0 infos=0
+error semantic step_limit.wfr:0:0
+error semantic step_limit.wfr:0:0
+error semantic step_limit.wfr:0:0
+error semantic step_limit.wfr:0:0

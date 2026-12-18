@@ -1,0 +1,28 @@
+wfr-generics 1
+entry "move_errors.wfr"
+instances
+m0:generic__m0_Box
+diagnostics
+rejected errors=11 warnings=0 notes=11 infos=0
+error semantic move_errors.wfr:10:19
+note semantic move_errors.wfr:9:28
+error semantic move_errors.wfr:17:5
+note semantic move_errors.wfr:16:28
+error semantic move_errors.wfr:24:17
+note semantic move_errors.wfr:23:28
+error semantic move_errors.wfr:32:19
+note semantic move_errors.wfr:30:32
+error semantic move_errors.wfr:39:32
+note semantic move_errors.wfr:39:32
+error semantic move_errors.wfr:42:19
+note semantic move_errors.wfr:39:32
+error semantic move_errors.wfr:48:19
+note semantic move_errors.wfr:47:19
+error semantic move_errors.wfr:57:19
+note semantic move_errors.wfr:55:32
+error semantic move_errors.wfr:55:32
+note semantic move_errors.wfr:55:32
+error semantic move_errors.wfr:60:19
+note semantic move_errors.wfr:55:32
+error semantic move_errors.wfr:65:12
+note semantic move_errors.wfr:64:22

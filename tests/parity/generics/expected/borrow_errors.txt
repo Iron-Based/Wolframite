@@ -1,0 +1,25 @@
+wfr-generics 1
+entry "borrow_errors.wfr"
+instances
+diagnostics
+rejected errors=10 warnings=0 notes=10 infos=0
+error semantic borrow_errors.wfr:8:23
+note semantic borrow_errors.wfr:8:15
+error semantic borrow_errors.wfr:13:20
+note semantic borrow_errors.wfr:13:16
+error semantic borrow_errors.wfr:19:13
+note semantic borrow_errors.wfr:19:10
+error semantic borrow_errors.wfr:23:22
+note semantic borrow_errors.wfr:23:16
+error semantic borrow_errors.wfr:28:33
+note semantic borrow_errors.wfr:28:20
+error semantic borrow_errors.wfr:34:26
+note semantic borrow_errors.wfr:33:19
+error semantic borrow_errors.wfr:40:19
+note semantic borrow_errors.wfr:39:26
+error semantic borrow_errors.wfr:47:25
+note semantic borrow_errors.wfr:47:10
+error semantic borrow_errors.wfr:52:25
+note semantic borrow_errors.wfr:52:10
+error semantic borrow_errors.wfr:57:38
+note semantic borrow_errors.wfr:57:30

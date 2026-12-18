@@ -1,0 +1,12 @@
+wfr-generics 1
+entry "static_errors.wfr"
+instances
+diagnostics
+rejected errors=7 warnings=0 notes=0 infos=0
+error semantic static_errors.wfr:4:5
+error semantic static_errors.wfr:5:22
+error semantic static_errors.wfr:5:22
+error semantic static_errors.wfr:6:21
+error semantic static_errors.wfr:6:21
+error semantic static_errors.wfr:7:22
+error semantic static_errors.wfr:0:0

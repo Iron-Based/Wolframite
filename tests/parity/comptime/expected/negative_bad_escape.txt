@@ -1,0 +1,7 @@
+wfr-comptime 1
+entry "bad_escape.wfr"
+values
+branches
+diagnostics
+rejected errors=1 warnings=0 notes=0 infos=0
+error semantic bad_escape.wfr:2:17

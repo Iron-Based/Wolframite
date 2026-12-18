@@ -1,0 +1,7 @@
+wfr-generics 1
+entry "aggregate_args.wfr"
+instances
+m0:identity__m0_Pair
+m0:identity__m0_Wide
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

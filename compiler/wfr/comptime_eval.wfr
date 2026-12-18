@@ -1620,18 +1620,18 @@ fn record_rank(node: ast.Node) -> u8 {
 }
 
 fn record_less(ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, left: u32, right: u32) -> bool {
-    let left_source = record_source(graph, left, 0)
-    let right_source = record_source(graph, right, 0)
+    mut left_location = check_context.SourceLocation{ .line = 0, .col = 0 }
+    mut right_location = check_context.SourceLocation{ .line = 0, .col = 0 }
+    { check_context.location_for_node(ctx, graph, left, &mut left_location) }
+    { check_context.location_for_node(ctx, graph, right, &mut right_location) }
+    let left_source = if left_location.line == 0 { 0 as u32 } else { record_source(graph, left, 0) }
+    let right_source = if right_location.line == 0 { 0 as u32 } else { record_source(graph, right, 0) }
     if left_source != right_source { return left_source < right_source }
     let left_node = check_context.node_at(graph, left)
     let right_node = check_context.node_at(graph, right)
     let left_rank = record_rank(left_node)
     let right_rank = record_rank(right_node)
     if left_rank != right_rank { return left_rank < right_rank }
-    mut left_location = check_context.SourceLocation{ .line = 0, .col = 0 }
-    mut right_location = check_context.SourceLocation{ .line = 0, .col = 0 }
-    { check_context.location_for_node(ctx, graph, left, &mut left_location) }
-    { check_context.location_for_node(ctx, graph, right, &mut right_location) }
     if left_location.line != right_location.line { return left_location.line < right_location.line }
     if left_location.col != right_location.col { return left_location.col > right_location.col }
     return left < right

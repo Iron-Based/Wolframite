@@ -495,14 +495,15 @@ implementation; `check_casts.wfr` shares conversion classification with
 computed-pointer tracking.
 
 This is pass-scoped parity, not a claim of whole-semantic coverage. The memory-
-safety-only `bad_escape.wfr` and `definite_init.wfr` negatives remain outside the
-record. Inputs requiring behavior outside these passes are explicitly excluded:
-`type_model.wfr`, `aggregate_args.wfr`, `bootstrap/main.wfr`, `composition.wfr`,
-`comptime_branches.wfr`, `generics.wfr`, `module_generics.wfr`,
-`separate_objects.wfr`, and the semantics documentation's nested-closure input.
-`moves.wfr` and `wfr_abi_host.wfr` are also excluded rather than counting their
-current checker crashes as parity. These inputs retain their ordinary harness
-snapshots; no excluded result is silently treated as accepted or rejected.
+safety-only `bad_escape.wfr` and `definite_init.wfr` negatives remain outside this
+particular record. Inputs requiring behavior outside these passes are explicitly
+excluded: `type_model.wfr`, `aggregate_args.wfr`, `bootstrap/main.wfr`,
+`composition.wfr`, `comptime_branches.wfr`, `generics.wfr`,
+`module_generics.wfr`, `separate_objects.wfr`, and the semantics documentation's
+nested-closure input. `moves.wfr` and `wfr_abi_host.wfr` are also excluded from
+this intermediate record. Every exclusion is covered by the complete generic and
+comptime sweeps below; no excluded result is silently treated as accepted or
+rejected.
 
 Generic instantiation and R22 mangle-set parity are run from the repository
 root:
@@ -512,18 +513,23 @@ zig build parity
 zig build ore -- test compiler/wfr/generics_parity.wfr
 ```
 
-`compiler/wfr/generics_parity.manifest` selects **118** inputs: all 110
-semantic-core inputs plus eight focused generic cases. The focused cases are the
-two ordinary generic examples, recursive self-instantiation, conflicting and
-missing type-argument inference, explicit type-argument arity,
-post-substitution argument checking, and a 19-instance R22 matrix. Every
-`wfr-generics 1` record matches the seed byte-for-byte on two independent graph
-loads and verifies ambient-region release. The matrix covers signed and unsigned
-integers, floats, bool,
+`compiler/wfr/generics_parity.manifest` selects **162** inputs: the complete
+union of the module-graph, resolver, structural-type, semantic-core, generic,
+memory-safety, and comptime manifests. This includes every ordinary example,
+negative entry, and documentation-conformance input, plus all focused semantic
+fixtures. Every `wfr-generics 1` record matches the seed byte-for-byte on two
+independent graph loads and verifies ambient-region release. The generic report
+runs the complete typechecker, including memory-safety and comptime behavior, so
+its diagnostic record is a full-corpus accept/reject sweep as well as an
+instance-set comparison. The focused generic cases cover recursive
+self-instantiation, conflicting and missing type-argument inference, explicit
+type-argument arity, post-substitution argument checking, and a 19-instance R22
+matrix. The matrix covers signed and unsigned integers, floats, bool,
 references, arrays, slices, function types, and applied struct/enum nominal
 types. Cross-module coverage requires one shared `identity__i32` and distinct
 `identity__m2_Token` / `identity__m3_Token` instances. The seed producer is
-`zig build parity -- generics <source> <output-file>`.
+`zig build parity -- generics <source> <output-file>`; expected text is forced
+to LF by the snapshot directory's `.gitattributes`.
 
 `generics.wfr` owns structural type hashing and equality-driven cache lookup,
 substitution, one-way template unification, R22 spelling, and graph-wide
@@ -564,15 +570,18 @@ Comptime evaluation and branch selection are run from the repository root:
 zig build ore -- test compiler/wfr/comptime_parity.wfr
 ```
 
-`compiler/wfr/comptime_parity.manifest` selects **152** inputs: all 130
-memory-safety inputs plus `examples/comptime_branches.wfr` and 21 focused
-comptime fixtures. Every `wfr-comptime 1` record matches the seed byte-for-byte
-on two independent graph loads and verifies ambient-region release. The seed
-producer is `zig build parity -- comptime <source> <output-file>`. Records contain
-canonical comptime values and their structural type hashes, selected `comptime
-if` branches, and the ordinary semantic diagnostic record. Values are ordered by
+`compiler/wfr/comptime_parity.manifest` selects the same **162** inputs as the
+complete generic sweep. Every `wfr-comptime 1` record matches the seed
+byte-for-byte on two independent graph loads and verifies ambient-region
+release. The seed producer is
+`zig build parity -- comptime <source> <output-file>`. Records contain canonical
+comptime values and their structural type hashes, selected `comptime if`
+branches, and the ordinary semantic diagnostic record. Values are ordered by
 source module, comptime-form rank, best-effort source location, and finally AST
-order for locationless nodes; internal node handles are not serialized.
+order for locationless nodes; internal node handles are not serialized. A node
+without a seed-compatible source location sorts in source slot zero rather than
+acquiring a module from a descendant that the seed's location walk would not
+visit.
 
 `comptime_eval.wfr` interprets scalar operations, short-circuiting and numeric
 casts; lexical blocks, assignment, loops and unlabeled control flow; arrays,
@@ -588,6 +597,18 @@ ambient region. Focused fixtures cover runtime values, invalid conditions,
 bounds and division failures, missing returns, static-initializer failures,
 builtin arity/type errors, assertions and generic constraints, labeled control,
 propagation, and both execution limits.
+
+The semantic performance smoke runs the eight direct debug executables
+`wfr-bin/module_graph_parity.exe`, `resolve_parity.exe`, `type_parity.exe`,
+`type_diagnostic_parity.exe`, `semantic_core_parity.exe`, `generics_parity.exe`,
+`memory_safety_parity.exe`, and `comptime_parity.exe` after building them through
+their respective test commands. On 2026-12-19, five complete Windows x86_64 runs
+on an AMD Ryzen 5 5625U took **35.267–36.008 seconds** wall-clock, with a
+**35.595-second** median. This includes process startup, manifest and snapshot
+I/O, two independent graph loads per case, all pass-unit tests, and region
+accounting. The reference-host budget for the complete suite is **45.0 seconds**;
+exceeding it requires investigation before the semantic performance gate is
+considered green.
 
 ### 4.2 Explicit baseline divergences
 
@@ -829,11 +850,15 @@ same determinism requirement.
 
 ### 5.14 Comptime inputs
 
-`compiler/wfr/comptime_parity.manifest` maps 152 entries to seed-generated
+`compiler/wfr/comptime_parity.manifest` maps 162 entries to seed-generated
 `wfr-comptime 1` records under `tests/parity/comptime/expected/`. It includes the
-complete memory-safety manifest, both ordinary comptime examples, and focused
-sources under `tests/parity/comptime/` for builtins, generic specialization,
-cross-module calls, scalar and aggregate values, every comptime diagnostic
-class, and execution limits. `cross_module_math.wfr` is import support rather
-than a separate entry. Snapshot text uses LF on every host, enforced by the
-scoped `.gitattributes` rule in the expected directory.
+complete memory-safety manifest, both ordinary comptime examples, every ordinary
+and documentation input deferred by the intermediate semantic manifests, both
+focused module-graph negatives, and focused sources under
+`tests/parity/comptime/` for builtins, generic specialization, cross-module
+calls, scalar and aggregate values, every comptime diagnostic class, and
+execution limits. `cross_module_math.wfr` is import support rather than a
+separate entry. The generic manifest covers the same 162-entry union and stores
+its mangle and diagnostic records under `tests/parity/generics/expected/`.
+Snapshot text uses LF on every host, enforced by scoped `.gitattributes` rules in
+both expected directories.

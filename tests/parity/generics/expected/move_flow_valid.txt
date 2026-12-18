@@ -1,0 +1,5 @@
+wfr-generics 1
+entry "move_flow_valid.wfr"
+instances
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

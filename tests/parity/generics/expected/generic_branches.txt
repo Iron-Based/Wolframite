@@ -1,0 +1,7 @@
+wfr-generics 1
+entry "generic_branches.wfr"
+instances
+m0:select_field__m0_Plain
+m0:select_field__m0_Sized
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

@@ -1,0 +1,5 @@
+wfr-generics 1
+entry "moves.wfr"
+instances
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

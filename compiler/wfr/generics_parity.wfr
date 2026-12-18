@@ -74,8 +74,8 @@ test "generic instances and mangle sets match the seed twice" {
             assert(check_case(source_path, expected_path))
             count += 1 as usize
         }
-        assert(count == 118)
-        print("generics parity: 118 corpus dumps passed twice")
+        assert(count == 162)
+        print("generics parity: 162 corpus dumps passed twice")
     }
     assert(mem.allocation_count() == baseline)
 }

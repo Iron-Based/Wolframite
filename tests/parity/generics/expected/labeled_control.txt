@@ -1,0 +1,7 @@
+wfr-generics 1
+entry "labeled_control.wfr"
+instances
+diagnostics
+rejected errors=2 warnings=0 notes=0 infos=0
+error semantic labeled_control.wfr:5:9
+error semantic labeled_control.wfr:13:9

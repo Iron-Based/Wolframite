@@ -1,0 +1,8 @@
+wfr-comptime 1
+entry "separate_objects.wfr"
+values
+value type=16283348398407043051 int 42
+value type=16283348398407043051 int 3
+branches
+diagnostics
+accepted errors=0 warnings=0 notes=0 infos=0

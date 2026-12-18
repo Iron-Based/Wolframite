@@ -75,8 +75,8 @@ test "comptime values and branches match the seed twice" {
             assert(check_case(source_path, expected_path))
             count += 1 as usize
         }
-        assert(count == 152)
-        print("comptime parity: 152 corpus dumps passed twice")
+        assert(count == 162)
+        print("comptime parity: 162 corpus dumps passed twice")
     }
     assert(mem.allocation_count() == baseline)
 }

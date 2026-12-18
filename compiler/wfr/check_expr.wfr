@@ -777,6 +777,103 @@ fn infer_args(
     return result
 }
 
+fn infer_pipe_composition(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, value_node: u32, function_node: u32) -> types.TypeIdx {
+    let function_type = infer_expr(ctx, graph, function_node, types.none_type())
+    mut params = list.new[types.TypeIdx]()
+    mut result = types.none_type()
+    if !signature_parts(&ctx.*, function_type, &mut params, &mut result) {
+        { let _ = infer_expr(ctx, graph, value_node, types.none_type()) }
+        { check_context.error_at(ctx, graph, idx, "CompositionType", "'pipe' expects a function") }
+        return types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+    }
+    if params.len != 1 {
+        { let _ = infer_expr(ctx, graph, value_node, types.none_type()) }
+        { check_context.error_at(ctx, graph, idx, "CompositionArity", "'pipe' expects a function of one argument") }
+        return types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+    }
+    let value_type = infer_expr(ctx, graph, value_node, types.none_type())
+    let expected = list.read_at[types.TypeIdx](params.data, 0 as usize)
+    let pool = check_context.pool_of(&ctx.*)
+    if !types.types_equal(&pool, expected, value_type) {
+        let expected_name = check_context.type_name(&ctx.*, &graph.*, expected)
+        let actual_name = check_context.type_name(&ctx.*, &graph.*, value_type)
+        { check_context.error_at(ctx, graph, idx, "CompositionArgumentType", "argument 1 expects '" + expected_name + "' but got '" + actual_name + "'") }
+    }
+    return result
+}
+
+fn infer_compose_composition(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, first_node: u32, second_node: u32) -> types.TypeIdx {
+    let first_type = infer_expr(ctx, graph, first_node, types.none_type())
+    let second_type = infer_expr(ctx, graph, second_node, types.none_type())
+    mut first_params = list.new[types.TypeIdx]()
+    mut second_params = list.new[types.TypeIdx]()
+    mut first_result = types.none_type()
+    mut second_result = types.none_type()
+    if !signature_parts(&ctx.*, first_type, &mut first_params, &mut first_result) || !signature_parts(&ctx.*, second_type, &mut second_params, &mut second_result) {
+        { check_context.error_at(ctx, graph, idx, "CompositionType", "'compose' expects two functions") }
+        return types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+    }
+    if first_params.len != 1 || second_params.len != 1 {
+        { check_context.error_at(ctx, graph, idx, "CompositionArity", "'compose' expects functions of one argument") }
+        return types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+    }
+    let expected = list.read_at[types.TypeIdx](first_params.data, 0 as usize)
+    let pool = check_context.pool_of(&ctx.*)
+    if !types.types_equal(&pool, expected, second_result) {
+        let expected_name = check_context.type_name(&ctx.*, &graph.*, expected)
+        let actual_name = check_context.type_name(&ctx.*, &graph.*, second_result)
+        { check_context.error_at(ctx, graph, idx, "CompositionArgumentType", "argument 1 expects '" + expected_name + "' but got '" + actual_name + "'") }
+    }
+    mut result_params = list.new[types.TypeIdx]()
+    { let _ = list.append(&mut result_params, list.read_at[types.TypeIdx](second_params.data, 0 as usize)) }
+    return check_context.add_function(ctx, result_params, first_result)
+}
+
+fn infer_curry_composition(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, function_node: u32) -> types.TypeIdx {
+    let function_type = infer_expr(ctx, graph, function_node, types.none_type())
+    mut params = list.new[types.TypeIdx]()
+    mut result = types.none_type()
+    if !signature_parts(&ctx.*, function_type, &mut params, &mut result) {
+        { check_context.error_at(ctx, graph, idx, "CompositionType", "'curry' expects a function") }
+        return types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+    }
+    if params.len != 2 {
+        { check_context.error_at(ctx, graph, idx, "CompositionArity", "'curry' expects a function of two arguments") }
+        return types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+    }
+    mut inner_params = list.new[types.TypeIdx]()
+    { let _ = list.append(&mut inner_params, list.read_at[types.TypeIdx](params.data, 1 as usize)) }
+    let inner = check_context.add_function(ctx, inner_params, result)
+    mut outer_params = list.new[types.TypeIdx]()
+    { let _ = list.append(&mut outer_params, list.read_at[types.TypeIdx](params.data, 0 as usize)) }
+    return check_context.add_function(ctx, outer_params, inner)
+}
+
+fn infer_uncurry_composition(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, function_node: u32) -> types.TypeIdx {
+    let function_type = infer_expr(ctx, graph, function_node, types.none_type())
+    mut outer_params = list.new[types.TypeIdx]()
+    mut inner_type = types.none_type()
+    if !signature_parts(&ctx.*, function_type, &mut outer_params, &mut inner_type) {
+        { check_context.error_at(ctx, graph, idx, "CompositionType", "'uncurry' expects a function") }
+        return types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+    }
+    if outer_params.len != 1 {
+        { check_context.error_at(ctx, graph, idx, "CompositionArity", "'uncurry' expects a function of one argument") }
+        return types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+    }
+    mut inner_params = list.new[types.TypeIdx]()
+    mut result = types.none_type()
+    if !signature_parts(&ctx.*, inner_type, &mut inner_params, &mut result) || inner_params.len != 1 {
+        let actual_name = check_context.type_name(&ctx.*, &graph.*, inner_type)
+        { check_context.error_at(ctx, graph, idx, "CompositionType", "'uncurry' expects a function returning a function, got '" + actual_name + "'") }
+        return types.type_index(check_context.builtins_of(&ctx.*).void_ty)
+    }
+    mut params = list.new[types.TypeIdx]()
+    { let _ = list.append(&mut params, list.read_at[types.TypeIdx](outer_params.data, 0 as usize)) }
+    { let _ = list.append(&mut params, list.read_at[types.TypeIdx](inner_params.data, 0 as usize)) }
+    return check_context.add_function(ctx, params, result)
+}
+
 fn infer_prelude_call(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, slot: u8, args: list.List[ast.NodeIdx]) -> types.TypeIdx {
     { check_calls.check_prelude_arity(ctx, graph, idx, slot, args.len) }
     if slot == 6 {
@@ -794,13 +891,34 @@ fn infer_prelude_call(ctx: &mut check_context.Checker, graph: &mut module_graph.
         return finish(ctx, idx, result)
     }
     if !check_calls.prelude_is_io(slot) {
-        mut index: usize = 0
-        while index < args.len {
-            let arg = list.read_at[ast.NodeIdx](args.data, index)
-            { let _ = infer_expr(ctx, graph, arg.value, types.none_type()) }
-            index += 1 as usize
+        if check_calls.prelude_param_count(slot) != args.len {
+            mut index: usize = 0
+            while index < args.len {
+                let arg = list.read_at[ast.NodeIdx](args.data, index)
+                { let _ = infer_expr(ctx, graph, arg.value, types.none_type()) }
+                index += 1 as usize
+            }
+            return finish(ctx, idx, types.type_index(check_context.builtins_of(&ctx.*).void_ty))
         }
-        return finish(ctx, idx, types.type_index(ctx.inferred_ty))
+        if slot == 7 {
+            let value = list.read_at[ast.NodeIdx](args.data, 0 as usize)
+            let function = list.read_at[ast.NodeIdx](args.data, 1 as usize)
+            let result = infer_pipe_composition(ctx, graph, idx, value.value, function.value)
+            return finish(ctx, idx, result)
+        }
+        if slot == 8 {
+            let first = list.read_at[ast.NodeIdx](args.data, 0 as usize)
+            let second = list.read_at[ast.NodeIdx](args.data, 1 as usize)
+            let result = infer_compose_composition(ctx, graph, idx, first.value, second.value)
+            return finish(ctx, idx, result)
+        }
+        let function = list.read_at[ast.NodeIdx](args.data, 0 as usize)
+        if slot == 9 {
+            let result = infer_curry_composition(ctx, graph, idx, function.value)
+            return finish(ctx, idx, result)
+        }
+        let result = infer_uncurry_composition(ctx, graph, idx, function.value)
+        return finish(ctx, idx, result)
     }
     let exact = check_calls.prelude_param_count(slot) == args.len
     mut params = list.new[types.TypeIdx]()
@@ -1177,10 +1295,21 @@ fn check_stmt(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
     if kind == ast.return_stmt_kind() as u8 {
         if node.child0 != 0 {
             let expected = types.type_index(ctx.return_type)
-            let actual = infer_expr_expected(ctx, graph, node.child0, expected)
             let pool = check_context.pool_of(&ctx.*)
-            if !types.types_equal(&pool, expected, actual) {
-                { check_context.report_type_mismatch(ctx, graph, idx, expected, actual, 4) }
+            mut expected_sem = types.new_sem_type(types.void_kind())
+            { types.read_type(&pool, expected, &mut expected_sem) }
+            mut actual = types.none_type()
+            mut fixed = expected
+            if expected_sem.kind == types.inferred_kind() as u8 {
+                actual = infer_expr(ctx, graph, node.child0, types.none_type())
+                fixed = check_context.resolve_placeholder(ctx, expected, actual)
+                ctx.return_type = fixed.value
+            } else {
+                actual = infer_expr_expected(ctx, graph, node.child0, expected)
+            }
+            let current_pool = check_context.pool_of(&ctx.*)
+            if !types.types_equal(&current_pool, fixed, actual) {
+                { check_context.report_type_mismatch(ctx, graph, idx, fixed, actual, 4) }
             }
         }
         { let _ = finish(ctx, idx, types.type_index(check_context.builtins_of(&ctx.*).void_ty)) }
@@ -1468,6 +1597,16 @@ fn infer_expr_expected(ctx: &mut check_context.Checker, graph: &mut module_graph
     return result
 }
 
+fn valid_char_literal(ctx: &check_context.Checker, node: ast.Node) -> bool {
+    let raw = check_context.name_of(ctx, check_context.ref0_value(node))
+    if raw.len < 2 { return false }
+    let body_len = raw.len - 2
+    if body_len == 1 { return raw[1] != '\\' }
+    if body_len != 2 || raw[1] != '\\' { return false }
+    let escaped = raw[2]
+    return escaped == 'n' || escaped == 'r' || escaped == 't' || escaped == '0' || escaped == '\\' || escaped == '"' || escaped == '\''
+}
+
 fn infer_expr(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32, expected: types.TypeIdx) -> types.TypeIdx {
     if idx == 0 { return types.type_index(check_context.builtins_of(&ctx.*).void_ty) }
     if check_context.is_checked(&ctx.*, idx) { return check_context.stored_type(&ctx.*, idx) }
@@ -1481,7 +1620,12 @@ fn infer_expr(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
         return finish(ctx, idx, types.type_index(result.value))
     }
     if kind == ast.string_literal_kind() as u8 { return finish(ctx, idx, types.type_index(builtins.string_ty)) }
-    if kind == ast.char_literal_kind() as u8 { return finish(ctx, idx, types.type_index(builtins.u8_ty)) }
+    if kind == ast.char_literal_kind() as u8 {
+        if !valid_char_literal(&ctx.*, node) {
+            { check_context.error_at(ctx, graph, idx, "CharacterLiteral", "character literal must contain exactly one byte") }
+        }
+        return finish(ctx, idx, types.type_index(builtins.u8_ty))
+    }
     if kind == ast.bool_literal_kind() as u8 { return finish(ctx, idx, types.type_index(builtins.bool_ty)) }
     if kind == ast.null_literal_kind() as u8 { return finish(ctx, idx, types.type_index(builtins.void_ty)) }
     if kind == ast.identifier_kind() as u8 || kind == ast.fn_ref_kind() as u8 {
@@ -1724,7 +1868,7 @@ fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], m
         .comptime_block_depth = 0,
         .in_comptime = 0,
         .in_function = 0,
-        .memory_safety = if memory_only || comptime_only { 1 as u8 } else { 0 as u8 },
+        .memory_safety = if generic_only || memory_only || comptime_only { 1 as u8 } else { 0 as u8 },
         .failed = 0,
     }
     if !check_context.append_text(out, if generic_only { "wfr-generics 1\nentry " } else if memory_only { "wfr-memory-safety 1\nentry " } else if comptime_only { "wfr-comptime 1\nentry " } else { "wfr-semantic-core 1\nentry " }) { return false }
@@ -1761,7 +1905,7 @@ fn write_report(graph: &mut module_graph.ModuleGraph, out: &mut list.List[u8], m
                     decl_index += 1 as usize
                 }
             }
-            if (memory_only || comptime_only) && module.node != 0 {
+            if (generic_only || memory_only || comptime_only) && module.node != 0 {
                 { definite_init.check_module(&mut ctx, graph, module.node) }
             }
             module_index += 1 as usize

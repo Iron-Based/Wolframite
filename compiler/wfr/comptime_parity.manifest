@@ -150,3 +150,13 @@ tests/parity/comptime/unknown_condition.wfr|tests/parity/comptime/expected/unkno
 tests/parity/comptime/generic_assertion.wfr|tests/parity/comptime/expected/generic_assertion.txt
 tests/parity/comptime/scalar_values.wfr|tests/parity/comptime/expected/scalar_values.txt
 tests/parity/comptime/assignment_errors.wfr|tests/parity/comptime/expected/assignment_errors.txt
+.zig-cache/parity-work/sources/docs/semantics/001/main.wfr|tests/parity/comptime/expected/docs_semantics_001.txt
+examples/aggregate_args.wfr|tests/parity/comptime/expected/examples_aggregate_args.txt
+examples/bootstrap/main.wfr|tests/parity/comptime/expected/examples_bootstrap_main.txt
+examples/composition.wfr|tests/parity/comptime/expected/examples_composition.txt
+examples/separate_objects.wfr|tests/parity/comptime/expected/examples_separate_objects.txt
+examples/wfr_abi_host.wfr|tests/parity/comptime/expected/examples_wfr_abi_host.txt
+tests/parity/corpus/bad_escape.wfr|tests/parity/comptime/expected/negative_bad_escape.txt
+tests/parity/module_graph/import_ambiguity.wfr|tests/parity/comptime/expected/import_ambiguity.txt
+tests/parity/module_graph/missing_import.wfr|tests/parity/comptime/expected/missing_import.txt
+tests/parity/types/type_model.wfr|tests/parity/comptime/expected/type_model.txt
