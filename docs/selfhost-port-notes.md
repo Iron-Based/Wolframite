@@ -150,7 +150,7 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 | 7 | Alias shims: `fmt.zig`, `smelt` alias, dual exports in `root.zig` | One formatter module, explicit names, no re-export chains | at retirement | open |
 | 8 | Stock scaffold `src/main.zig` / `src/root.zig` | Deleted at retirement | `src/` | open |
 | 9 | Frontend ↔ Tungsten coupled by the in-process Zig `api.zig` | Only `wfr_abi` text crosses the boundary, in both the host-shim and post-port configurations | host shim + backend swap | open |
-| 10 | IR builder (`api.zig`) and printer as separate canonicalization paths | One spellings/canonicalization table shared by emitter, printer, and reader; round-trip tests keep them honest | emitter + `be_reader.wfr` | open |
+| 10 | IR builder (`api.zig`) and printer as separate canonicalization paths | One spellings/canonicalization table shared by emitter, printer, and reader; round-trip tests keep them honest | emitter + `be_reader.wfr` | open — emitter half landed: the spellings table, canonical writer, and 160-snapshot round-trip live in `emit_ir.wfr`; the reader and backend printer complete the row with the backend port |
 | 11 | Ferro's seven files layered by accident of growth | Explicit layering inside `ferro/`: object reader → resolution → layout → executable emission | `libs/backend/src/ferro/` | open |
 | 12 | Diagnostics constructed ad hoc per pass | One `Diagnostic` model (code, span, message, notes) shared frontend-wide from the first ported pass | `lib/diagnostics.wfr` | **closed** |
 | 13 | Zig package imports (`@import("Tungsten")`, `"compiler"`) as module glue | The wfc program rooted at `compiler/wfr/` as a relative-file module graph; ore builds the entry | `compiler/wfr/main.wfr` | **closed by this document** (layout established; build wiring lands with the driver) |
@@ -610,6 +610,67 @@ accounting. The reference-host budget for the complete suite is **45.0 seconds**
 exceeding it requires investigation before the semantic performance gate is
 considered green.
 
+The `wfr_abi` emitter's dedicated H5 check is run from the repository root:
+
+```text
+zig build ore -- test compiler/wfr/emit_ir_parity.wfr
+```
+
+`compiler/wfr/emit_ir_parity.manifest` selects all **160** seed-generated
+`module.wfir` snapshots (every accepted corpus input at H5, both targets). Each
+snapshot is parsed into `compiler/wfr/emit_ir.wfr`'s IR model and re-emitted
+with its canonical writer; the bytes must equal the snapshot exactly, and a
+second independent parse+write must reproduce them (the harness's
+`print(parse(input)) == input` invariant, driven against the seed printer's own
+output). The parser is test scaffolding shaped by `docs/wfr_abi.md` and the
+seed reader's block-range reconstruction (anchored first_inst from explicit
+result slots, unanchored blocks first-fit into gaps, physical replay through
+the builder); the productized reader with diagnostics and verification lands
+with the backend port (`be_reader.wfr`). Focused tests cover type spellings, the seed
+printer's golden module (byte-for-byte against `libs/backend/src/api.zig`'s
+golden), canonical string/float/signed-constant spellings, every remaining
+instruction form, malformed-value rejection (symbol grammar, empty jump
+table), the literal pool's `__wfr_$str_N` naming, and payload split/recombine
+round-trips. The manifest run verifies that its ambient region releases all
+allocations.
+
+The emitter performance smoke is the direct `wfr-bin/emit_ir_parity.exe` run
+after the test build. On 2026-12-20, a Windows x86_64 debug run on an AMD
+Ryzen 5 5625U processed all 320 parse+emit round-trips (160 modules twice),
+the unit tests, and region accounting in **2.07 seconds** wall-clock. The
+recorded reference-host budget is **3.0 seconds**; exceeding it requires
+investigation before the emitter performance gate is considered green.
+
+### 4.1.1 Backend findings recorded during the emitter port
+
+The stage-0 seed compiling the wfc tree exposed lowering/codegen pitfalls that
+every later ported module must respect. They are worked around inside the wfc
+sources; each is a candidate backend fix, not a language change:
+
+- Typed pointer **stores** are pointer-width (8 bytes) regardless of the
+  pointee type, so `((addr as &mut u32)).* = v` clobbers four neighboring
+  bytes. All compact-pool stores go through `list.write_at[T]` (exact
+  `@sizeOf(T)` byte copies). Field stores on structs are field-width and safe.
+- Language **slice indexing assumes 8-byte slots**: `slice[i]` reads at
+  `data + i * 8`, so 4-byte-element pools must be read with
+  `list.read_at[T](addr, i)`. Slices whose elements are 1 or 8 bytes index
+  correctly. For the same reason, every u32 list parameter crosses module
+  boundaries as a compact `(address, count)` pair.
+- **Shifts trap** (`u64 >> 32` and i64 shifts raise illegal instruction) and
+  chained casts (`x as i64 as u64`) trap; single casts and `+ - * / & ^ |`
+  behave. 64-bit payload splitting therefore uses div/and and recombination
+  uses multiply-add (`emit_ir.wfr`'s `uint_operands`/`signed_of`).
+- A **nested call as a call argument** mis-lowers (the known `write_at` value
+  case generalizes); results are hoisted to locals before the outer call.
+- **Multi-line boolean conditions** (an operator continuing onto the next
+  line) mis-evaluate; conditions are single-line.
+- A struct **field of aggregate type passed as a by-value argument** (and
+  nested aggregate struct-literal fields) mis-copies, so persisted structs keep
+  their payloads in flat scalar columns (`name_start`/`name_len` instead of a
+  nested `StringRef`) — the established port convention, now load-bearing.
+- Module-level `let` constants are not visible across imports; shared
+  constants get accessor functions (`iconst_opcode()`, `linux_target()`).
+
 ### 4.2 Explicit baseline divergences
 
 The following current behaviors are recorded, not hidden by the green harness:
@@ -635,6 +696,11 @@ The following current behaviors are recorded, not hidden by the green harness:
   including direct reads and reads inside ordinary or prelude calls. The
   memory-safety port preserves that accept/reject behavior for parity; ordinary
   deferred-expression typing and cleanup behavior are unchanged.
+- The wfc emitter's builder rejects values the seed's would serialize into
+  non-conforming text: function/global/extern names must match the version 1
+  `symbol` grammar and an empty `table_switch` is an error (`emit_ir.wfr`
+  header comment). No corpus input reaches these paths, so H1–H7 parity is
+  unaffected; the rejection is the ledger's checked-constructor cleanup.
 
 ## 5. Corpus manifest
 

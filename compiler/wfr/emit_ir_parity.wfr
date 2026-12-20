@@ -1,0 +1,1230 @@
+// H5 emitter parity: every seed-produced canonical `module.wfir` snapshot is
+// parsed into the emit_ir model and re-emitted; the bytes must equal the
+// snapshot exactly (the harness's print∘parse invariant, driven against the
+// seed printer's own output). The parser here is test scaffolding shaped by
+// docs/wfr_abi.md and the seed reader's block-range reconstruction; the
+// productized reader with diagnostics and verification is the backend port
+// (be_reader.wfr).
+
+import emit_ir
+import lib::fs
+import lib::list
+import lib::mem
+import lib::string_builder
+
+let parse_ok: u8 = 0
+let parse_syntax: u8 = 1
+let parse_anchor: u8 = 2
+let parse_layout: u8 = 3
+let parse_symbol: u8 = 4
+let parse_fn_header: u8 = 5
+let parse_return_type: u8 = 6
+let parse_param_count: u8 = 7
+
+// ---------------------------------------------------------------------------
+// Byte cursor over one module's text
+// ---------------------------------------------------------------------------
+
+fn peek(text: []u8, pos: usize) -> u8 {
+    if pos >= text.len as usize { return 0 }
+    return text[pos]
+}
+
+// Consumes s if it appears at pos; reports whether it matched.
+fn take(text: []u8, pos: &mut usize, s: String) -> bool {
+    let n = s.len as usize
+    let p = pos.*
+    if p + n > text.len as usize { return false }
+    mut i: usize = 0
+    while i < n {
+        if text[p + i] != s[i] { return false }
+        i += 1 as usize
+    }
+    pos.* = p + n
+    return true
+}
+
+fn take_byte(text: []u8, pos: &mut usize, b: u8) -> bool {
+    if pos.* >= text.len as usize { return false }
+    if text[pos.*] != b { return false }
+    pos.* += 1 as usize
+    return true
+}
+
+fn skip_spaces(text: []u8, pos: &mut usize) {
+    while pos.* < text.len as usize {
+        let b = text[pos.*]
+        if b != ' ' && b != '\t' { return }
+        pos.* += 1 as usize
+    }
+}
+
+// Decimal uint.
+fn take_uint(text: []u8, pos: &mut usize, out: &mut u64) -> bool {
+    out.* = 0
+    let p = pos.*
+    if p >= text.len as usize { return false }
+    if text[p] < '0' || text[p] > '9' { return false }
+    mut value: u64 = 0
+    mut q = p
+    while q < text.len as usize && text[q] >= '0' && text[q] <= '9' {
+        value = value * 10 + (text[q] - '0') as u64
+        q += 1 as usize
+    }
+    pos.* = q
+    out.* = value
+    return true
+}
+
+// Decimal i64 with optional '-'.
+fn take_int(text: []u8, pos: &mut usize, out: &mut i64) -> bool {
+    out.* = 0
+    mut negative = false
+    let p = pos.*
+    if p < text.len as usize && text[p] == '-' {
+        negative = true
+        pos.* = p + 1 as usize
+    }
+    mut magnitude: u64 = 0
+    if !take_uint(text, pos, &mut magnitude) { return false }
+    let magnitude_i: i64 = magnitude as i64
+    if negative {
+        out.* = 0 - magnitude_i
+        return true
+    }
+    out.* = magnitude_i
+    return true
+}
+
+// A version 1 `symbol` (docs/wfr_abi.md §3): the slice runs while symbol
+// characters continue.
+fn take_symbol(text: []u8, pos: &mut usize, out_start: &mut usize, out_len: &mut usize) -> bool {
+    let p = pos.*
+    if p >= text.len as usize { return false }
+    let first = text[p]
+    let start_ok = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || first == '.' || first == '$'
+    if !start_ok { return false }
+    let total = text.len as usize
+    mut q = p + 1 as usize
+    while q < total {
+        let b = text[q]
+        let rest = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '.' || b == '$' || b == '-'
+        if !rest { break }
+        q += 1 as usize
+    }
+    pos.* = q
+    out_start.* = p
+    out_len.* = q - p
+    return true
+}
+
+// ---------------------------------------------------------------------------
+// Inverse spellings
+// ---------------------------------------------------------------------------
+
+fn opcode_of(name: String) -> u32 {
+    if string_eq(name, "iconst") { return emit_ir.iconst_opcode() as u32 }
+    if string_eq(name, "fconst") { return emit_ir.fconst_opcode() as u32 }
+    if string_eq(name, "add") { return emit_ir.add_opcode() as u32 }
+    if string_eq(name, "sub") { return emit_ir.sub_opcode() as u32 }
+    if string_eq(name, "mul") { return emit_ir.mul_opcode() as u32 }
+    if string_eq(name, "sdiv") { return emit_ir.sdiv_opcode() as u32 }
+    if string_eq(name, "udiv") { return emit_ir.udiv_opcode() as u32 }
+    if string_eq(name, "srem") { return emit_ir.srem_opcode() as u32 }
+    if string_eq(name, "urem") { return emit_ir.urem_opcode() as u32 }
+    if string_eq(name, "and") { return emit_ir.and_opcode() as u32 }
+    if string_eq(name, "or") { return emit_ir.or_opcode() as u32 }
+    if string_eq(name, "xor") { return emit_ir.xor_opcode() as u32 }
+    if string_eq(name, "shl") { return emit_ir.shl_opcode() as u32 }
+    if string_eq(name, "shr") { return emit_ir.shr_opcode() as u32 }
+    if string_eq(name, "fadd") { return emit_ir.fadd_opcode() as u32 }
+    if string_eq(name, "fsub") { return emit_ir.fsub_opcode() as u32 }
+    if string_eq(name, "fmul") { return emit_ir.fmul_opcode() as u32 }
+    if string_eq(name, "fdiv") { return emit_ir.fdiv_opcode() as u32 }
+    if string_eq(name, "icmp") { return emit_ir.icmp_eq_opcode() as u32 }
+    if string_eq(name, "fcmp") { return emit_ir.fcmp_oeq_opcode() as u32 }
+    if string_eq(name, "br") { return emit_ir.br_opcode() as u32 }
+    if string_eq(name, "cond_br") { return emit_ir.cond_br_opcode() as u32 }
+    if string_eq(name, "table_switch") { return emit_ir.table_switch_opcode() as u32 }
+    if string_eq(name, "ret") { return emit_ir.ret_opcode() as u32 }
+    if string_eq(name, "ret_void") { return emit_ir.ret_void_opcode() as u32 }
+    if string_eq(name, "trap") { return emit_ir.trap_opcode() as u32 }
+    if string_eq(name, "call") { return emit_ir.call_opcode() as u32 }
+    if string_eq(name, "call_ptr") { return emit_ir.call_ptr_opcode() as u32 }
+    if string_eq(name, "extern_call") { return emit_ir.extern_call_opcode() as u32 }
+    if string_eq(name, "alloca") { return emit_ir.alloca_opcode() as u32 }
+    if string_eq(name, "load") { return emit_ir.load_opcode() as u32 }
+    if string_eq(name, "store") { return emit_ir.store_opcode() as u32 }
+    if string_eq(name, "ptr_add") { return emit_ir.ptr_add_opcode() as u32 }
+    if string_eq(name, "malloc") { return emit_ir.malloc_opcode() as u32 }
+    if string_eq(name, "global_addr") { return emit_ir.global_addr_opcode() as u32 }
+    if string_eq(name, "func_addr") { return emit_ir.func_addr_opcode() as u32 }
+    if string_eq(name, "sext") { return emit_ir.sext_opcode() as u32 }
+    if string_eq(name, "zext") { return emit_ir.zext_opcode() as u32 }
+    if string_eq(name, "trunc") { return emit_ir.trunc_opcode() as u32 }
+    if string_eq(name, "fptosi") { return emit_ir.fptosi_opcode() as u32 }
+    if string_eq(name, "sitofp") { return emit_ir.sitofp_opcode() as u32 }
+    if string_eq(name, "fptrunc") { return emit_ir.fptrunc_opcode() as u32 }
+    if string_eq(name, "fpext") { return emit_ir.fpext_opcode() as u32 }
+    if string_eq(name, "inttoptr") { return emit_ir.inttoptr_opcode() as u32 }
+    if string_eq(name, "ptrtoint") { return emit_ir.ptrtoint_opcode() as u32 }
+    if string_eq(name, "bitcast") { return emit_ir.bitcast_opcode() as u32 }
+    if string_eq(name, "phi") { return emit_ir.phi_opcode() as u32 }
+    return 4294967295
+}
+
+fn icmp_of(name: String) -> u32 {
+    if string_eq(name, "eq") { return emit_ir.icmp_eq_opcode() as u32 }
+    if string_eq(name, "ne") { return emit_ir.icmp_ne_opcode() as u32 }
+    if string_eq(name, "slt") { return emit_ir.icmp_slt_opcode() as u32 }
+    if string_eq(name, "sle") { return emit_ir.icmp_sle_opcode() as u32 }
+    if string_eq(name, "sgt") { return emit_ir.icmp_sgt_opcode() as u32 }
+    if string_eq(name, "sge") { return emit_ir.icmp_sge_opcode() as u32 }
+    if string_eq(name, "ult") { return emit_ir.icmp_ult_opcode() as u32 }
+    if string_eq(name, "ule") { return emit_ir.icmp_ule_opcode() as u32 }
+    if string_eq(name, "ugt") { return emit_ir.icmp_ugt_opcode() as u32 }
+    if string_eq(name, "uge") { return emit_ir.icmp_uge_opcode() as u32 }
+    return 4294967295
+}
+
+fn fcmp_of(name: String) -> u32 {
+    if string_eq(name, "oeq") { return emit_ir.fcmp_oeq_opcode() as u32 }
+    if string_eq(name, "one") { return emit_ir.fcmp_one_opcode() as u32 }
+    if string_eq(name, "olt") { return emit_ir.fcmp_olt_opcode() as u32 }
+    if string_eq(name, "ole") { return emit_ir.fcmp_ole_opcode() as u32 }
+    if string_eq(name, "ogt") { return emit_ir.fcmp_ogt_opcode() as u32 }
+    if string_eq(name, "oge") { return emit_ir.fcmp_oge_opcode() as u32 }
+    return 4294967295
+}
+
+// ---------------------------------------------------------------------------
+// Header, types, externs, globals
+// ---------------------------------------------------------------------------
+
+// Parses `%tN` and reports N.
+fn take_type_ref(text: []u8, pos: &mut usize, out: &mut u32) -> bool {
+    out.* = 0
+    if !take(text, pos, "%t") { return false }
+    mut value: u64 = 0
+    if !take_uint(text, pos, &mut value) { return false }
+    if value > 4294967294 { return false }
+    out.* = value as u32
+    return true
+}
+
+fn take_type_definition(text: []u8, pos: &mut usize, mod: &mut emit_ir.IrModule, out: &mut u32) -> bool {
+    out.* = 0
+    mut result = emit_ir.TypeIdx{ .value = 0 }
+    if take(text, pos, "void") {
+        if !emit_ir.add_void_type(mod, &mut result) { return false }
+        out.* = result.value
+        return true
+    }
+    if take(text, pos, "bool") {
+        if !emit_ir.add_bool_type(mod, &mut result) { return false }
+        out.* = result.value
+        return true
+    }
+    if take(text, pos, "ptr ") {
+        mut elem: u32 = 0
+        if !take_type_ref(text, pos, &mut elem) { return false }
+        if !emit_ir.add_pointer_type(mod, emit_ir.TypeIdx{ .value = elem }, &mut result) { return false }
+        out.* = result.value
+        return true
+    }
+    if take(text, pos, "fn_value ") {
+        mut signature: u32 = 0
+        if !take_type_ref(text, pos, &mut signature) { return false }
+        if !emit_ir.add_fn_value_type(mod, emit_ir.TypeIdx{ .value = signature }, &mut result) { return false }
+        out.* = result.value
+        return true
+    }
+    if take(text, pos, "fn(") {
+        let params = mem.alloc(64 * (@sizeOf(u32) as usize))
+        if params == 0 { return false }
+        mut count: usize = 0
+        mut first = true
+        while peek(text, pos.*) != ')' {
+            if first {
+                first = false
+            } else {
+                if !take(text, pos, ", ") { return false }
+            }
+            if count >= 64 { return false }
+            mut param: u32 = 0
+            if !take_type_ref(text, pos, &mut param) { return false }
+            list.write_at[u32](params, count, param)
+            count += 1 as usize
+        }
+        if !take(text, pos, ") -> ") { return false }
+        mut return_type: u32 = 0
+        if !take_type_ref(text, pos, &mut return_type) { return false }
+        if !emit_ir.add_function_type(mod, emit_ir.TypeIdx{ .value = return_type }, params, count, &mut result) { return false }
+        out.* = result.value
+        return true
+    }
+    // iN / uN / fN (single-letter prefixes, so no ambiguity with fn forms,
+    // which are consumed above).
+    if take(text, pos, "i") {
+        mut bits: u64 = 0
+        if !take_uint(text, pos, &mut bits) { return false }
+        if !emit_ir.add_int_type(mod, true, bits as u32, &mut result) { return false }
+        out.* = result.value
+        return true
+    }
+    if take(text, pos, "f") {
+        mut bits: u64 = 0
+        if !take_uint(text, pos, &mut bits) { return false }
+        if !emit_ir.add_float_type(mod, bits as u32, &mut result) { return false }
+        out.* = result.value
+        return true
+    }
+    if take(text, pos, "u") {
+        mut bits: u64 = 0
+        if !take_uint(text, pos, &mut bits) { return false }
+        if !emit_ir.add_int_type(mod, false, bits as u32, &mut result) { return false }
+        out.* = result.value
+        return true
+    }
+    return false
+}
+
+// Decodes a canonical string literal body (between the quotes) into bytes.
+fn take_escaped(text: []u8, pos: &mut usize, out: &mut list.List[u8]) -> bool {
+    mut i = pos.*
+    let total = text.len as usize
+    mut closed = false
+    while i < total {
+        let b = text[i]
+        if b == '"' {
+            closed = true
+            i += 1 as usize
+            break
+        }
+        if b != '\\' {
+            { let _ = list.append(out, b) }
+            i += 1 as usize
+            continue
+        }
+        if i + 1 >= total { return false }
+        let esc = text[i + 1]
+        if esc == 'n' {
+            { let _ = list.append(out, '\n') }
+        } else if esc == 'r' {
+            { let _ = list.append(out, '\r') }
+        } else if esc == 't' {
+            { let _ = list.append(out, '\t') }
+        } else if esc == '0' {
+            { let _ = list.append(out, 0 as u8) }
+        } else if esc == '"' {
+            { let _ = list.append(out, '"') }
+        } else if esc == '\\' {
+            { let _ = list.append(out, '\\') }
+        } else if esc == 'x' {
+            if i + 3 >= total { return false }
+            let high = hex_digit(text[i + 2])
+            let low = hex_digit(text[i + 3])
+            if high < 0 || low < 0 { return false }
+            { let _ = list.append(out, (high * 16 + low) as u8) }
+            i += 2 as usize
+        } else {
+            return false
+        }
+        i += 2 as usize
+    }
+    if !closed { return false }
+    pos.* = i
+    return true
+}
+
+fn hex_digit(b: u8) -> i32 {
+    if b >= '0' && b <= '9' { return (b - '0') as i32 }
+    if b >= 'a' && b <= 'f' { return (b - 'a') as i32 + 10 }
+    if b >= 'A' && b <= 'F' { return (b - 'A') as i32 + 10 }
+    return -1
+}
+
+// The global index whose name matches, searched in declaration order.
+fn global_by_name(mod: &emit_ir.IrModule, name: String) -> u32 {
+    let globals = { emit_ir.globals_of(&mod.*) }
+    mut i: usize = 0
+    while i < globals.len {
+        let global = list.read_at[emit_ir.Global](globals.data, i)
+        let bytes = { emit_ir.string_bytes(mod, global.name_start, global.name_len) }
+        if string_eq(bytes, name) {
+            return i as u32
+        }
+        i += 1 as usize
+    }
+    return 4294967295
+}
+
+// ---------------------------------------------------------------------------
+// Instruction lines
+// ---------------------------------------------------------------------------
+
+// A `%N` value reference.
+fn take_value_ref(text: []u8, pos: &mut usize, out: &mut u32) -> bool {
+    out.* = 0
+    if !take(text, pos, "%") { return false }
+    mut value: u64 = 0
+    if !take_uint(text, pos, &mut value) { return false }
+    if value > 4294967294 { return false }
+    out.* = value as u32
+    return true
+}
+
+// A `bbN` block reference.
+fn take_block_ref(text: []u8, pos: &mut usize, out: &mut u32) -> bool {
+    out.* = 0
+    if !take(text, pos, "bb") { return false }
+    mut value: u64 = 0
+    if !take_uint(text, pos, &mut value) { return false }
+    if value > 4294967294 { return false }
+    out.* = value as u32
+    return true
+}
+
+// An `@name` symbol reference; the slice points into the module text.
+fn take_at_symbol(text: []u8, pos: &mut usize, out_start: &mut usize, out_len: &mut usize) -> bool {
+    out_start.* = 0
+    out_len.* = 0
+    if !take(text, pos, "@") { return false }
+    return take_symbol(text, pos, out_start, out_len)
+}
+
+// A `( %v, %v, … )` argument list appended to pool_o; reports the run.
+fn take_args(text: []u8, pos: &mut usize, pool_o: &mut list.List[u32], out_start: &mut u32, out_len: &mut u32) -> bool {
+    out_start.* = 0
+    out_len.* = 0
+    if !take(text, pos, "(") { return false }
+    let start = pool_o.len
+    if !take(text, pos, ")") {
+        mut first = true
+        while peek(text, pos.*) != ')' {
+            if first {
+                first = false
+            } else {
+                if !take(text, pos, ", ") { return false }
+            }
+            mut value: u32 = 0
+            if !take_value_ref(text, pos, &mut value) { return false }
+            let appended = { list.append(pool_o, value) }
+            match appended { Ok(_) => {}, Err(_) => { return false } }
+        }
+        if !take(text, pos, ")") { return false }
+    }
+    out_start.* = start as u32
+    out_len.* = (pool_o.len - start) as u32
+    return true
+}
+
+// Splits a 64-bit payload into the compact { lo, hi } operand pair.
+fn append_payload(pool_o: &mut list.List[u32], bits: u64) -> bool {
+    let lo: u32 = (bits & 4294967295) as u32
+    let hi: u32 = (bits / 4294967296) as u32
+    let first = { list.append(pool_o, lo) }
+    match first { Ok(_) => {}, Err(_) => { return false } }
+    let second = { list.append(pool_o, hi) }
+    match second { Ok(_) => {}, Err(_) => { return false } }
+    return true
+}
+
+// Parses one instruction line's body (positioned after the 4-space indent,
+// through the end of line). See docs/wfr_abi.md §8 for the forms.
+fn parse_instruction(text: []u8, pos: &mut usize, mod: &mut emit_ir.IrModule, pool_o: &mut list.List[u32], out_opcode: &mut u32, out_type: &mut u32, out_ops_start: &mut u32, out_ops_len: &mut u32, out_result: &mut u32, has_result: &mut bool) -> bool {
+    out_opcode.* = 0
+    out_type.* = 0
+    out_ops_start.* = 0
+    out_ops_len.* = 0
+    out_result.* = 0
+    has_result.* = false
+    if peek(text, pos.*) == '%' {
+        if !take_value_ref(text, pos, out_result) { return false }
+        has_result.* = true
+        if !take(text, pos, " = ") { return false }
+    }
+    let word_start = pos.*
+    mut word_end = word_start
+    while word_end < text.len as usize {
+        let b = text[word_end]
+        if (b >= 'a' && b <= 'z') || b == '_' { word_end += 1 as usize } else { break }
+    }
+    if word_end == word_start { return false }
+    let word = text[word_start..word_end]
+    pos.* = word_end
+    let opcode = opcode_of(word)
+    if opcode == 4294967295 { return false }
+    out_opcode.* = opcode
+    let run_start = pool_o.len
+    if opcode == emit_ir.iconst_opcode() as u32 {
+        mut value: i64 = 0
+        if !take(text, pos, " ") { return false }
+        if !take_int(text, pos, &mut value) { return false }
+        if !append_payload(pool_o, value as u64) { return false }
+    } else if opcode == emit_ir.fconst_opcode() as u32 {
+        if !take(text, pos, " 0x") { return false }
+        mut bits: u64 = 0
+        mut d: usize = 0
+        while d < 16 {
+            let digit = hex_digit(peek(text, pos.*))
+            if digit < 0 { return false }
+            bits = bits * 16 + digit as u64
+            pos.* += 1 as usize
+            d += 1 as usize
+        }
+        if !append_payload(pool_o, bits) { return false }
+    } else if opcode >= emit_ir.icmp_eq_opcode() as u32 && opcode <= emit_ir.icmp_uge_opcode() as u32 {
+        if !take(text, pos, " ") { return false }
+        let pred_start = pos.*
+        mut pred_end = pred_start
+        while pred_end < text.len as usize && text[pred_end] >= 'a' && text[pred_end] <= 'z' { pred_end += 1 as usize }
+        let pred = text[pred_start..pred_end]
+        pos.* = pred_end
+        let mapped = icmp_of(pred)
+        if mapped == 4294967295 { return false }
+        out_opcode.* = mapped
+        if !take(text, pos, " ") { return false }
+        mut lhs: u32 = 0
+        if !take_value_ref(text, pos, &mut lhs) { return false }
+        if !take(text, pos, ", ") { return false }
+        mut rhs: u32 = 0
+        if !take_value_ref(text, pos, &mut rhs) { return false }
+        let first = { list.append(pool_o, lhs) }
+        match first { Ok(_) => {}, Err(_) => { return false } }
+        let second = { list.append(pool_o, rhs) }
+        match second { Ok(_) => {}, Err(_) => { return false } }
+    } else if opcode >= emit_ir.fcmp_oeq_opcode() as u32 && opcode <= emit_ir.fcmp_oge_opcode() as u32 {
+        if !take(text, pos, " ") { return false }
+        let pred_start = pos.*
+        mut pred_end = pred_start
+        while pred_end < text.len as usize && text[pred_end] >= 'a' && text[pred_end] <= 'z' { pred_end += 1 as usize }
+        let pred = text[pred_start..pred_end]
+        pos.* = pred_end
+        let mapped = fcmp_of(pred)
+        if mapped == 4294967295 { return false }
+        out_opcode.* = mapped
+        if !take(text, pos, " ") { return false }
+        mut lhs: u32 = 0
+        if !take_value_ref(text, pos, &mut lhs) { return false }
+        if !take(text, pos, ", ") { return false }
+        mut rhs: u32 = 0
+        if !take_value_ref(text, pos, &mut rhs) { return false }
+        let first = { list.append(pool_o, lhs) }
+        match first { Ok(_) => {}, Err(_) => { return false } }
+        let second = { list.append(pool_o, rhs) }
+        match second { Ok(_) => {}, Err(_) => { return false } }
+    } else if opcode == emit_ir.br_opcode() as u32 {
+        if !take(text, pos, " ") { return false }
+        mut target: u32 = 0
+        if !take_block_ref(text, pos, &mut target) { return false }
+        let appended = { list.append(pool_o, target) }
+        match appended { Ok(_) => {}, Err(_) => { return false } }
+    } else if opcode == emit_ir.cond_br_opcode() as u32 {
+        if !take(text, pos, " ") { return false }
+        mut cond: u32 = 0
+        if !take_value_ref(text, pos, &mut cond) { return false }
+        if !take(text, pos, ", ") { return false }
+        mut true_block: u32 = 0
+        if !take_block_ref(text, pos, &mut true_block) { return false }
+        if !take(text, pos, ", ") { return false }
+        mut false_block: u32 = 0
+        if !take_block_ref(text, pos, &mut false_block) { return false }
+        let first = { list.append(pool_o, cond) }
+        match first { Ok(_) => {}, Err(_) => { return false } }
+        let second = { list.append(pool_o, true_block) }
+        match second { Ok(_) => {}, Err(_) => { return false } }
+        let third = { list.append(pool_o, false_block) }
+        match third { Ok(_) => {}, Err(_) => { return false } }
+    } else if opcode == emit_ir.table_switch_opcode() as u32 {
+        if !take(text, pos, " ") { return false }
+        mut scrutinee: u32 = 0
+        if !take_value_ref(text, pos, &mut scrutinee) { return false }
+        if !take(text, pos, ", ") { return false }
+        mut first_value: i64 = 0
+        if !take_int(text, pos, &mut first_value) { return false }
+        if !take(text, pos, ", [") { return false }
+        let appended = { list.append(pool_o, scrutinee) }
+        match appended { Ok(_) => {}, Err(_) => { return false } }
+        let payload_ok = { append_payload(pool_o, first_value as u64) }
+        if !payload_ok { return false }
+        let count_slot = { list.append(pool_o, 0 as u32) }
+        match count_slot { Ok(_) => {}, Err(_) => { return false } }
+        let count_index = pool_o.len - 1 as usize
+        mut targets: u32 = 0
+        mut first = true
+        while peek(text, pos.*) != ']' {
+            if first {
+                first = false
+            } else {
+                if !take(text, pos, ", ") { return false }
+            }
+            mut target: u32 = 0
+            if !take_block_ref(text, pos, &mut target) { return false }
+            let appended = { list.append(pool_o, target) }
+            match appended { Ok(_) => {}, Err(_) => { return false } }
+            targets += 1 as u32
+        }
+        if !take(text, pos, "]") { return false }
+        list.write_at[u32](pool_o.data, count_index, targets)
+    } else if opcode == emit_ir.ret_opcode() as u32 {
+        if !take(text, pos, " ") { return false }
+        mut value: u32 = 0
+        if !take_value_ref(text, pos, &mut value) { return false }
+        let appended = { list.append(pool_o, value) }
+        match appended { Ok(_) => {}, Err(_) => { return false } }
+    } else if opcode == emit_ir.ret_void_opcode() as u32 || opcode == emit_ir.trap_opcode() as u32 {
+        // No operands.
+    } else if opcode == emit_ir.call_opcode() as u32 {
+        if !take(text, pos, " @fn") { return false }
+        mut callee: u64 = 0
+        if !take_uint(text, pos, &mut callee) { return false }
+        if callee > 4294967294 { return false }
+        let appended = { list.append(pool_o, callee as u32) }
+        match appended { Ok(_) => {}, Err(_) => { return false } }
+        mut arg_start: u32 = 0
+        mut arg_len: u32 = 0
+        if !take_args(text, pos, pool_o, &mut arg_start, &mut arg_len) { return false }
+    } else if opcode == emit_ir.call_ptr_opcode() as u32 {
+        if !take(text, pos, " ") { return false }
+        mut callee: u32 = 0
+        if !take_value_ref(text, pos, &mut callee) { return false }
+        let appended = { list.append(pool_o, callee) }
+        match appended { Ok(_) => {}, Err(_) => { return false } }
+        mut arg_start: u32 = 0
+        mut arg_len: u32 = 0
+        if !take_args(text, pos, pool_o, &mut arg_start, &mut arg_len) { return false }
+    } else if opcode == emit_ir.extern_call_opcode() as u32 {
+        if !take(text, pos, " ") { return false }
+        mut name_start: usize = 0
+        mut name_len: usize = 0
+        if !take_symbol(text, pos, &mut name_start, &mut name_len) { return false }
+        let name_to = name_start + name_len
+        let name = text[name_start..name_to]
+        mut ext_index: u32 = 0
+        if !emit_ir.add_extern(mod, name, &mut ext_index) { return false }
+        let appended = { list.append(pool_o, ext_index) }
+        match appended { Ok(_) => {}, Err(_) => { return false } }
+        mut arg_start: u32 = 0
+        mut arg_len: u32 = 0
+        if !take_args(text, pos, pool_o, &mut arg_start, &mut arg_len) { return false }
+    } else if opcode == emit_ir.alloca_opcode() as u32 {
+        if take(text, pos, " ") {
+            mut size: u64 = 0
+            if !take_uint(text, pos, &mut size) { return false }
+            if size > 4294967294 { return false }
+            let appended = { list.append(pool_o, size as u32) }
+            match appended { Ok(_) => {}, Err(_) => { return false } }
+        }
+    } else if opcode == emit_ir.load_opcode() as u32 || opcode == emit_ir.malloc_opcode() as u32 {
+        if !take(text, pos, " ") { return false }
+        mut value: u32 = 0
+        if !take_value_ref(text, pos, &mut value) { return false }
+        let appended = { list.append(pool_o, value) }
+        match appended { Ok(_) => {}, Err(_) => { return false } }
+    } else if opcode == emit_ir.store_opcode() as u32 {
+        if !take(text, pos, " ") { return false }
+        mut pointer: u32 = 0
+        if !take_value_ref(text, pos, &mut pointer) { return false }
+        if !take(text, pos, ", ") { return false }
+        mut value: u32 = 0
+        if !take_value_ref(text, pos, &mut value) { return false }
+        let first = { list.append(pool_o, pointer) }
+        match first { Ok(_) => {}, Err(_) => { return false } }
+        let second = { list.append(pool_o, value) }
+        match second { Ok(_) => {}, Err(_) => { return false } }
+    } else if opcode == emit_ir.ptr_add_opcode() as u32 {
+        if !take(text, pos, " ") { return false }
+        mut pointer: u32 = 0
+        if !take_value_ref(text, pos, &mut pointer) { return false }
+        if !take(text, pos, ", ") { return false }
+        mut offset: u32 = 0
+        if !take_value_ref(text, pos, &mut offset) { return false }
+        let first = { list.append(pool_o, pointer) }
+        match first { Ok(_) => {}, Err(_) => { return false } }
+        let second = { list.append(pool_o, offset) }
+        match second { Ok(_) => {}, Err(_) => { return false } }
+    } else if opcode == emit_ir.global_addr_opcode() as u32 {
+        if !take(text, pos, " ") { return false }
+        mut name_start: usize = 0
+        mut name_len: usize = 0
+        if !take_at_symbol(text, pos, &mut name_start, &mut name_len) { return false }
+        let name_to = name_start + name_len
+        let name = text[name_start..name_to]
+        let global_index = global_by_name(&mod.*, name)
+        if global_index == 4294967295 { return false }
+        let appended = { list.append(pool_o, global_index) }
+        match appended { Ok(_) => {}, Err(_) => { return false } }
+    } else if opcode == emit_ir.func_addr_opcode() as u32 {
+        if !take(text, pos, " @fn") { return false }
+        mut callee: u64 = 0
+        if !take_uint(text, pos, &mut callee) { return false }
+        if callee > 4294967294 { return false }
+        let appended = { list.append(pool_o, callee as u32) }
+        match appended { Ok(_) => {}, Err(_) => { return false } }
+    } else if opcode == emit_ir.phi_opcode() as u32 {
+        if !take(text, pos, " [ ") { return false }
+        mut first = true
+        while true {
+            if !first {
+                if !take(text, pos, ", [ ") { return false }
+            }
+            first = false
+            mut value: u32 = 0
+            if !take_value_ref(text, pos, &mut value) { return false }
+            if !take(text, pos, ", ") { return false }
+            mut block: u32 = 0
+            if !take_block_ref(text, pos, &mut block) { return false }
+            if !take(text, pos, " ]") { return false }
+            let one = { list.append(pool_o, value) }
+            match one { Ok(_) => {}, Err(_) => { return false } }
+            let two = { list.append(pool_o, block) }
+            match two { Ok(_) => {}, Err(_) => { return false } }
+            if peek(text, pos.*) != ',' { break }
+        }
+    } else {
+        // The remaining forms: binops (two operands) and the ten unary
+        // conversions (one operand).
+        if !take(text, pos, " ") { return false }
+        mut value: u32 = 0
+        if !take_value_ref(text, pos, &mut value) { return false }
+        let appended = { list.append(pool_o, value) }
+        match appended { Ok(_) => {}, Err(_) => { return false } }
+        if take(text, pos, ", ") {
+            mut second: u32 = 0
+            if !take_value_ref(text, pos, &mut second) { return false }
+            let second_appended = { list.append(pool_o, second) }
+            match second_appended { Ok(_) => {}, Err(_) => { return false } }
+        }
+    }
+    // Every operand appended above is contiguous in the pool; the run is
+    // the instruction's whole operand list (callee included for calls).
+    out_ops_start.* = run_start as u32
+    out_ops_len.* = (pool_o.len - run_start) as u32
+    if emit_ir.prints_type(opcode as u8) {
+        if !take(text, pos, " : ") { return false }
+        mut type_index: u32 = 0
+        if !take_type_ref(text, pos, &mut type_index) { return false }
+        out_type.* = type_index
+    }
+    if pos.* < text.len as usize && text[pos.*] != '\n' && text[pos.*] != '\r' { return false }
+    return true
+}
+
+// ---------------------------------------------------------------------------
+// Module parsing with the seed reader's block-range reconstruction
+// ---------------------------------------------------------------------------
+
+fn skip_newline(text: []u8, pos: &mut usize) -> bool {
+    if take(text, pos, "\r\n") { return true }
+    if take(text, pos, "\n") { return true }
+    return false
+}
+
+fn skip_blanks(text: []u8, pos: &mut usize) {
+    while pos.* < text.len as usize {
+        let b = text[pos.*]
+        if b == '\n' || b == '\r' {
+            pos.* += 1 as usize
+        } else {
+            return
+        }
+    }
+}
+
+fn take_target(text: []u8, pos: &mut usize, out: &mut u8) -> bool {
+    out.* = 0
+    if take(text, pos, "linux_x86_64") {
+        out.* = emit_ir.linux_target()
+        return true
+    }
+    if take(text, pos, "windows_x86_64") {
+        out.* = emit_ir.windows_target()
+        return true
+    }
+    return false
+}
+
+// Parses `global @name = …` (positioned at the name) into the module.
+fn parse_global(text: []u8, pos: &mut usize, mod: &mut emit_ir.IrModule, err: &mut u8) -> bool {
+    mut name_start: usize = 0
+    mut name_len: usize = 0
+    if !take_symbol(text, pos, &mut name_start, &mut name_len) { err.* = parse_syntax; return false }
+    let name_to = name_start + name_len
+    let name = text[name_start..name_to]
+    if !take(text, pos, " = ") { err.* = parse_syntax; return false }
+    if take(text, pos, "string \"") {
+        mut payload = list.new[u8]()
+        // take_escaped consumes the closing quote.
+        if !take_escaped(text, pos, &mut payload) { err.* = parse_syntax; return false }
+        let bytes = mem.raw_slice[u8](payload.data, payload.len)
+        mut sink = emit_ir.GlobalId{ .value = 0 }
+        if !emit_ir.add_string_global(mod, name, bytes, &mut sink) { err.* = parse_syntax; return false }
+        return true
+    }
+    mut mutable = false
+    if take(text, pos, "mut data [") {
+        mutable = true
+    } else if !take(text, pos, "const data [") {
+        err.* = parse_syntax
+        return false
+    }
+    let data_addr = mem.alloc(4096)
+    if data_addr == 0 { err.* = parse_syntax; return false }
+    mut data_len: usize = 0
+    if !take(text, pos, "]") {
+        mut first = true
+        while peek(text, pos.*) != ']' {
+            if first {
+                first = false
+            } else {
+                if !take(text, pos, ", ") { err.* = parse_syntax; return false }
+            }
+            mut byte: u64 = 0
+            if !take_uint(text, pos, &mut byte) { err.* = parse_syntax; return false }
+            if byte > 255 || data_len >= 4096 { err.* = parse_syntax; return false }
+            list.write_at[u8](data_addr, data_len, byte as u8)
+            data_len += 1 as usize
+        }
+        if !take(text, pos, "]") { err.* = parse_syntax; return false }
+    }
+    let data = mem.raw_slice[u8](data_addr, data_len)
+    mut relocs = list.new[u32]()
+    if take(text, pos, " reloc [") {
+        if !take(text, pos, "]") {
+            mut first = true
+            while peek(text, pos.*) != ']' {
+                if first {
+                    first = false
+                } else {
+                    if !take(text, pos, ", ") { err.* = parse_syntax; return false }
+                }
+                mut offset: u64 = 0
+                if !take_uint(text, pos, &mut offset) { err.* = parse_syntax; return false }
+                if !take(text, pos, ":@") { err.* = parse_syntax; return false }
+                mut target_start: usize = 0
+                mut target_len: usize = 0
+                if !take_symbol(text, pos, &mut target_start, &mut target_len) { err.* = parse_syntax; return false }
+                let target_to = target_start + target_len
+                let target_name = text[target_start..target_to]
+                let target = global_by_name(&mod.*, target_name)
+                if target == 4294967295 { err.* = parse_syntax; return false }
+                let lo: u32 = (offset & 4294967295) as u32
+                let hi: u32 = (offset / 4294967296) as u32
+                let one = { list.append(&mut relocs, lo) }
+                match one { Ok(_) => {}, Err(_) => { err.* = parse_syntax; return false } }
+                let two = { list.append(&mut relocs, hi) }
+                match two { Ok(_) => {}, Err(_) => { err.* = parse_syntax; return false } }
+                let three = { list.append(&mut relocs, target) }
+                match three { Ok(_) => {}, Err(_) => { err.* = parse_syntax; return false } }
+            }
+            if !take(text, pos, "]") { err.* = parse_syntax; return false }
+        }
+    }
+    mut sink = emit_ir.GlobalId{ .value = 0 }
+    if !emit_ir.add_data_global(mod, name, data, mutable, relocs.data, relocs.len, &mut sink) {
+        err.* = parse_syntax
+        return false
+    }
+    return true
+}
+
+// Parses one `fn @…` definition (through its closing brace). Staged blocks
+// are anchored by their explicit result slots, unanchored blocks are placed
+// first-fit into the gaps exactly like the seed reader, and the physical
+// instruction order is replayed through the builder.
+fn parse_function(text: []u8, pos: &mut usize, mod: &mut emit_ir.IrModule, err: &mut u8) -> bool {
+    mut name_start: usize = 0
+    mut name_len: usize = 0
+    if !take_symbol(text, pos, &mut name_start, &mut name_len) { err.* = parse_symbol; return false }
+    let name_to = name_start + name_len
+    let name = text[name_start..name_to]
+    if !take(text, pos, "() {") { err.* = parse_fn_header; return false }
+    if !skip_newline(text, pos) { err.* = parse_fn_header; return false }
+    if !take(text, pos, "  .return-type ") { err.* = parse_return_type; return false }
+    mut return_type: u32 = 0
+    if !take_type_ref(text, pos, &mut return_type) { err.* = parse_return_type; return false }
+    if !skip_newline(text, pos) { err.* = parse_return_type; return false }
+    if !take(text, pos, "  .param-count ") { err.* = parse_param_count; return false }
+    mut param_count: u64 = 0
+    if !take_uint(text, pos, &mut param_count) { err.* = parse_param_count; return false }
+    if !skip_newline(text, pos) { err.* = parse_syntax; return false }
+
+    mut blk_first = list.new[u32]()
+    mut blk_len = list.new[u32]()
+    mut blk_istart = list.new[u32]()
+    mut insts = list.new[u32]()
+    mut ops = list.new[u32]()
+    mut blocks: u32 = 0
+    mut current_block: u32 = 4294967295
+    mut current_block_insts: usize = 0
+    while true {
+        if take(text, pos, "  bb") {
+            mut block_index: u64 = 0
+            if !take_uint(text, pos, &mut block_index) { err.* = parse_syntax; return false }
+            if block_index != blocks as u64 { err.* = parse_syntax; return false }
+            if !take(text, pos, ":") { err.* = parse_syntax; return false }
+            if !skip_newline(text, pos) { err.* = parse_syntax; return false }
+            let first_appended = { list.append(&mut blk_first, 4294967295 as u32) }
+            match first_appended { Ok(_) => {}, Err(_) => { err.* = parse_syntax; return false } }
+            let len_appended = { list.append(&mut blk_len, 0 as u32) }
+            match len_appended { Ok(_) => {}, Err(_) => { err.* = parse_syntax; return false } }
+            let start_appended = { list.append(&mut blk_istart, (insts.len / 4) as u32) }
+            match start_appended { Ok(_) => {}, Err(_) => { err.* = parse_syntax; return false } }
+            current_block = blocks
+            blocks += 1 as u32
+            current_block_insts = 0
+            continue
+        }
+        if take(text, pos, "    ") {
+            mut opcode: u32 = 0
+            mut type_index: u32 = 0
+            mut ops_start: u32 = 0
+            mut ops_len: u32 = 0
+            mut result: u32 = 0
+            mut has_result = false
+            if !parse_instruction(text, pos, mod, &mut ops, &mut opcode, &mut type_index, &mut ops_start, &mut ops_len, &mut result, &mut has_result) {
+                err.* = parse_syntax
+                return false
+            }
+            if !skip_newline(text, pos) { err.* = parse_syntax; return false }
+            // The explicit result slot anchors the block (seed reader
+            // recordInstruction): first_inst = slot - param_count - index.
+            if emit_ir.produces_value(opcode as u8) {
+                if !has_result { err.* = parse_anchor; return false }
+                let offset = param_count + current_block_insts as u64
+                if result as u64 < offset { err.* = parse_anchor; return false }
+                let computed = result as u64 - offset
+                if computed > 4294967294 { err.* = parse_anchor; return false }
+                let anchored = list.read_at[u32](blk_first.data, current_block as usize)
+                if anchored == 4294967295 {
+                    list.write_at[u32](blk_first.data, current_block as usize, computed as u32)
+                } else if anchored as u64 != computed {
+                    err.* = parse_anchor
+                    return false
+                }
+            } else if has_result {
+                err.* = parse_syntax
+                return false
+            }
+            let rec_one = { list.append(&mut insts, opcode) }
+            match rec_one { Ok(_) => {}, Err(_) => { err.* = parse_syntax; return false } }
+            let rec_two = { list.append(&mut insts, type_index) }
+            match rec_two { Ok(_) => {}, Err(_) => { err.* = parse_syntax; return false } }
+            let rec_three = { list.append(&mut insts, ops_start) }
+            match rec_three { Ok(_) => {}, Err(_) => { err.* = parse_syntax; return false } }
+            let rec_four = { list.append(&mut insts, ops_len) }
+            match rec_four { Ok(_) => {}, Err(_) => { err.* = parse_syntax; return false } }
+            let count = list.read_at[u32](blk_len.data, current_block as usize)
+            list.write_at[u32](blk_len.data, current_block as usize, count + 1 as u32)
+            current_block_insts += 1 as usize
+            continue
+        }
+        if take(text, pos, "}") {
+            if !skip_newline(text, pos) { err.* = parse_syntax; return false }
+            break
+        }
+        err.* = parse_syntax
+        return false
+    }
+
+    // Materialize: anchored blocks take their computed first_inst, empty
+    // blocks take 0, and the rest fill the gaps first-fit.
+    let assignments = mem.alloc((blocks as usize) * (@sizeOf(u32) as usize))
+    if assignments == 0 { err.* = parse_syntax; return false }
+    let lengths = mem.alloc((blocks as usize) * (@sizeOf(u32) as usize))
+    if lengths == 0 { err.* = parse_syntax; return false }
+    mut anchored_end: usize = 0
+    mut unanchored_size: usize = 0
+    mut unanchored_count: usize = 0
+    mut b: u32 = 0
+    while b < blocks {
+        let first = list.read_at[u32](blk_first.data, b as usize)
+        let len = list.read_at[u32](blk_len.data, b as usize)
+        list.write_at[u32](lengths, b as usize, len)
+        if first != 4294967295 {
+            list.write_at[u32](assignments, b as usize, first)
+            let end = first as usize + len as usize
+            if end > anchored_end { anchored_end = end }
+        } else if len == 0 {
+            list.write_at[u32](assignments, b as usize, 0)
+        } else {
+            unanchored_size += len as usize
+            unanchored_count += 1 as usize
+            list.write_at[u32](assignments, b as usize, 4294967295)
+        }
+        b += 1 as u32
+    }
+    let capacity = anchored_end + unanchored_size
+    let owners = mem.alloc(capacity * (@sizeOf(u32) as usize))
+    if owners == 0 && capacity != 0 { err.* = parse_syntax; return false }
+    mut p: usize = 0
+    while p < capacity {
+        list.write_at[u32](owners, p, 4294967295)
+        p += 1 as usize
+    }
+    b = 0
+    while b < blocks {
+        let first = list.read_at[u32](assignments, b as usize)
+        if first == 4294967295 {
+            b += 1 as u32
+            continue
+        }
+        let len = list.read_at[u32](lengths, b as usize)
+        mut offset: u32 = 0
+        while offset < len {
+            let slot = first as usize + offset as usize
+            let owner = list.read_at[u32](owners, slot)
+            if owner != 4294967295 { err.* = parse_layout; return false }
+            list.write_at[u32](owners, slot, b)
+            offset += 1 as u32
+        }
+        b += 1 as u32
+    }
+    mut remaining = unanchored_count
+    while remaining > 0 {
+        mut placed = false
+        mut cursor: usize = 0
+        while cursor < capacity && !placed {
+            while cursor < capacity && list.read_at[u32](owners, cursor) != 4294967295 { cursor += 1 as usize }
+            let run_start = cursor
+            while cursor < capacity && list.read_at[u32](owners, cursor) == 4294967295 { cursor += 1 as usize }
+            let run_len = cursor - run_start
+            if run_len == 0 { continue }
+            mut selected: u32 = 4294967295
+            b = 0
+            while b < blocks {
+                let assigned = list.read_at[u32](assignments, b as usize)
+                let len = list.read_at[u32](lengths, b as usize)
+                if assigned == 4294967295 && len as usize == run_len { selected = b; break }
+                b += 1 as u32
+            }
+            if selected == 4294967295 {
+                b = 0
+                while b < blocks {
+                    let assigned = list.read_at[u32](assignments, b as usize)
+                    let len = list.read_at[u32](lengths, b as usize)
+                    if assigned == 4294967295 && len as usize <= run_len { selected = b; break }
+                    b += 1 as u32
+                }
+            }
+            if selected != 4294967295 {
+                let len = list.read_at[u32](lengths, selected as usize)
+                list.write_at[u32](assignments, selected as usize, run_start as u32)
+                mut offset: u32 = 0
+                while offset < len {
+                    list.write_at[u32](owners, run_start + offset as usize, selected)
+                    offset += 1 as u32
+                }
+                remaining -= 1 as usize
+                placed = true
+            }
+        }
+        if !placed { err.* = parse_layout; return false }
+    }
+    mut physical_len: usize = 0
+    b = 0
+    while b < blocks {
+        let first = list.read_at[u32](assignments, b as usize)
+        let len = list.read_at[u32](lengths, b as usize)
+        let end = first as usize + len as usize
+        if end > physical_len { physical_len = end }
+        b += 1 as u32
+    }
+    p = 0
+    while p < physical_len {
+        if list.read_at[u32](owners, p) == 4294967295 { err.* = parse_layout; return false }
+        p += 1 as usize
+    }
+
+    // Rebuild the function: blocks in declaration order, then the physical
+    // instruction order, switching the insertion point exactly when each
+    // block's first instruction comes up (which re-pins first_inst to the
+    // slot the anchor computed).
+    mut func = emit_ir.FuncId{ .value = 0 }
+    if !emit_ir.add_function(mod, name, emit_ir.TypeIdx{ .value = return_type }, param_count as u32, &mut func) {
+        err.* = parse_syntax
+        return false
+    }
+    { emit_ir.set_current_function(mod, func) }
+    b = 0
+    while b < blocks {
+        mut block = emit_ir.BlockId{ .value = 0 }
+        if !emit_ir.append_block(mod, &mut block) { err.* = parse_syntax; return false }
+        b += 1 as u32
+    }
+    mut entered: u32 = 4294967295
+    p = 0
+    while p < physical_len {
+        let owner = list.read_at[u32](owners, p)
+        if owner != entered {
+            { emit_ir.set_current_block(mod, emit_ir.BlockId{ .value = owner }) }
+            entered = owner
+        }
+        let offset = p - list.read_at[u32](assignments, owner as usize) as usize
+        let record = (list.read_at[u32](blk_istart.data, owner as usize) + offset as u32) as usize * 4
+        let opcode = list.read_at[u32](insts.data, record)
+        let type_index = list.read_at[u32](insts.data, record + 1)
+        let ops_start = list.read_at[u32](insts.data, record + 2)
+        let ops_len = list.read_at[u32](insts.data, record + 3) as usize
+        mut sink = emit_ir.no_value()
+        if !emit_ir.append_instruction(mod, opcode as u8, type_index, ops.data + ops_start as usize * (@sizeOf(u32) as usize), ops_len, &mut sink) {
+            err.* = parse_syntax
+            return false
+        }
+        p += 1 as usize
+    }
+    return true
+}
+
+// Parses one whole module snapshot into the model. The caller pre-creates the
+// module with the snapshot's target; the header line must agree.
+fn parse_module(text: []u8, mod: &mut emit_ir.IrModule, err: &mut u8) -> bool {
+    err.* = parse_ok
+    mut pos: usize = 0
+    { if !take(text, &mut pos, "wfr_abi 1") { err.* = parse_syntax; return false } }
+    { if !skip_newline(text, &mut pos) { err.* = parse_syntax; return false } }
+    { if !take(text, &mut pos, "target ") { err.* = parse_syntax; return false } }
+    mut target: u8 = 0
+    { if !take_target(text, &mut pos, &mut target) { err.* = parse_syntax; return false } }
+    if target != mod.target { err.* = parse_syntax; return false }
+    { if !skip_newline(text, &mut pos) { err.* = parse_syntax; return false } }
+    { if !skip_newline(text, &mut pos) { err.* = parse_syntax; return false } }
+    return parse_module_items(text, &mut pos, mod, err)
+}
+
+// The production loop; `pos` is a reference parameter so the sequential
+// cursor calls re-borrow instead of re-borrowing a local.
+fn parse_module_items(text: []u8, pos: &mut usize, mod: &mut emit_ir.IrModule, err: &mut u8) -> bool {
+    while true {
+        skip_blanks(text, pos)
+        if pos.* >= text.len as usize { return true }
+        if take(text, pos, "type %t") {
+            mut index: u64 = 0
+            if !take_uint(text, pos, &mut index) { err.* = parse_syntax; return false }
+            if !take(text, pos, " = ") { err.* = parse_syntax; return false }
+            mut defined: u32 = 0
+            if !take_type_definition(text, pos, mod, &mut defined) { err.* = parse_syntax; return false }
+            if defined != index as u32 { err.* = parse_syntax; return false }
+            if !skip_newline(text, pos) { err.* = parse_syntax; return false }
+            continue
+        }
+        if take(text, pos, "extern ") {
+            mut name_start: usize = 0
+            mut name_len: usize = 0
+            if !take_symbol(text, pos, &mut name_start, &mut name_len) { err.* = parse_syntax; return false }
+            let name_to = name_start + name_len
+            let name = text[name_start..name_to]
+            mut sink: u32 = 0
+            if !emit_ir.add_extern(mod, name, &mut sink) { err.* = parse_syntax; return false }
+            if !skip_newline(text, pos) { err.* = parse_syntax; return false }
+            continue
+        }
+        if take(text, pos, "global @") {
+            if !parse_global(text, pos, mod, err) { return false }
+            if !skip_newline(text, pos) { err.* = parse_syntax; return false }
+            continue
+        }
+        if take(text, pos, "fn @") {
+            if !parse_function(text, pos, mod, err) { return false }
+            continue
+        }
+        err.* = parse_syntax
+        return false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Corpus check
+// ---------------------------------------------------------------------------
+
+fn check_case(path: String, expected_path: String) -> bool {
+    mut expected: []u8 = mem.raw_slice[u8](0, 0)
+    let expected_read = { fs.slurp_file(expected_path, &mut expected) }
+    if match expected_read { Ok(_) => false, Err(_) => true } {
+        print("emit_ir parity: cannot read " + expected_path)
+        return false
+    }
+    mut mod = emit_ir.new(emit_ir.linux_target())
+    if string_starts(path, "tests/parity/snapshots/windows", eq_bytes) {
+        mod.target = emit_ir.windows_target()
+    }
+    mut err: u8 = parse_ok
+    { if !parse_module(expected, &mut mod, &mut err) {
+        print("emit_ir parity: parse failed for " + path + " code " + itoa(err as i64))
+        return false
+    } }
+    mut out = string_builder.new()
+    { if !emit_ir.write_module(&mod, &mut out) {
+        print("emit_ir parity: write failed for " + path)
+        return false
+    } }
+    let written = { string_builder.bytes(&out) }
+    if !string_eq(written, expected) {
+        print("emit_ir parity: mismatch in " + path)
+        print("--- expected ---")
+        print(expected)
+        print("--- actual ---")
+        print(written)
+        return false
+    }
+    // Second independent parse+write must reproduce the same bytes.
+    mut mod2 = emit_ir.new(mod.target)
+    mut err2: u8 = parse_ok
+    { if !parse_module(expected, &mut mod2, &mut err2) {
+        print("emit_ir parity: second parse failed for " + path + " code " + itoa(err2 as i64))
+        return false
+    } }
+    mut out2 = string_builder.new()
+    { if !emit_ir.write_module(&mod2, &mut out2) {
+        print("emit_ir parity: second write failed for " + path)
+        return false
+    } }
+    let written2 = { string_builder.bytes(&out2) }
+    if !string_eq(written, written2) {
+        print("emit_ir parity: nondeterministic emission for " + path)
+        return false
+    }
+    return true
+}
+
+fn string_starts(text: String, prefix: String, eq: fn(u8, u8) -> bool) -> bool {
+    if prefix.len as usize > text.len as usize { return false }
+    let n = prefix.len as usize
+    mut i: usize = 0
+    while i < n {
+        if !eq(text[i], prefix[i]) { return false }
+        i += 1 as usize
+    }
+    return true
+}
+
+fn eq_bytes(a: u8, b: u8) -> bool {
+    return a == b
+}
+
+test "corpus .wfir snapshots round-trip through the emitter" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut manifest: []u8 = mem.raw_slice[u8](0, 0)
+        let manifest_read = { fs.slurp_file("compiler/wfr/emit_ir_parity.manifest", &mut manifest) }
+        assert(match manifest_read { Ok(_) => true, Err(_) => false })
+        let manifest_len = manifest.len as usize
+        mut cursor: usize = 0
+        mut count: usize = 0
+        while cursor < manifest_len {
+            let line_start = cursor
+            while cursor < manifest_len && manifest[cursor] != '\n' { cursor += 1 as usize }
+            mut line_end = cursor
+            if line_end > line_start && manifest[line_end - 1 as usize] == '\r' { line_end -= 1 as usize }
+            if cursor < manifest_len { cursor += 1 as usize }
+            if line_end == line_start { continue }
+            let path = manifest[line_start..line_end]
+            assert(check_case(path, path))
+            count += 1 as usize
+        }
+        assert(count == 160)
+        print("emit_ir parity: 160 corpus modules re-emitted byte-identically")
+    }
+    assert(mem.allocation_count() == baseline)
+}

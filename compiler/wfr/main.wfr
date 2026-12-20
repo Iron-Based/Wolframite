@@ -29,6 +29,7 @@ import move_check
 import borrow_check
 import escape_check
 import comptime_eval
+import emit_ir
 import lib::diagnostics
 import lib::fs
 import lib::intern
