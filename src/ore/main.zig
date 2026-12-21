@@ -395,6 +395,7 @@ fn resolveCompilerPath(gpa: Allocator, io: Io, given: []const u8) ?[]const u8 {
     for (candidates) |base| {
         const with_suffix = std.fmt.allocPrint(gpa, "{s}{s}", .{ base, suffix }) catch continue;
         if (link_mod.fileExists(io, with_suffix)) return with_suffix;
+        gpa.free(with_suffix);
     }
     return null;
 }
