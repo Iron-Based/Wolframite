@@ -142,7 +142,7 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 | # | Zig wart today | Cleanup decision | Seed-side target | Status |
 |---|---|---|---|---|
 | 1 | `semantic/typecheck.zig` monolith (8,737 lines) | Four independent passes over a shared checker context: expression typing; call + ABI checking; match/pattern + exhaustiveness; cast matrix. wfc mirrors them as sibling `check_*.wfr` modules | `compiler/semantic/check/` | **closed** — expression, call, shared ABI, match/pattern, and cast modules landed on both implementations; non-exhaustive fallback remains runtime behavior |
-| 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | **open** — wfc side landed as `lower.wfr` + `lower_fns.wfr`/`lower_flow.wfr`/`lower_calls.wfr` (aggregates/closures/propagation are the S5.3 remainder); seed side landed `compiler/codegen/lower/{fns,flow,calls}.zig` with the S5.2 family bodies moved unchanged behind thin Lowerer delegates |
+| 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | **open** — wfc side complete: `lower.wfr` (shared state, ABI classes, records) + `lower_fns`/`lower_flow`/`lower_calls`/`lower_aggregates`/`lower_closures`, with `?`/defer/region flush in `lower_flow`; seed side landed `compiler/codegen/lower/{fns,flow,calls}.zig`; the aggregates/closures/propagation bodies are the remaining Zig-side move (S9.1 sweeps the rest) |
 | 3 | `parser/parser.zig` single file (2,834 lines) | Parser split by grammar level — `decls`, `types`, `stmts`, `exprs` beside the one recursive-descent driver; precedence table in exactly one place; one recovery policy | `compiler/parser/` submodules | **closed** |
 | 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open |
 | 5 | Enum-backed handle pools (`@backingInt`/`@fromBackingInt` idioms) | Plain u32-index newtype structs with checked constructors | `types`/symbols on both sides | open |
@@ -641,32 +641,33 @@ the unit tests, and region accounting in **2.07 seconds** wall-clock. The
 recorded reference-host budget is **3.0 seconds**; exceeding it requires
 investigation before the emitter performance gate is considered green.
 
-The lowering's dedicated H5 check is run from the repository root:
+The lowering's dedicated H5 check (S5.3) is run from the repository root:
 
 ```text
 zig build ore -- test compiler/wfr/lower_parity.wfr
 ```
 
-`compiler/wfr/lower_parity.manifest` selects the seven control-flow/call
-corpus cases (`functions`, `control_flow`, `variables`, `hello`, `unreachable`,
-`match`, `enums` — 14 snapshots counting both targets). Each case runs the
-whole Wolframite frontend — graph load, full typecheck (definite-init
-included), then `lower` into `emit_ir`'s IR model — and the canonical
-`module.wfir` bytes must equal the seed's snapshots on both targets; a second
-independent lower+write per case re-asserts the harness's double-compile
-determinism. The manifest run verifies that its ambient region releases all
-allocations. Unported lowering surfaces (module globals, struct/array
-operations, closures, composition prelude, `?` propagation, defer bodies,
-regions, casts of aggregates) are explicit lowering errors in the wfc
-modules, so any corpus input that needs them fails loudly instead of
-silently diverging.
+`compiler/wfr/lower_parity.manifest` selects the full static corpus at H5
+(all 42 `examples/*.wfr` programs, `examples/bootstrap/main.wfr`, and the
+runtime-trap negative `non_exhaustive_match.wfr` — 47 programs, 94 snapshots
+counting both targets). Each case runs the whole Wolframite frontend — graph
+load, full typecheck (definite-init and capture inference included), then
+`lower` into `emit_ir`'s IR model — and the canonical `module.wfir` bytes
+must equal the seed's snapshots on both targets; a second independent
+lower+write per case re-asserts the harness's double-compile determinism.
+The manifest run verifies that its ambient region releases all allocations.
+The doc-fence inputs (§5.4) stay on the seed harness until the S5.4 driver
+gives wfc the external-producer `snapshot` command. Lowering surfaces that
+would silently diverge are explicit lowering errors in the wfc modules, so
+any corpus input that needs them fails loudly instead of silently
+diverging.
 
 The lowering performance smoke is the direct `wfr-bin/lower_parity.exe` run.
 On 2026-12-21, a Windows x86_64 debug run on an AMD Ryzen 5 5625U lowered
-all seven corpus cases (28 full pipelines including both targets and the
-determinism re-runs) in **0.17 seconds** wall-clock — well inside any
-budget that matters at this corpus size; the budget is re-recorded when the
-corpus grows.
+all seven control-flow/call corpus cases (28 full pipelines including both
+targets and the determinism re-runs) in **0.17 seconds** wall-clock; the
+full 47-case corpus is re-measured when the stage-1 driver lands and the
+run moves under `zig build`.
 
 ### 4.1.1 Backend findings recorded during the emitter port
 
@@ -712,6 +713,18 @@ sources; each is a candidate backend fix, not a language change:
 - **`==` on module-level enums** (e.g. `control == lower.break_loop()`)
   mis-compiles; comparisons cast both sides to `u8` first, matching the
   `node.kind == ast.x_kind() as u8` convention used everywhere else.
+- **A struct returned from a call and appended to a list** mis-copies its
+  tail (the S5.3 `mk-instance params` case): a call-result struct passed
+  through `list.append[T]` lands with later scalar columns zeroed. Persisted
+  rows write the call result through `list.write_at[u32]` scalar columns
+  right after the append (`make_instance`'s signature params); the same
+  shape bit the seed's own lowering in earlier sessions.
+- **A struct field of struct type read out of a list-stored row and passed
+  by value** mis-copies (the S5.3 `ShadowEntry.prev` case): reading
+  `entry.prev` (a nested `Binding`) corrupted the copy and trapped inside
+  `map.set`. Flattened: `ShadowEntry` keeps `prev_value`/`prev_ty`/
+  `prev_address`/`prev_mat` scalar columns and the restored `Binding` is
+  rebuilt as a struct literal at the use site.
 
 ### 4.2 Explicit baseline divergences
 

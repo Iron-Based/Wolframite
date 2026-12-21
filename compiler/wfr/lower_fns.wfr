@@ -26,8 +26,6 @@ import types
 
 fn create_function(lo: &mut lower.Lowerer, decl: u32) -> u32 {
     let f = lower.node_at(lo, decl)
-    let fn_name = lower.name_of(lo, ast.ref0_of(&f))
-    { print("declare fn: " + fn_name) }
     let ret_ty = lower.return_type_of(lo, decl)
     let ret_ir = lower.ir_type_for(lo, ret_ty)
     // R14: every lowered function carries a leading hidden env parameter so
@@ -66,25 +64,8 @@ fn create_test_function(lo: &mut lower.Lowerer, decl: u32, name: []u8) -> u32 {
 // body is the clone the checker type-checked with the type arguments bound.
 // An instance is never `main`, so it always carries the hidden env parameter.
 fn create_instance_function(lo: &mut lower.Lowerer, instance: generics.GenericInstance) -> u32 {
-    let rt_buf = string_builder.new()
-    { let _ = string_builder.append_u64(&mut rt_buf, instance.return_type as u64) }
-    let rt_text = string_builder.to_string(&rt_buf)
-    { print("declare instance ret=" + rt_text) }
-    let sig_buf = string_builder.new()
-    { let _ = string_builder.append_u64(&mut sig_buf, instance.sig as u64) }
-    let sig_text = string_builder.to_string(&sig_buf)
-    { print("declare instance sig=" + sig_text) }
     let ret_ir = lower.ir_type_for(lo, instance.return_type)
     let signature_types = param_signature_types(lo, instance.sig)
-    mut st_index: usize = 0
-    while st_index < signature_types.len {
-        let st = list.read_at[u32](signature_types.data, st_index)
-        let st_buf = string_builder.new()
-        { let _ = string_builder.append_u64(&mut st_buf, st as u64) }
-        let st_text = string_builder.to_string(&st_buf)
-        { print("  instance param: " + st_text) }
-        st_index += 1 as usize
-    }
     let mangled = mem.raw_slice[u8](instance.mangled_data, instance.mangled_len)
     let instance_sret = lower.needs_sret(lo, instance.return_type)
     let fidx = lower.add_internal_function(lo, mangled, ret_ir, signature_types, 1, instance_sret, false)

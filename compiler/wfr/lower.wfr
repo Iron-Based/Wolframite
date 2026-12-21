@@ -65,12 +65,16 @@ fn no_binding() -> Binding {
 }
 
 // A shadowed binding: the name it hides and the binding it restored on scope
-// exit. Persisted structs keep string payloads in flat data/len columns.
+// exit. All payloads stay in flat scalar columns — nested aggregate fields
+// mis-copy through the current backend (the port convention).
 struct ShadowEntry {
     name_data: usize,
     name_len: usize,
     has_prev: u8,
-    prev: Binding,
+    prev_value: u32,
+    prev_ty: u32,
+    prev_address: u32,
+    prev_mat: usize,
 }
 
 // Branch targets, optional source label, and defer depth for an active loop.
@@ -999,11 +1003,6 @@ fn void_sem_ty(lo: &mut Lowerer) -> u32 {
 fn read_sem(lo: &mut Lowerer, ty: u32, out: &mut types.SemType) {
     if ty == 0 {
         // A node the checker never typed: the lowering cannot proceed.
-        let trace = lo.current_fn
-        mut trace_buf = string_builder.new()
-        { let _ = string_builder.append_u64(&mut trace_buf, trace as u64) }
-        let trace_text = string_builder.to_string(&trace_buf)
-        { print("lowering: untyped node in fn " + trace_text) }
         out.* = types.new_sem_type(types.void_kind())
         lo.failed = 1
         return
@@ -1559,14 +1558,17 @@ fn has_param(lo: &mut Lowerer, name: String) -> bool {
 fn bind_binding(lo: &mut Lowerer, params: u8, name: String, binding: Binding) {
     let name_descriptor = unsafe { (&name) as usize }
     let name_data = unsafe { (name_descriptor as &u64).* } as usize
-    mut shadow = ShadowEntry{ .name_data = name_data, .name_len = name.len as usize, .has_prev = 0, .prev = no_binding() }
+    mut shadow = ShadowEntry{ .name_data = name_data, .name_len = name.len as usize, .has_prev = 0, .prev_value = 0, .prev_ty = 0, .prev_address = 0, .prev_mat = 0 }
     if params != 0 {
         let m = params_map(lo)
         mut prev = no_binding()
         let had_prev = { read_binding_slot(&m, name, &mut prev) }
         if had_prev {
             shadow.has_prev = 1
-            shadow.prev = prev
+            shadow.prev_value = prev.value
+            shadow.prev_ty = prev.ty
+            shadow.prev_address = prev.address
+            shadow.prev_mat = prev.mat
         }
         mut updated = m
         { let _ = map.set(&mut updated, name, binding, hash_text, eq_text) }
@@ -1577,7 +1579,10 @@ fn bind_binding(lo: &mut Lowerer, params: u8, name: String, binding: Binding) {
         let had_prev = { read_binding_slot(&m, name, &mut prev) }
         if had_prev {
             shadow.has_prev = 1
-            shadow.prev = prev
+            shadow.prev_value = prev.value
+            shadow.prev_ty = prev.ty
+            shadow.prev_address = prev.address
+            shadow.prev_mat = prev.mat
         }
         mut updated = m
         { let _ = map.set(&mut updated, name, binding, hash_text, eq_text) }
@@ -1599,7 +1604,8 @@ fn pop_local_scope(lo: &mut Lowerer, marker: usize) {
         if entry.has_prev != 0 {
             let m = locals_map(lo)
             mut updated = m
-            { let _ = map.set(&mut updated, name, entry.prev, hash_text, eq_text) }
+            let restored = Binding{ .value = entry.prev_value, .ty = entry.prev_ty, .address = entry.prev_address, .mat = entry.prev_mat }
+            { let _ = map.set(&mut updated, name, restored, hash_text, eq_text) }
             { store_locals_map(lo, updated) }
         } else {
             let m = locals_map(lo)
@@ -1984,6 +1990,5 @@ fn b_env_record(lo: &mut Lowerer, fields_addr: usize, fields_count: usize) -> u3
 // Lowering cannot proceed past this node. The failure flag stops the run; the
 // driver reports the diagnostic (message wording is free, decisions are not).
 fn codegen_error(lo: &mut Lowerer, message: String) {
-    print("lowering error: " + message)
     lo.failed = 1
 }

@@ -1371,11 +1371,6 @@ fn lower_match_enum(lo: &mut lower.Lowerer, idx: u32, scrutinee: u32, want_value
                     let slot = lower.b_alloca_bytes(lo, lo.ptr_ty, 8)
                     { let _ = lower.b_store(lo, lo.i64_ty, slot, payload) }
                     mut payload_ty = lower.void_sem_ty(lo)
-                    let void_ir = lower.ir_type_for(lo, payload_ty)
-                    let ir_buf = string_builder.new()
-                    { let _ = string_builder.append_u64(&mut ir_buf, void_ir as u64) }
-                    let ir_text = string_builder.to_string(&ir_buf)
-                    { print("void ir ty: " + ir_text) }
                     if j < fields.len {
                         // The seed types variant field nodes only for
                         // non-generic enums (its checkEnumDecl), so a
