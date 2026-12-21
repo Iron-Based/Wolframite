@@ -1,0 +1,158 @@
+// The wfr_abi host boundary (docs/wfr_abi.md §18): Tungsten + Ferro behind
+// fixed extern entry points, reached with extern declarations only. Wrappers
+// take and return scalars and raw addresses — no module state crosses the
+// boundary, and every shim allocation routes through wfr_std_alloc so shim
+// state obeys the caller's region discipline.
+//
+// Diagnostic records are {line, col, code, message_len, message[256]} =
+// 272 bytes; a caller-provided capacity of records is filled and the count
+// always reports the total.
+
+import lib::mem
+
+struct HostByteSlice {
+    data: &u8,
+    len: usize,
+}
+
+struct HostDiagnostic {
+    line: u32,
+    col: u32,
+    code: u32,
+    message_len: u32,
+    message: [256]u8,
+}
+
+extern fn wfr_abi_host_version() -> u32
+extern fn wfr_abi_host_parse(source: &u8, source_len: usize, out_handle: &mut u32, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
+extern fn wfr_abi_host_verify(handle: u32, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
+extern fn wfr_abi_host_emit_object(handle: u32, output: &mut u8, output_capacity: usize, out_size: &mut usize, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
+extern fn wfr_abi_host_destroy(handle: u32) -> i32
+extern fn wfr_abi_host_link(objects: &HostByteSlice, object_count: usize, archives: &HostByteSlice, archive_count: usize, output_path: &u8, output_path_len: usize, target: u32, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
+
+extern fn wfr_std_alloc(size: usize) -> usize
+extern fn wfr_std_write(fd: i64, source: &u8, len: usize) -> i64
+
+// Status codes, in docs/wfr_abi.md §18 order. Accessors because module-level
+// constants are not visible across imports.
+let status_code_ok: i32 = 0
+let status_code_invalid_argument: i32 = 1
+let status_code_invalid_handle: i32 = 2
+let status_code_out_of_memory: i32 = 3
+let status_code_malformed_ir: i32 = 4
+let status_code_verification_failed: i32 = 5
+let status_code_buffer_too_small: i32 = 6
+let status_code_object_emission_failed: i32 = 7
+let status_code_link_failed: i32 = 8
+
+fn status_ok() -> i32 { return status_code_ok }
+fn status_invalid_argument() -> i32 { return status_code_invalid_argument }
+fn status_invalid_handle() -> i32 { return status_code_invalid_handle }
+fn status_out_of_memory() -> i32 { return status_code_out_of_memory }
+fn status_malformed_ir() -> i32 { return status_code_malformed_ir }
+fn status_verification_failed() -> i32 { return status_code_verification_failed }
+fn status_buffer_too_small() -> i32 { return status_code_buffer_too_small }
+fn status_object_emission_failed() -> i32 { return status_code_object_emission_failed }
+fn status_link_failed() -> i32 { return status_code_link_failed }
+
+let diagnostic_size: usize = 272
+let diagnostic_capacity: usize = 8
+
+fn alloc_diagnostics() -> usize {
+    return wfr_std_alloc(diagnostic_size * diagnostic_capacity)
+}
+
+fn store_u64(address: usize, value: u64) {
+    unsafe { ((address as &mut u64)).* = value }
+}
+
+fn load_u64(address: usize) -> u64 {
+    return unsafe { ((address as &u64).*) }
+}
+
+// One diagnostic record: message + newline on stderr, nothing when empty.
+fn report_diagnostic(diagnostic_address: usize) {
+    let message_len = unsafe { ((diagnostic_address + 12 as usize) as &u32).* }
+    if message_len == 0 { return }
+    let message = unsafe { (diagnostic_address + 16 as usize) as &u8 }
+    let _ = wfr_std_write(2, message, message_len as usize)
+    let newline = "\n"
+    let _ = wfr_std_write(2, &newline[0], 1)
+}
+
+// Report exactly the records the shim wrote (count); the buffer is not
+// zeroed, so records beyond count hold uninitialized memory.
+fn report_diagnostics(diagnostic_address: usize, count: usize) {
+    mut index: usize = 0
+    while index < count && index < diagnostic_capacity {
+        { report_diagnostic(diagnostic_address + index * diagnostic_size) }
+        index += 1 as usize
+    }
+}
+
+// Parse one module; the handle lands in handle_slot and the diagnostic count
+// in count_slot (both 0 on failure).
+fn parse_module(source_address: usize, source_size: usize, diagnostic_address: usize, handle_slot: usize, count_slot: usize) -> i32 {
+    mut handle: u32 = 0
+    mut count: usize = 0
+    let status = { wfr_abi_host_parse(unsafe { source_address as &u8 }, source_size, &mut handle, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
+    store_u64(handle_slot, handle as u64)
+    store_u64(count_slot, count as u64)
+    return status
+}
+
+fn verify_module(handle: u32, diagnostic_address: usize, count_slot: usize) -> i32 {
+    mut count: usize = 0
+    let status = { wfr_abi_host_verify(handle, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
+    store_u64(count_slot, count as u64)
+    return status
+}
+
+// Emit the module's relocatable object into caller storage. A zero capacity
+// is a size query (status buffer_too_small, size in size_slot).
+fn emit_module(handle: u32, output_address: usize, output_capacity: usize, diagnostic_address: usize, size_slot: usize, count_slot: usize) -> i32 {
+    mut size: usize = 0
+    mut count: usize = 0
+    let status = { wfr_abi_host_emit_object(handle, unsafe { output_address as &mut u8 }, output_capacity, &mut size, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
+    store_u64(size_slot, size as u64)
+    store_u64(count_slot, count as u64)
+    return status
+}
+
+fn destroy_module(handle: u32) -> i32 {
+    return wfr_abi_host_destroy(handle)
+}
+
+// Link one object and `archive_count` packed {data, len} pairs at
+// archives_address into the executable at output_path.
+fn link_executable(object_path: String, archives_address: usize, archive_count: usize, output_path: String, target: u32, diagnostic_address: usize, count_slot: usize) -> i32 {
+    let objects = [HostByteSlice{ .data = &object_path[0], .len = object_path.len as usize }]
+    mut count: usize = 0
+    let status = { wfr_abi_host_link(&objects[0], 1 as usize, unsafe { archives_address as &HostByteSlice }, archive_count, &output_path[0], output_path.len as usize, target, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
+    store_u64(count_slot, count as u64)
+    return status
+}
+
+test "host version matches the wfr_abi format version" {
+    assert(wfr_abi_host_version() == 1)
+    assert(status_ok() == 0)
+    assert(status_buffer_too_small() == 6)
+}
+
+test "host parse reports line and column for malformed IR" {
+    region work {
+        let diagnostics = alloc_diagnostics()
+        assert(diagnostics != 0)
+        let malformed = "wfr_abi 1\ntarget invalid\n\n"
+        let handle_slot = mem.alloc(8)
+        let count_slot = mem.alloc(8)
+        assert(handle_slot != 0 && count_slot != 0)
+        let status = { parse_module(unsafe { (&malformed[0]) as usize }, malformed.len as usize, diagnostics, handle_slot, count_slot) }
+        assert(status == status_malformed_ir())
+        assert(load_u64(handle_slot) == 0)
+        assert(load_u64(count_slot) == 1)
+        let line = unsafe { (diagnostics as &HostDiagnostic).*.line }
+        assert(line == 2)
+        { report_diagnostics(diagnostics, 1) }
+    }
+}

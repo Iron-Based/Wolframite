@@ -601,7 +601,16 @@ fn infer_type_eval(ctx: &mut Checker, graph: &module_graph.ModuleGraph, idx: u32
         while index < param_nodes.len {
             let param_node = list.read_at[ast.NodeIdx](param_nodes.data, index)
             let param = infer_type_eval(ctx, graph, param_node.value, eval_size)
-            { let _ = list.append(&mut params, param) }
+            {
+                // The element is rewritten through a scalar column: appending
+                // a call-result struct mis-copies through the current backend
+                // (the port's flat-column rule).
+                let appended = { list.append(&mut params, param) }
+                match appended {
+                    Ok(slot) => { list.write_at[u32](params.data, slot, param.value) },
+                    Err(_) => { ctx.failed = 1 },
+                }
+            }
             index += 1 as usize
         }
         let return_type = infer_type_eval(ctx, graph, node.child0, eval_size)

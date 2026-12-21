@@ -5,13 +5,20 @@
 // pass modules as sibling files and the shared core under lib/. The module map
 // and port conventions live in docs/selfhost-port-notes.md.
 //
-// The lib imports below pull the shared core into the program's import graph
-// (and thereby into `ore test` runs against this entry).
+// Wolframite programs have no argv access, so callers hand the driver its
+// command line through a wfc-request.txt file in the working directory (the
+// contract is documented in request.wfr): ore and the parity harness write the
+// file, run this binary with no arguments, and delete the file afterwards.
+// Each invocation runs one command inside one region; nothing outlives it.
 
 import ast
+import driver
+import host
 import lexer
-import token
 import parser
+import request
+import snapshot
+import token
 import module_graph
 import scope
 import resolve
@@ -30,6 +37,10 @@ import borrow_check
 import escape_check
 import comptime_eval
 import emit_ir
+import lower
+import lower_fns
+import lower_flow
+import lower_calls
 import lower_aggregates
 import lower_closures
 import lib::diagnostics
@@ -42,7 +53,39 @@ import lib::parse
 import lib::string_builder
 import lib::text
 
+fn dispatch(req: &request.Request) -> i32 {
+    let command = request.command_of(req)
+    if string_eq(command, "build") {
+        return driver.cmd_build(req)
+    }
+    if string_eq(command, "snapshot") {
+        return snapshot.cmd_snapshot(req)
+    }
+    { driver.print_usage() }
+    return 2
+}
+
 fn main() -> i32 {
-    print("wfc: self-hosted Wolframite compiler (driver skeleton)")
-    return 0
+    let baseline = mem.allocation_count()
+    mut code: i32 = 2
+    region work {
+        mut bytes: []u8 = mem.raw_slice[u8](0, 0)
+        let read = { fs.slurp_file("wfc-request.txt", &mut bytes) }
+        let read_ok = match read { Ok(_) => true, Err(_) => false }
+        if !read_ok {
+            { driver.print_usage() }
+            code = 2
+        } else {
+            mut req = request.empty()
+            let parsed = { request.parse(bytes, &mut req) }
+            if !parsed {
+                { driver.print_usage() }
+                code = 2
+            } else {
+                code = { dispatch(&req) }
+            }
+        }
+    }
+    assert(mem.allocation_count() == baseline)
+    return code
 }

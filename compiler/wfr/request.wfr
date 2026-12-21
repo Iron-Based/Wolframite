@@ -1,0 +1,285 @@
+// The wfc request file: how callers (ore, the parity harness) hand the
+// driver its command line. Wolframite programs have no argv access — the
+// entry stub is `call _main; ret` and the runtime contract has no argv —
+// so a spawner writes `wfc-request.txt` in the working directory and runs
+// the wfc binary with no arguments. One `key value` pair per line; the
+// value is the rest of the line (paths may contain spaces). The spawner
+// owns the file lifecycle and deletes it after the child exits.
+//
+// Keys: command (build|snapshot), source, output (linked executable),
+// object (relocatable object only), ir (.wfir text only), target (triple,
+// required), runtime/host (toolchain archive overrides), expect
+// (accept|reject, snapshot), run/no-run and stdin (snapshot).
+
+import lib::mem
+
+struct Request {
+    command_data: usize,
+    command_len: usize,
+    source_data: usize,
+    source_len: usize,
+    output_data: usize,
+    output_len: usize,
+    object_data: usize,
+    object_len: usize,
+    ir_data: usize,
+    ir_len: usize,
+    target_data: usize,
+    target_len: usize,
+    runtime_data: usize,
+    runtime_len: usize,
+    host_data: usize,
+    host_len: usize,
+    expect_data: usize,
+    expect_len: usize,
+    stdin_data: usize,
+    stdin_len: usize,
+    run: u8,
+}
+
+// Field selectors for set_field.
+let field_command: u8 = 0
+let field_source: u8 = 1
+let field_output: u8 = 2
+let field_object: u8 = 3
+let field_ir: u8 = 4
+let field_target: u8 = 5
+let field_runtime: u8 = 6
+let field_host: u8 = 7
+let field_expect: u8 = 8
+let field_stdin: u8 = 9
+
+fn empty() -> Request {
+    return Request{
+        .command_data = 0,
+        .command_len = 0,
+        .source_data = 0,
+        .source_len = 0,
+        .output_data = 0,
+        .output_len = 0,
+        .object_data = 0,
+        .object_len = 0,
+        .ir_data = 0,
+        .ir_len = 0,
+        .target_data = 0,
+        .target_len = 0,
+        .runtime_data = 0,
+        .runtime_len = 0,
+        .host_data = 0,
+        .host_len = 0,
+        .expect_data = 0,
+        .expect_len = 0,
+        .stdin_data = 0,
+        .stdin_len = 0,
+        .run = 0,
+    }
+}
+
+fn command_of(req: &Request) -> String {
+    return mem.raw_slice[u8](req.command_data, req.command_len)
+}
+
+fn source_of(req: &Request) -> String {
+    return mem.raw_slice[u8](req.source_data, req.source_len)
+}
+
+fn output_of(req: &Request) -> String {
+    return mem.raw_slice[u8](req.output_data, req.output_len)
+}
+
+fn object_of(req: &Request) -> String {
+    return mem.raw_slice[u8](req.object_data, req.object_len)
+}
+
+fn ir_of(req: &Request) -> String {
+    return mem.raw_slice[u8](req.ir_data, req.ir_len)
+}
+
+fn target_of(req: &Request) -> String {
+    return mem.raw_slice[u8](req.target_data, req.target_len)
+}
+
+fn runtime_of(req: &Request) -> String {
+    return mem.raw_slice[u8](req.runtime_data, req.runtime_len)
+}
+
+fn host_of(req: &Request) -> String {
+    return mem.raw_slice[u8](req.host_data, req.host_len)
+}
+
+fn expect_of(req: &Request) -> String {
+    return mem.raw_slice[u8](req.expect_data, req.expect_len)
+}
+
+fn stdin_of(req: &Request) -> String {
+    return mem.raw_slice[u8](req.stdin_data, req.stdin_len)
+}
+
+fn set_field(req: &mut Request, which: u8, text: String) {
+    let data = unsafe { (&text) as usize }
+    let payload = unsafe { (data as &u64).* } as usize
+    let length = unsafe { ((data + 8 as usize) as &u64).* } as usize
+    if which == field_command {
+        req.command_data = payload
+        req.command_len = length
+        return
+    }
+    if which == field_source {
+        req.source_data = payload
+        req.source_len = length
+        return
+    }
+    if which == field_output {
+        req.output_data = payload
+        req.output_len = length
+        return
+    }
+    if which == field_object {
+        req.object_data = payload
+        req.object_len = length
+        return
+    }
+    if which == field_ir {
+        req.ir_data = payload
+        req.ir_len = length
+        return
+    }
+    if which == field_target {
+        req.target_data = payload
+        req.target_len = length
+        return
+    }
+    if which == field_runtime {
+        req.runtime_data = payload
+        req.runtime_len = length
+        return
+    }
+    if which == field_host {
+        req.host_data = payload
+        req.host_len = length
+        return
+    }
+    if which == field_expect {
+        req.expect_data = payload
+        req.expect_len = length
+        return
+    }
+    if which == field_stdin {
+        req.stdin_data = payload
+        req.stdin_len = length
+        return
+    }
+    unreachable
+}
+
+fn ends_with(text: String, suffix: String) -> bool {
+    let t_len = text.len as usize
+    let s_len = suffix.len as usize
+    if s_len > t_len { return false }
+    let from = t_len - s_len
+    return string_eq(text[from..t_len], suffix)
+}
+
+// Parse the request text. Unknown keys and malformed lines are protocol
+// errors: the caller reports usage and exits.
+fn parse(text: String, out: &mut Request) -> bool {
+    out.* = empty()
+    let total = text.len as usize
+    mut cursor: usize = 0
+    while cursor < total {
+        let line_start = cursor
+        while cursor < total && text[cursor] != '\n' {
+            cursor += 1 as usize
+        }
+        mut line_end = cursor
+        if line_end > line_start && text[line_end - 1 as usize] == '\r' {
+            line_end -= 1 as usize
+        }
+        if cursor < total {
+            cursor += 1 as usize
+        }
+        if line_end == line_start { continue }
+        let line = text[line_start..line_end]
+        mut split: usize = 0
+        let line_len = line.len as usize
+        while split < line_len && line[split] != ' ' {
+            split += 1 as usize
+        }
+        let key = line[0..split]
+        mut value_start = split
+        if split < line_len {
+            value_start = split + 1
+        }
+        let value = line[value_start..line_len]
+        if string_eq(key, "command") {
+            set_field(out, field_command, value)
+        } else if string_eq(key, "source") {
+            set_field(out, field_source, value)
+        } else if string_eq(key, "output") {
+            set_field(out, field_output, value)
+        } else if string_eq(key, "object") {
+            set_field(out, field_object, value)
+        } else if string_eq(key, "ir") {
+            set_field(out, field_ir, value)
+        } else if string_eq(key, "target") {
+            set_field(out, field_target, value)
+        } else if string_eq(key, "runtime") {
+            set_field(out, field_runtime, value)
+        } else if string_eq(key, "host") {
+            set_field(out, field_host, value)
+        } else if string_eq(key, "expect") {
+            set_field(out, field_expect, value)
+        } else if string_eq(key, "stdin") {
+            set_field(out, field_stdin, value)
+        } else if string_eq(key, "run") {
+            out.run = 1
+        } else if string_eq(key, "no-run") {
+            out.run = 0
+        } else {
+            return false
+        }
+    }
+    if out.command_len == 0 { return false }
+    return true
+}
+
+test "request parse fills fields from key lines" {
+    region work {
+        let text = "command build\nsource examples/hello.wfr\noutput wfr-bin/hello.exe\ntarget x86_64-microsoft-windows\n"
+        mut req = empty()
+        { assert(parse(text, &mut req)) }
+        assert(string_eq(command_of(&req), "build"))
+        assert(string_eq(source_of(&req), "examples/hello.wfr"))
+        assert(string_eq(output_of(&req), "wfr-bin/hello.exe"))
+        assert(string_eq(target_of(&req), "x86_64-microsoft-windows"))
+        assert(req.run == 0)
+    }
+}
+
+test "request values may contain spaces and flags are bare" {
+    region work {
+        let text = "command snapshot\r\nsource my dir/prog.wfr\r\noutput out dir\r\nrun\r\nexpect reject\r\n"
+        mut req = empty()
+        { assert(parse(text, &mut req)) }
+        assert(string_eq(source_of(&req), "my dir/prog.wfr"))
+        assert(string_eq(output_of(&req), "out dir"))
+        assert(req.run == 1)
+        assert(string_eq(expect_of(&req), "reject"))
+    }
+}
+
+test "request parse rejects unknown keys and empty commands" {
+    region work {
+        mut req = empty()
+        { assert(!parse("command build\nwat 1\n", &mut req)) }
+        { assert(!parse("source x\n", &mut req)) }
+        { assert(!parse("", &mut req)) }
+    }
+}
+
+test "request field detection covers the wfir suffix" {
+    region work {
+        assert(ends_with("examples/mod.wfir", ".wfir"))
+        assert(!ends_with("examples/mod.wfr", ".wfir"))
+    }
+}

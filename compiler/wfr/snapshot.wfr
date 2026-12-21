@@ -1,0 +1,521 @@
+// The external-producer snapshot command (docs/selfhost-port-notes.md §4.1):
+// the parity harness's compiler-under-test contract. Produces the H1–H6
+// artifacts for a source entry — token dump, canonical AST, semantic record,
+// symbol set, canonical .wfir, relocatable object — and the H4–H6 subset for
+// a checked-in .wfir module. Every artifact is produced twice and compared
+// (the harness's double-compile determinism lock).
+//
+// run is rejected: wfc has no subprocess facility, so it cannot capture the
+// built program's termination and streams; run cases stay on the seed
+// producer until the driver gains one.
+
+import ast
+import driver
+import emit_ir
+import host
+import lexer
+import lib::diagnostics
+import lib::fs
+import lib::list
+import lib::mem
+import lib::string_builder
+import module_graph
+import parser
+import parser_core
+import request
+import lib::text
+
+// ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
+
+fn append_text(out: &mut list.List[u8], value: String) -> bool {
+    let result = { string_builder.append(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_byte(out: &mut list.List[u8], value: u8) -> bool {
+    let result = { string_builder.append_byte(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn fail_with(message: String) -> i32 {
+    { driver.write_stderr(message + "\n") }
+    return 1
+}
+
+fn write_artifact(directory: String, name: String, data: String) -> bool {
+    let path = directory + "/" + name
+    let written = { fs.write_file(path, data) }
+    return match written { Ok(_) => true, Err(_) => false }
+}
+
+fn buffers_equal(a: &list.List[u8], b: &list.List[u8]) -> bool {
+    if a.len != b.len { return false }
+    let length = a.len
+    mut index: usize = 0
+    while index < length {
+        let left = list.read_at[u8](a.data, index)
+        let right = list.read_at[u8](b.data, index)
+        if left != right { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn starts_with(text: String, prefix: String) -> bool {
+    if prefix.len > text.len { return false }
+    let p_len = prefix.len as usize
+    return string_eq(text[0..p_len], prefix)
+}
+
+fn eq_byte(a: u8, b: u8) -> bool {
+    return a == b
+}
+
+fn ends_with_wfir(path: String) -> bool {
+    let total = path.len as usize
+    if total < 5 { return false }
+    return string_eq(path[(total - 5)..total], ".wfir")
+}
+
+// ---------------------------------------------------------------------------
+// Source-entry artifacts (H1–H6)
+// ---------------------------------------------------------------------------
+
+fn lexer_error_code(graph: &module_graph.ModuleGraph, source_id: u32, out: &mut String) -> bool {
+    let items = module_graph.diagnostics_of(graph)
+    mut index: usize = 0
+    while index < items.len {
+        let item = list.read_at[diagnostics.Diagnostic](items.data, index)
+        if item.phase == 0 && item.source_id == source_id {
+            { diagnostics.code_text(&item, out) }
+            return true
+        }
+        index += 1 as usize
+    }
+    return false
+}
+
+fn module_name(graph: &module_graph.ModuleGraph, module: module_graph.Module, out: &mut String) {
+    out.* = module_graph.display_path(graph, module_graph.string_of_sid(graph, module.path))
+}
+
+fn write_token_dump(graph: &module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
+    if !append_text(out, "wfr-tokens 1\n") { return false }
+    let modules = module_graph.modules_of(graph)
+    if modules.len == 0 {
+        let entry = { module_graph.display_path(graph, module_graph.entry_path(graph)) }
+        if !append_text(out, "module " + entry + "\n") { return false }
+        if !append_text(out, "lexer-error entry-not-loaded offset=0 line=1 col=1\n") { return false }
+        return true
+    }
+    mut index: usize = 0
+    while index < modules.len {
+        let module = list.read_at[module_graph.Module](modules.data, index)
+        mut name = ""
+        { module_name(graph, module, &mut name) }
+        let source = { module_graph.source_of(module) }
+        let written = { lexer.dump_module(name, source, out) }
+        if match written { Ok(_) => false, Err(_) => true } { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+// The canonical AST section for one module: a fresh parse with the harness's
+// parser (source id 0), exactly like the seed producer's per-module dump —
+// the graph's stored node pool carries load-order source ids that never
+// appear in the canonical sections.
+fn parse_module_section(source: String, out: &mut list.List[u8]) -> bool {
+    mut state = parser_core.Parser{
+        .source = source,
+        .tokens_data = 0,
+        .tokens_len = 0,
+        .tokens_capacity = 0,
+        .nodes_data = 0,
+        .nodes_len = 0,
+        .nodes_capacity = 0,
+        .diagnostics_data = 0,
+        .diagnostics_len = 0,
+        .diagnostics_capacity = 0,
+        .pos = 0 as usize,
+        .source_id = 0,
+        .in_type_ref = false,
+        .in_cast_target = false,
+    }
+    { parser_core.init(&mut state) }
+    mut module = ast.none()
+    let parsed = { parser.parse_module(&mut state, &mut module) }
+    if !parsed { return false }
+    return parser.write_module(&state, module, out)
+}
+
+fn write_ast_dump(graph: &module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
+    if !append_text(out, "wfr-ast-corpus 1\n") { return false }
+    let modules = module_graph.modules_of(graph)
+    if modules.len == 0 {
+        let entry = { module_graph.display_path(graph, module_graph.entry_path(graph)) }
+        if !append_text(out, "module " + entry + "\n") { return false }
+        if !append_text(out, "unavailable entry-not-loaded\n") { return false }
+        return true
+    }
+    mut index: usize = 0
+    while index < modules.len {
+        let module = list.read_at[module_graph.Module](modules.data, index)
+        mut name = ""
+        { module_name(graph, module, &mut name) }
+        let source = { module_graph.source_of(module) }
+        if !append_text(out, "module " + name + "\n") { return false }
+        if module.node == 0 {
+            mut code: String = ""
+            if lexer_error_code(graph, module.source_id, &mut code) {
+                if !append_text(out, "unavailable lexer-error " + code + "\n") { return false }
+            } else {
+                if !append_text(out, "unavailable lexer-error OutOfMemory\n") { return false }
+            }
+        } else {
+            if !parse_module_section(source, out) { return false }
+        }
+        index += 1 as usize
+    }
+    return true
+}
+
+// One full production of every artifact for a source entry. Returns the
+// pipeline stage (driver.stage_*); buffers are filled as far as the stage
+// allows.
+fn compile_artifacts(
+    dir: String,
+    base: String,
+    target: u8,
+    tokens: &mut list.List[u8],
+    ast_out: &mut list.List[u8],
+    semantic: &mut list.List[u8],
+    symbols: &mut list.List[u8],
+    wfir: &mut list.List[u8],
+    object: &mut list.List[u8],
+) -> u8 {
+    mut graph = module_graph.new()
+    mut ir = emit_ir.new(target)
+    let stage = { driver.compile_entry(dir, base, target, &mut graph, &mut ir) }
+    let token_ok = { write_token_dump(&graph, tokens) }
+    if !token_ok { return driver.artifact_failed() }
+    let ast_ok = { write_ast_dump(&graph, ast_out) }
+    if !ast_ok { return driver.artifact_failed() }
+    if stage == driver.stage_lower() {
+        // Lowering failures carry no source diagnostic; record one so the
+        // semantic artifact shows the rejection (message wording is free).
+        let location = diagnostics.span(0, 0, 0, 0)
+        mut items = { module_graph.diagnostics_of(&graph) }
+        { let _ = diagnostics.append(&mut items, diagnostics.error_severity(), diagnostics.codegen_phase(), "LoweringFailed", location, "lowering failed") }
+        { module_graph.set_diagnostics(&mut graph, items) }
+    }
+    if !module_graph.write_diagnostics(&graph, semantic) { return driver.artifact_failed() }
+    if stage != driver.stage_ok() {
+        return stage
+    }
+    if !driver.write_symbols(&ir, symbols) { return driver.artifact_failed() }
+    if !emit_ir.write_module(&ir, wfir) { return driver.artifact_failed() }
+    let diagnostic_address = host.alloc_diagnostics()
+    if diagnostic_address == 0 { return driver.artifact_failed() }
+    let wfir_text = mem.raw_slice[u8](wfir.data, wfir.len)
+    mut object_text = ""
+    let chain = { driver.emit_object_bytes(wfir_text, diagnostic_address, &mut object_text) }
+    if chain != driver.stage_ok() {
+        return driver.artifact_failed()
+    }
+    if !append_text(object, object_text) { return driver.artifact_failed() }
+    return driver.stage_ok()
+}
+
+// ---------------------------------------------------------------------------
+// .wfir module artifacts (H4–H6)
+// ---------------------------------------------------------------------------
+
+// The .wfir header spelling (docs/wfr_abi.md §4), distinct from the request
+// triple.
+fn wfir_target(spelling: String, out: &mut u8) -> bool {
+    if string_eq(spelling, "linux_x86_64") {
+        out.* = emit_ir.linux_target()
+        return true
+    }
+    if string_eq(spelling, "windows_x86_64") {
+        out.* = emit_ir.windows_target()
+        return true
+    }
+    return false
+}
+
+fn wfir_target_matches(source: String, target: u8) -> bool {
+    let total = source.len as usize
+    mut cursor: usize = 0
+    while cursor < total {
+        let line_start = cursor
+        while cursor < total && source[cursor] != '\n' {
+            cursor += 1 as usize
+        }
+        let line = source[line_start..cursor]
+        if cursor < total {
+            cursor += 1 as usize
+        }
+        if !starts_with(line, "target ") { continue }
+        let spelling = line[7..(line.len as usize)]
+        mut parsed: u8 = 255
+        if !wfir_target(spelling, &mut parsed) { return false }
+        return parsed == target
+    }
+    return false
+}
+
+fn scan_symbols_from_wfir(source: String, out: &mut list.List[u8]) -> bool {
+    if !append_text(out, "wfr-symbols 1\n") { return false }
+    mut items = list.new[diagnostics.Text]()
+    let total = source.len as usize
+    mut cursor: usize = 0
+    while cursor < total {
+        let line_start = cursor
+        while cursor < total && source[cursor] != '\n' {
+            cursor += 1 as usize
+        }
+        mut line_end = cursor
+        if line_end > line_start && source[line_end - 1 as usize] == '\r' {
+            line_end -= 1 as usize
+        }
+        if cursor < total {
+            cursor += 1 as usize
+        }
+        if line_end == line_start { continue }
+        let line = source[line_start..line_end]
+        if starts_with(line, "extern ") {
+            let name = line[7..(line.len as usize)]
+            if !driver.push_symbol(&mut items, "extern ", name) { return false }
+        } else if starts_with(line, "global @") {
+            let rest = line[8..(line.len as usize)]
+            let found = { text.index_of(rest, " ", eq_byte) }
+            match found {
+                Some(index) => {
+                    let name = rest[0..index]
+                    if !driver.push_symbol(&mut items, "global ", name) { return false }
+                },
+                None => { return false },
+            }
+        } else if starts_with(line, "fn @") {
+            let rest = line[4..(line.len as usize)]
+            let found = { text.index_of(rest, "(", eq_byte) }
+            match found {
+                Some(index) => {
+                    let name = rest[0..index]
+                    if !driver.push_symbol(&mut items, "function ", name) { return false }
+                },
+                None => { return false },
+            }
+        }
+    }
+    { driver.sort_symbols(&mut items) }
+    mut index: usize = 0
+    while index < items.len {
+        let item = list.read_at[diagnostics.Text](items.data, index)
+        if index > 0 {
+            let previous = list.read_at[diagnostics.Text](items.data, index - 1)
+            if driver.text_eq(item, previous) {
+                index += 1 as usize
+                continue
+            }
+        }
+        let line = mem.raw_slice[u8](item.data, item.len)
+        if !append_text(out, line) { return false }
+        if !append_byte(out, '\n') { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+// Parse, verify, and emit a .wfir module twice through the host shim; the
+// object bytes must match.
+fn wfir_object_bytes(source: String, diagnostic_address: usize, object: &mut list.List[u8]) -> bool {
+    mut first_object = ""
+    mut second_object = ""
+    let first = { driver.emit_object_bytes(source, diagnostic_address, &mut first_object) }
+    if first != driver.stage_ok() { return false }
+    let second = { driver.emit_object_bytes(source, diagnostic_address, &mut second_object) }
+    if second != driver.stage_ok() { return false }
+    if !string_eq(first_object, second_object) { return false }
+    return append_text(object, first_object)
+}
+
+fn snapshot_wfir(source_path: String, output_dir: String, target: u8) -> i32 {
+    mut source: []u8 = mem.raw_slice[u8](0, 0)
+    let read = { fs.slurp_file(source_path, &mut source) }
+    let read_ok = match read { Ok(_) => true, Err(_) => false }
+    if !read_ok {
+        return fail_with("snapshot: cannot read " + source_path)
+    }
+    let source_text = source
+    if !wfir_target_matches(source_text, target) {
+        return fail_with("snapshot: the .wfir target does not match the requested target")
+    }
+    let diagnostic_address = host.alloc_diagnostics()
+    if diagnostic_address == 0 {
+        return fail_with("snapshot: could not allocate host diagnostics")
+    }
+    mut object = list.new[u8]()
+    if !wfir_object_bytes(source_text, diagnostic_address, &mut object) {
+        return fail_with("snapshot: the .wfir module failed to parse, verify, or emit deterministically")
+    }
+    mut symbols = list.new[u8]()
+    if !scan_symbols_from_wfir(source_text, &mut symbols) {
+        return fail_with("snapshot: could not extract the symbol set")
+    }
+    if !write_artifact(output_dir, "module.wfir", source_text) {
+        return fail_with("snapshot: could not write module.wfir")
+    }
+    if !write_artifact(output_dir, "symbols.txt", mem.raw_slice[u8](symbols.data, symbols.len)) {
+        return fail_with("snapshot: could not write symbols.txt")
+    }
+    let object_name = if target == emit_ir.windows_target() { "module.obj" } else { "module.o" }
+    if !write_artifact(output_dir, object_name, mem.raw_slice[u8](object.data, object.len)) {
+        return fail_with("snapshot: could not write the object")
+    }
+    return 0
+}
+
+// ---------------------------------------------------------------------------
+// The snapshot command
+// ---------------------------------------------------------------------------
+
+fn snapshot_usage() -> i32 {
+    { driver.write_stderr("error: the snapshot request needs a source, an output directory, and a target\n") }
+    return 2
+}
+
+fn cmd_snapshot(req: &request.Request) -> i32 {
+    if req.source_len == 0 || req.target_len == 0 || req.output_len == 0 { return snapshot_usage() }
+    if req.run != 0 {
+        return fail_with("error: wfc snapshot cannot execute the built program (no subprocess facility); use no-run")
+    }
+    let expect = request.expect_of(req)
+    mut expect_accept = true
+    if string_eq(expect, "reject") {
+        expect_accept = false
+    } else if expect.len != 0 && !string_eq(expect, "accept") {
+        return fail_with("error: expect must be accept or reject")
+    }
+    mut target: u8 = 0
+    if !driver.parse_target(request.target_of(req), &mut target) {
+        return fail_with("error: unknown target '" + request.target_of(req) + "'")
+    }
+
+    let source_path = request.source_of(req)
+    let output_dir = request.output_of(req)
+    if ends_with_wfir(source_path) {
+        return snapshot_wfir(source_path, output_dir, target)
+    }
+
+    mut dir = ""
+    mut base = ""
+    { driver.split_dir(source_path, &mut dir, &mut base) }
+
+    mut tokens_a = list.new[u8]()
+    mut ast_a = list.new[u8]()
+    mut semantic_a = list.new[u8]()
+    mut symbols_a = list.new[u8]()
+    mut wfir_a = list.new[u8]()
+    mut object_a = list.new[u8]()
+    let stage_a = { compile_artifacts(dir, base, target, &mut tokens_a, &mut ast_a, &mut semantic_a, &mut symbols_a, &mut wfir_a, &mut object_a) }
+    if stage_a == driver.artifact_failed() {
+        return fail_with("snapshot: artifact production failed")
+    }
+
+    mut tokens_b = list.new[u8]()
+    mut ast_b = list.new[u8]()
+    mut semantic_b = list.new[u8]()
+    mut symbols_b = list.new[u8]()
+    mut wfir_b = list.new[u8]()
+    mut object_b = list.new[u8]()
+    let stage_b = { compile_artifacts(dir, base, target, &mut tokens_b, &mut ast_b, &mut semantic_b, &mut symbols_b, &mut wfir_b, &mut object_b) }
+    if stage_a != stage_b {
+        return fail_with("snapshot: accept/reject is not deterministic across two productions")
+    }
+    if !buffers_equal(&tokens_a, &tokens_b) || !buffers_equal(&ast_a, &ast_b) || !buffers_equal(&semantic_a, &semantic_b) {
+        return fail_with("snapshot: frontend artifacts are not deterministic")
+    }
+    if stage_a == driver.stage_ok() {
+        if !buffers_equal(&symbols_a, &symbols_b) || !buffers_equal(&wfir_a, &wfir_b) || !buffers_equal(&object_a, &object_b) {
+            return fail_with("snapshot: IR or object bytes are not deterministic")
+        }
+    }
+
+    if !write_artifact(output_dir, "tokens.txt", mem.raw_slice[u8](tokens_a.data, tokens_a.len)) {
+        return fail_with("snapshot: could not write tokens.txt")
+    }
+    if !write_artifact(output_dir, "ast.txt", mem.raw_slice[u8](ast_a.data, ast_a.len)) {
+        return fail_with("snapshot: could not write ast.txt")
+    }
+    if !write_artifact(output_dir, "semantic.txt", mem.raw_slice[u8](semantic_a.data, semantic_a.len)) {
+        return fail_with("snapshot: could not write semantic.txt")
+    }
+
+    let accepted = stage_a == driver.stage_ok()
+    if accepted != expect_accept {
+        return fail_with("snapshot: accept/reject outcome does not match the request")
+    }
+    if !accepted {
+        return 0
+    }
+
+    if !write_artifact(output_dir, "symbols.txt", mem.raw_slice[u8](symbols_a.data, symbols_a.len)) {
+        return fail_with("snapshot: could not write symbols.txt")
+    }
+    if !write_artifact(output_dir, "module.wfir", mem.raw_slice[u8](wfir_a.data, wfir_a.len)) {
+        return fail_with("snapshot: could not write module.wfir")
+    }
+    let object_name = if target == emit_ir.windows_target() { "module.obj" } else { "module.o" }
+    if !write_artifact(output_dir, object_name, mem.raw_slice[u8](object_a.data, object_a.len)) {
+        return fail_with("snapshot: could not write the object")
+    }
+    return 0
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+test "wfir symbol scan extracts externs, globals, and functions" {
+    region work {
+        let module = "wfr_abi 1\ntarget windows_x86_64\n\ntype %t0 = i32\n\nextern wfr_std_write\n\nglobal @message = string \"hi\"\n\nfn @main() {\n  .return-type %t0\n  .param-count 0\n  bb0:\n    ret 0\n}\n\n"
+        mut out = list.new[u8]()
+        assert(scan_symbols_from_wfir(module, &mut out))
+        let result = mem.raw_slice[u8](out.data, out.len)
+        let expected = "wfr-symbols 1\nextern wfr_std_write\nfunction main\nglobal message\n"
+        assert(string_eq(result, expected))
+    }
+}
+
+test "wfir target matching checks the header line" {
+    let module = "wfr_abi 1\ntarget windows_x86_64\n\n"
+    assert(wfir_target_matches(module, emit_ir.windows_target()))
+    assert(!wfir_target_matches(module, emit_ir.linux_target()))
+    assert(!wfir_target_matches("wfr_abi 1\ntarget invalid\n\n", emit_ir.windows_target()))
+    assert(!wfir_target_matches("wfr_abi 1\n", emit_ir.windows_target()))
+}
+
+test "artifact buffers compare by content" {
+    region work {
+        mut a = list.new[u8]()
+        mut b = list.new[u8]()
+        { let _ = append_text(&mut a, "same") }
+        { let _ = append_text(&mut b, "same") }
+        let same = { buffers_equal(&a, &b) }
+        assert(same)
+        { let _ = append_byte(&mut b, '!') }
+        let different = { buffers_equal(&a, &b) }
+        assert(!different)
+    }
+}
+
+test "the wfir suffix detection covers paths and rejects prefixes" {
+    assert(ends_with_wfir("examples/wfr_abi_hello_windows.wfir"))
+    assert(!ends_with_wfir("examples/hello.wfr"))
+    assert(!ends_with_wfir("wfir"))
+}

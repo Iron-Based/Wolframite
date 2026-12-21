@@ -1,0 +1,820 @@
+// The wfc driver: entry compilation, diagnostics rendering, the host
+// boundary chain, and the build command. One compilation runs inside the
+// caller's region; nothing outlives it (ledger: the driver resets per
+// compilation unit).
+//
+// The pipeline drive mirrors the lowering parity check: load the graph,
+// run the shared checker over every module, lower per module through the
+// graph-wide registry, and keep the canonical .wfir bytes in memory.
+
+import check_context
+import check_expr
+import comptime_eval
+import emit_ir
+import generics
+import host
+import lower
+import lower_aggregates
+import lower_closures
+import lower_fns
+import lib::diagnostics
+import lib::fs
+import lib::list
+import lib::mem
+import lib::string_builder
+import lib::text
+import module_graph
+import request
+import types
+
+extern fn wfr_std_write(fd: i64, source: &u8, len: usize) -> i64
+
+// Pipeline stage outcomes. Accessors because module-level constants are not
+// visible across imports.
+let stage_code_ok: u8 = 0
+let stage_code_load: u8 = 1
+let stage_code_check: u8 = 2
+let stage_code_lower: u8 = 3
+let stage_code_artifact: u8 = 7
+
+fn stage_ok() -> u8 { return stage_code_ok }
+fn stage_load() -> u8 { return stage_code_load }
+fn stage_check() -> u8 { return stage_code_check }
+fn stage_lower() -> u8 { return stage_code_lower }
+fn artifact_failed() -> u8 { return stage_code_artifact }
+
+// ---------------------------------------------------------------------------
+// Targets
+// ---------------------------------------------------------------------------
+
+// The canonical triples ore and the harness pass (docs/cross-compilation.md).
+let triple_windows: String = "x86_64-microsoft-windows"
+let triple_linux: String = "x86_64-unknown-linux"
+
+fn parse_target(spelling: String, out: &mut u8) -> bool {
+    if string_eq(spelling, triple_windows) {
+        out.* = emit_ir.windows_target()
+        return true
+    }
+    if string_eq(spelling, triple_linux) {
+        out.* = emit_ir.linux_target()
+        return true
+    }
+    return false
+}
+
+fn target_object_ext(target: u8) -> String {
+    if target == emit_ir.windows_target() { return "obj" }
+    return "o"
+}
+
+// ---------------------------------------------------------------------------
+// Small text and path helpers
+// ---------------------------------------------------------------------------
+
+fn write_stderr(text: String) {
+    let length = text.len as usize
+    if length == 0 { return }
+    let _ = wfr_std_write(2, &text[0], length)
+}
+
+fn split_dir(path: String, out_dir: &mut String, out_base: &mut String) {
+    let total = path.len as usize
+    mut index = total
+    while index > 0 {
+        let byte = path[index - 1 as usize]
+        if byte == '/' || byte == '\\' {
+            out_dir.* = path[0..(index - 1 as usize)]
+            out_base.* = path[index..total]
+            return
+        }
+        index -= 1
+    }
+    out_dir.* = ""
+    out_base.* = path
+}
+
+fn replace_ext(path: String, ext: String, out: &mut String) {
+    let total = path.len as usize
+    mut index = total
+    while index > 0 {
+        let byte = path[index - 1 as usize]
+        if byte == '/' || byte == '\\' {
+            out.* = path[0..index] + path[index..total] + "." + ext
+            return
+        }
+        if byte == '.' {
+            out.* = path[0..(index - 1 as usize)] + "." + ext
+            return
+        }
+        index -= 1
+    }
+    out.* = path + "." + ext
+}
+
+fn append_text(out: &mut list.List[u8], value: String) -> bool {
+    let result = { string_builder.append(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_number(out: &mut list.List[u8], value: u64) -> bool {
+    let result = { string_builder.append_u64(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+fn append_byte(out: &mut list.List[u8], value: u8) -> bool {
+    let result = { string_builder.append_byte(out, value) }
+    return match result { Ok(_) => true, Err(_) => false }
+}
+
+// ---------------------------------------------------------------------------
+// Diagnostics rendering (the seed's file:line:col report with snippet)
+// ---------------------------------------------------------------------------
+
+fn severity_name(code: u8) -> String {
+    if code == 0 { return "error" }
+    if code == 1 { return "warning" }
+    if code == 2 { return "note" }
+    return "info"
+}
+
+fn phase_name(code: u8) -> String {
+    if code == 0 { return "lexer" }
+    if code == 1 { return "parser" }
+    if code == 2 { return "semantic" }
+    return "codegen"
+}
+
+// The 1-based text of a source line, without its trailing newline; line 0
+// renders as empty, matching the seed's snippet behavior.
+fn source_line(source: String, line: u32, out: &mut String) {
+    if line == 0 {
+        out.* = ""
+        return
+    }
+    let total = source.len as usize
+    let wanted = line
+    mut current: u32 = 1
+    mut index: usize = 0
+    while index < total {
+        if current == wanted {
+            let start = index
+            mut end = index
+            while end < total && source[end] != '\n' && source[end] != '\r' {
+                end += 1 as usize
+            }
+            out.* = source[start..end]
+            return
+        }
+        if source[index] == '\n' {
+            current += 1
+        }
+        index += 1 as usize
+    }
+    out.* = ""
+}
+
+fn append_padded3(out: &mut list.List[u8], value: u32) -> bool {
+    if value < 10 {
+        if !append_byte(out, ' ') { return false }
+        if !append_byte(out, ' ') { return false }
+    } else if value < 100 {
+        if !append_byte(out, ' ') { return false }
+    }
+    return append_number(out, value as u64)
+}
+
+fn module_source(graph: &module_graph.ModuleGraph, source_id: u32, fallback: String, out: &mut String) {
+    let modules = module_graph.modules_of(graph)
+    mut index: usize = 0
+    while index < modules.len {
+        let module = list.read_at[module_graph.Module](modules.data, index)
+        if module.source_id == source_id {
+            out.* = mem.raw_slice[u8](module.source_data, module.source_len)
+            return
+        }
+        index += 1 as usize
+    }
+    out.* = fallback
+}
+
+fn render_one_diagnostic(path: String, source: String, item: diagnostics.Diagnostic, out: &mut list.List[u8]) -> bool {
+    mut message: String = ""
+    { diagnostics.message_text(&item, &mut message) }
+    if !append_text(out, path) { return false }
+    if !append_byte(out, ':') { return false }
+    if !append_number(out, item.span_line as u64) { return false }
+    if !append_byte(out, ':') { return false }
+    if !append_number(out, item.span_col as u64) { return false }
+    if !append_text(out, ": ") { return false }
+    if !append_text(out, severity_name(item.severity)) { return false }
+    if !append_text(out, " [") { return false }
+    if !append_text(out, phase_name(item.phase)) { return false }
+    if !append_text(out, "]: ") { return false }
+    if !append_text(out, message) { return false }
+    if !append_byte(out, '\n') { return false }
+    if !append_text(out, "   |\n") { return false }
+    if !append_padded3(out, item.span_line) { return false }
+    if !append_text(out, " | ") { return false }
+    mut line_text = ""
+    { source_line(source, item.span_line, &mut line_text) }
+    if !append_text(out, line_text) { return false }
+    if !append_byte(out, '\n') { return false }
+    if !append_text(out, "   | ") { return false }
+    mut column = item.span_col
+    if column == 0 {
+        column = 1
+    }
+    mut spaces = column - 1
+    while spaces > 0 {
+        if !append_byte(out, ' ') { return false }
+        spaces -= 1
+    }
+    if !append_text(out, "^\n") { return false }
+    return true
+}
+
+// The stderr report for a compilation: every diagnostic, in order, with the
+// per-diagnostic module path and source text (seed-equivalent locations).
+fn render_diagnostics(graph: &module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
+    let items = module_graph.diagnostics_of(graph)
+    let modules = module_graph.modules_of(graph)
+    mut fallback: String = ""
+    if modules.len > 0 {
+        let first = list.read_at[module_graph.Module](modules.data, 0)
+        fallback = mem.raw_slice[u8](first.source_data, first.source_len)
+    }
+    mut index: usize = 0
+    while index < items.len {
+        let item = list.read_at[diagnostics.Diagnostic](items.data, index)
+        let path = { module_graph.path_for_source(graph, item.source_id) }
+        mut source: String = ""
+        { module_source(graph, item.source_id, fallback, &mut source) }
+        if !render_one_diagnostic(path, source, item, out) { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn report_diagnostics(graph: &module_graph.ModuleGraph) {
+    mut rendered = list.new[u8]()
+    if render_diagnostics(graph, &mut rendered) {
+        let text = mem.raw_slice[u8](rendered.data, rendered.len)
+        { write_stderr(text) }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pipeline drive
+// ---------------------------------------------------------------------------
+
+fn compile_entry(dir: String, base: String, target: u8, graph: &mut module_graph.ModuleGraph, ir: &mut emit_ir.IrModule) -> u8 {
+    { let _ = module_graph.load_from(graph, dir, base) }
+    let loaded = { module_graph.diagnostics_of(&graph.*) }
+    if diagnostics.has_errors(&loaded) {
+        return stage_load()
+    }
+
+    mut pool = types.new()
+    let builtins = { types.init_builtins(&mut pool) }
+    mut generic_cache = generics.new_cache()
+    mut comptime_state = comptime_eval.new()
+    mut ctx = check_context.empty_checker()
+    { let _ = check_expr.build_checker(graph, 1, &mut pool, &builtins, &generic_cache, &comptime_state, &mut ctx) }
+    { check_expr.predeclare_types(graph, &mut ctx) }
+    { check_expr.check_module_decls(graph, &mut ctx, 1) }
+    let checked = { module_graph.diagnostics_of(&graph.*) }
+    if ctx.failed != 0 || diagnostics.has_errors(&checked) {
+        return stage_check()
+    }
+
+    mut module_count: usize = 0
+    mut entry_found = false
+    mut entry_source: u32 = 0
+    mut module_nodes = list.new[u32]()
+    {
+        let modules = module_graph.modules_of(&graph.*)
+        module_count = modules.len
+        if graph.entry_module as usize < modules.len {
+            let entry_module = list.read_at[module_graph.Module](modules.data, graph.entry_module as usize)
+            entry_source = entry_module.source_id
+            entry_found = true
+        }
+        mut index: usize = 0
+        while index < modules.len {
+            let module = list.read_at[module_graph.Module](modules.data, index)
+            { let _ = list.append(&mut module_nodes, module.node) }
+            index += 1 as usize
+        }
+    }
+    if !entry_found {
+        return stage_load()
+    }
+
+    let graph_addr = unsafe { (graph) as usize }
+    let ctx_addr = unsafe { (&ctx) as usize }
+    let mod_addr = unsafe { (ir) as usize }
+    mut registry = lower.new_registry()
+    let registry_addr = unsafe { (&mut registry) as usize }
+
+    // One heap-allocated lowerer per module, mutated in place through a raw
+    // address: big-struct list elements copy by value, and the state must
+    // persist across the two phases.
+    let lowerer_size = lower.size_of_lowerer()
+    mut lowerer_addrs = list.new[usize]()
+    mut index: usize = 0
+    while index < module_count {
+        let block = mem.alloc(lowerer_size)
+        if block == 0 { return stage_lower() }
+        let lo = lower.new(graph_addr, ctx_addr, mod_addr, registry_addr, list.read_at[u32](module_nodes.data, index), index as u32, entry_source)
+        let src = unsafe { (&lo) as usize }
+        if !mem.copy_bytes(block, src, lowerer_size) { return stage_lower() }
+        { let _ = list.append(&mut lowerer_addrs, block) }
+        index += 1 as usize
+    }
+
+    index = 0
+    while index < lowerer_addrs.len {
+        let addr = list.read_at[usize](lowerer_addrs.data, index) as usize
+        let lo = unsafe { addr as &mut lower.Lowerer }
+        { lower_fns.declare_module(lo) }
+        if lo.failed != 0 {
+            return stage_lower()
+        }
+        index += 1 as usize
+    }
+
+    index = 0
+    while index < lowerer_addrs.len {
+        let addr = list.read_at[usize](lowerer_addrs.data, index) as usize
+        let lo = unsafe { addr as &mut lower.Lowerer }
+        { lower_fns.lower_bodies(lo) }
+        if lo.failed != 0 {
+            return stage_lower()
+        }
+        index += 1 as usize
+    }
+
+    return stage_ok()
+}
+
+// ---------------------------------------------------------------------------
+// Toolchain archives
+// ---------------------------------------------------------------------------
+
+fn find_archive(name: String, alt: String, out: &mut String) {
+    let primary = "zig-out/lib/" + name
+    if fs.file_exists(primary) {
+        out.* = primary
+        return
+    }
+    if alt.len != 0 {
+        let alternate = "zig-out/lib/" + alt
+        if fs.file_exists(alternate) {
+            out.* = alternate
+            return
+        }
+    }
+    let build_primary = "build/zig-out/lib/" + name
+    if fs.file_exists(build_primary) {
+        out.* = build_primary
+        return
+    }
+    if alt.len != 0 {
+        let build_alternate = "build/zig-out/lib/" + alt
+        if fs.file_exists(build_alternate) {
+            out.* = build_alternate
+            return
+        }
+    }
+    out.* = ""
+}
+
+fn find_runtime_archive(target: u8, out: &mut String) {
+    if target == emit_ir.windows_target() {
+        { find_archive("wfr_std.lib", "", out) }
+        return
+    }
+    { find_archive("libwfr_std.a", "wfr_std.a", out) }
+}
+
+fn find_host_archive(target: u8, out: &mut String) {
+    if target == emit_ir.windows_target() {
+        { find_archive("wfr_abi_host.lib", "", out) }
+        return
+    }
+    { find_archive("libwfr_abi_host.a", "wfr_abi_host.a", out) }
+}
+
+fn eq_byte(a: u8, b: u8) -> bool {
+    return a == b
+}
+
+// The wfc object references the host shim only when the program itself
+// declares one of its entry points — the same on-demand rule ore applies to
+// the program object's undefined symbols.
+fn ir_uses_host_shim(ir: &emit_ir.IrModule) -> bool {
+    let externs = { emit_ir.externs_of(ir) }
+    mut index: usize = 0
+    while index < externs.len {
+        let external = list.read_at[emit_ir.Extern](externs.data, index)
+        let name = { emit_ir.string_bytes(ir, external.name_start, external.name_len) }
+        if text.starts_with(name, "wfr_abi_host_", eq_byte) {
+            return true
+        }
+        index += 1 as usize
+    }
+    return false
+}
+
+// ---------------------------------------------------------------------------
+// Host boundary chain: .wfir bytes in memory -> object bytes
+// ---------------------------------------------------------------------------
+
+// Which link of the parse -> verify -> emit chain failed.
+fn host_chain_parse() -> u8 { return 4 }
+fn host_chain_verify() -> u8 { return 5 }
+fn host_chain_emit() -> u8 { return 6 }
+
+fn emit_object_bytes(wfir: String, diagnostic_address: usize, out: &mut String) -> u8 {
+    let handle_slot = mem.alloc(8)
+    let count_slot = mem.alloc(8)
+    if handle_slot == 0 || count_slot == 0 { return host_chain_parse() }
+    let status = { host.parse_module(unsafe { (&wfir[0]) as usize }, wfir.len as usize, diagnostic_address, handle_slot, count_slot) }
+    if status != host.status_ok() {
+        { host.report_diagnostics(diagnostic_address, host.load_u64(count_slot)) }
+        return host_chain_parse()
+    }
+    let handle = host.load_u64(handle_slot) as u32
+    if handle == 0 { return host_chain_parse() }
+    let verify_status = { host.verify_module(handle, diagnostic_address, count_slot) }
+    if verify_status != host.status_ok() {
+        { host.report_diagnostics(diagnostic_address, host.load_u64(count_slot)) }
+        let _ = host.destroy_module(handle)
+        return host_chain_verify()
+    }
+    let size_status = { host.emit_module(handle, 0, 0, diagnostic_address, handle_slot, count_slot) }
+    let object_size = host.load_u64(handle_slot) as usize
+    if size_status != host.status_buffer_too_small() || object_size == 0 {
+        { host.report_diagnostics(diagnostic_address, host.load_u64(count_slot)) }
+        let _ = host.destroy_module(handle)
+        return host_chain_emit()
+    }
+    let object_address = mem.alloc(object_size)
+    if object_address == 0 {
+        let _ = host.destroy_module(handle)
+        return host_chain_emit()
+    }
+    let emit_status = { host.emit_module(handle, object_address, object_size, diagnostic_address, handle_slot, count_slot) }
+    let _ = host.destroy_module(handle)
+    if emit_status != host.status_ok() || host.load_u64(handle_slot) as usize != object_size {
+        { host.report_diagnostics(diagnostic_address, host.load_u64(count_slot)) }
+        return host_chain_emit()
+    }
+    out.* = mem.raw_slice[u8](object_address, object_size)
+    return stage_ok()
+}
+
+fn link_executable(object_path: String, runtime: String, needs_host: bool, host_archive: String, target: u8, executable_path: String, diagnostic_address: usize) -> bool {
+    let archives_address = mem.alloc(32)
+    let count_slot = mem.alloc(8)
+    if archives_address == 0 || count_slot == 0 { return false }
+    host.store_u64(archives_address, unsafe { (&runtime[0]) as usize } as u64)
+    host.store_u64(archives_address + 8 as usize, runtime.len as u64)
+    mut archive_count: usize = 1
+    if needs_host {
+        host.store_u64(archives_address + 16 as usize, unsafe { (&host_archive[0]) as usize } as u64)
+        host.store_u64(archives_address + 24 as usize, host_archive.len as u64)
+        archive_count = 2
+    }
+    let status = { host.link_executable(object_path, archives_address, archive_count, executable_path, target as u32, diagnostic_address, count_slot) }
+    if status != host.status_ok() {
+        { host.report_diagnostics(diagnostic_address, host.load_u64(count_slot)) }
+        return false
+    }
+    return true
+}
+
+// ---------------------------------------------------------------------------
+// The build command
+// ---------------------------------------------------------------------------
+
+fn write_file_or_fail(path: String, data: String) -> bool {
+    let written = { fs.write_file(path, data) }
+    return match written { Ok(_) => true, Err(_) => false }
+}
+
+fn fail_with(message: String) -> i32 {
+    { write_stderr(message + "\n") }
+    return 1
+}
+
+fn build_usage_error() -> i32 {
+    { write_stderr("error: the build request needs a source, a target, and exactly one of output/object/ir\n") }
+    return 2
+}
+
+fn cmd_build(req: &request.Request) -> i32 {
+    if req.source_len == 0 || req.target_len == 0 { return build_usage_error() }
+    let has_output = req.output_len != 0
+    let has_object = req.object_len != 0
+    let has_ir = req.ir_len != 0
+    mut modes: usize = 0
+    if has_output { modes += 1 }
+    if has_object { modes += 1 }
+    if has_ir { modes += 1 }
+    if modes != 1 { return build_usage_error() }
+
+    mut target: u8 = 0
+    if !parse_target(request.target_of(req), &mut target) {
+        return fail_with("error: unknown target '" + request.target_of(req) + "'")
+    }
+
+    let source_path = request.source_of(req)
+    mut dir = ""
+    mut base = ""
+    { split_dir(source_path, &mut dir, &mut base) }
+
+    mut graph = module_graph.new()
+    mut ir = emit_ir.new(target)
+    let stage = { compile_entry(dir, base, target, &mut graph, &mut ir) }
+    { report_diagnostics(&graph) }
+    if stage != stage_ok() {
+        return fail_with("error: compilation failed")
+    }
+
+    mut wfir = list.new[u8]()
+    if !emit_ir.write_module(&ir, &mut wfir) {
+        return fail_with("error: could not serialize the module IR")
+    }
+    let wfir_text = mem.raw_slice[u8](wfir.data, wfir.len)
+
+    if has_ir {
+        let ir_path = request.ir_of(req)
+        if !write_file_or_fail(ir_path, wfir_text) {
+            return fail_with("error: could not write '" + ir_path + "'")
+        }
+        print("wrote " + ir_path)
+        return 0
+    }
+
+    let diagnostic_address = host.alloc_diagnostics()
+    if diagnostic_address == 0 {
+        return fail_with("error: could not allocate host diagnostics")
+    }
+    mut object = ""
+    let chain = { emit_object_bytes(wfir_text, diagnostic_address, &mut object) }
+    if chain != stage_ok() {
+        return fail_with("error: compilation failed")
+    }
+
+    if has_object {
+        let object_path = request.object_of(req)
+        if !write_file_or_fail(object_path, object) {
+            return fail_with("error: could not write '" + object_path + "'")
+        }
+        print("wrote " + object_path)
+        return 0
+    }
+
+    let executable_path = request.output_of(req)
+    mut object_path = ""
+    { replace_ext(executable_path, target_object_ext(target), &mut object_path) }
+    if !write_file_or_fail(object_path, object) {
+        return fail_with("error: could not write '" + object_path + "'")
+    }
+
+    let needs_host = { ir_uses_host_shim(&ir) }
+    mut runtime = ""
+    if req.runtime_len != 0 {
+        runtime = request.runtime_of(req)
+    } else {
+        { find_runtime_archive(target, &mut runtime) }
+    }
+    if runtime.len == 0 {
+        return fail_with("error: could not find the Wolframite runtime archive 'wfr_std'\n       run 'zig build' from the repository root first")
+    }
+    mut host_archive = ""
+    if needs_host {
+        if req.host_len != 0 {
+            host_archive = request.host_of(req)
+        } else {
+            { find_host_archive(target, &mut host_archive) }
+        }
+        if host_archive.len == 0 {
+            return fail_with("error: could not find the wfr_abi host archive 'wfr_abi_host'\n       run 'zig build' from the repository root first")
+        }
+    }
+    if !link_executable(object_path, runtime, needs_host, host_archive, target, executable_path, diagnostic_address) {
+        return fail_with("error: link failed (ferro link error)")
+    }
+    print("wrote " + executable_path)
+    return 0
+}
+
+// ---------------------------------------------------------------------------
+// Symbols (the seed's wfr-symbols dump over the lowered module)
+// ---------------------------------------------------------------------------
+
+fn byte_at(address: usize, index: usize) -> u8 {
+    return unsafe { ((address + index) as &u8).* }
+}
+
+fn text_less(a: diagnostics.Text, b: diagnostics.Text) -> bool {
+    let shared = if a.len < b.len { a.len } else { b.len }
+    mut index: usize = 0
+    while index < shared {
+        let left = byte_at(a.data, index)
+        let right = byte_at(b.data, index)
+        if left != right {
+            return left < right
+        }
+        index += 1 as usize
+    }
+    return a.len < b.len
+}
+
+fn text_eq(a: diagnostics.Text, b: diagnostics.Text) -> bool {
+    if a.len != b.len { return false }
+    mut index: usize = 0
+    while index < a.len {
+        if byte_at(a.data, index) != byte_at(b.data, index) { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+fn sort_symbols(items: &mut list.List[diagnostics.Text]) {
+    if items.len < 2 { return }
+    mut i: usize = 1
+    while i < items.len {
+        mut j = i
+        while j > 0 {
+            let a = list.read_at[diagnostics.Text](items.data, j - 1)
+            let b = list.read_at[diagnostics.Text](items.data, j)
+            if !text_less(a, b) {
+                list.write_at[diagnostics.Text](items.data, j - 1, b)
+                list.write_at[diagnostics.Text](items.data, j, a)
+                j -= 1 as usize
+            } else {
+                break
+            }
+        }
+        i += 1 as usize
+    }
+}
+
+fn push_symbol(items: &mut list.List[diagnostics.Text], prefix: String, name: String) -> bool {
+    let line = prefix + name
+    mut value = diagnostics.Text{ .data = 0, .len = 0 }
+    { diagnostics.text(line, &mut value) }
+    let value_addr = unsafe { (&value) as usize }
+    let appended = { list.append_raw[diagnostics.Text](items, value_addr) }
+    return match appended { Ok(_) => true, Err(_) => false }
+}
+
+// Sorted, deduplicated function/global/extern symbol lines.
+fn write_symbols(ir: &emit_ir.IrModule, out: &mut list.List[u8]) -> bool {
+    if !append_text(out, "wfr-symbols 1\n") { return false }
+    mut items = list.new[diagnostics.Text]()
+    let funcs = { emit_ir.funcs_of(ir) }
+    mut index: usize = 0
+    while index < funcs.len {
+        let func = list.read_at[emit_ir.Function](funcs.data, index)
+        let name = { emit_ir.string_bytes(ir, func.name_start, func.name_len) }
+        if !push_symbol(&mut items, "function ", name) { return false }
+        index += 1 as usize
+    }
+    let globals = { emit_ir.globals_of(ir) }
+    index = 0
+    while index < globals.len {
+        let global = list.read_at[emit_ir.Global](globals.data, index)
+        let name = { emit_ir.string_bytes(ir, global.name_start, global.name_len) }
+        if !push_symbol(&mut items, "global ", name) { return false }
+        index += 1 as usize
+    }
+    let externs = { emit_ir.externs_of(ir) }
+    index = 0
+    while index < externs.len {
+        let external = list.read_at[emit_ir.Extern](externs.data, index)
+        let name = { emit_ir.string_bytes(ir, external.name_start, external.name_len) }
+        if !push_symbol(&mut items, "extern ", name) { return false }
+        index += 1 as usize
+    }
+    { sort_symbols(&mut items) }
+    index = 0
+    while index < items.len {
+        let item = list.read_at[diagnostics.Text](items.data, index)
+        if index > 0 {
+            let previous = list.read_at[diagnostics.Text](items.data, index - 1)
+            if text_eq(item, previous) {
+                index += 1 as usize
+                continue
+            }
+        }
+        let line = mem.raw_slice[u8](item.data, item.len)
+        if !append_text(out, line) { return false }
+        if !append_byte(out, '\n') { return false }
+        index += 1 as usize
+    }
+    return true
+}
+
+// ---------------------------------------------------------------------------
+// Usage
+// ---------------------------------------------------------------------------
+
+fn print_usage() {
+    { write_stderr("wfc: the self-hosted Wolframite compiler\n") }
+    { write_stderr("\n") }
+    { write_stderr("usage: write a wfc-request.txt request file in the working directory and run the wfc binary\n") }
+    { write_stderr("\n") }
+    { write_stderr("request keys:\n") }
+    { write_stderr("  command build|snapshot  what to do (required)\n") }
+    { write_stderr("  source <path>           entry source (.wfr) or module (.wfir)\n") }
+    { write_stderr("  output <path>           linked executable (build)\n") }
+    { write_stderr("  object <path>           relocatable object only (build)\n") }
+    { write_stderr("  ir <path>               .wfir text only (build)\n") }
+    { write_stderr("  target <triple>         x86_64-microsoft-windows | x86_64-unknown-linux (required)\n") }
+    { write_stderr("  runtime <path>          runtime archive override (build)\n") }
+    { write_stderr("  host <path>             wfr_abi host archive override (build)\n") }
+    { write_stderr("  expect accept|reject    snapshot outcome (snapshot)\n") }
+    { write_stderr("  run | no-run            snapshot execution (rejected: no subprocess facility)\n") }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+test "target parsing accepts the canonical triples" {
+    mut target: u8 = 255
+    { assert(parse_target("x86_64-microsoft-windows", &mut target)) }
+    assert(target == emit_ir.windows_target())
+    { assert(parse_target("x86_64-unknown-linux", &mut target)) }
+    assert(target == emit_ir.linux_target())
+    { assert(!parse_target("x86_64-unknown-freebsd", &mut target)) }
+}
+
+test "split_dir and replace_ext follow the seed path rules" {
+    mut dir = ""
+    mut base = ""
+    { split_dir("examples/namespaces/math.wfr", &mut dir, &mut base) }
+    assert(string_eq(dir, "examples/namespaces"))
+    assert(string_eq(base, "math.wfr"))
+    { split_dir("hello.wfr", &mut dir, &mut base) }
+    assert(string_eq(dir, ""))
+    assert(string_eq(base, "hello.wfr"))
+    mut replaced = ""
+    { replace_ext("wfr-bin/hello.exe", "obj", &mut replaced) }
+    assert(string_eq(replaced, "wfr-bin/hello.obj"))
+    { replace_ext("wfr-bin/hello", "o", &mut replaced) }
+    assert(string_eq(replaced, "wfr-bin/hello.o"))
+}
+
+test "source_line extracts 1-based lines and rejects line zero" {
+    let source = "first\nsecond\nthird"
+    mut line = ""
+    { source_line(source, 1, &mut line) }
+    assert(string_eq(line, "first"))
+    { source_line(source, 3, &mut line) }
+    assert(string_eq(line, "third"))
+    { source_line(source, 0, &mut line) }
+    assert(line.len == 0)
+    { source_line(source, 9, &mut line) }
+    assert(line.len == 0)
+}
+
+test "diagnostic rendering matches the seed report shape" {
+    region work {
+        mut out = list.new[u8]()
+        let location = diagnostics.span(18, 5, 2, 10)
+        mut items = diagnostics.new()
+        { let _ = diagnostics.append_parser_error(&mut items, "MissingParen", location, "expected ')'") }
+        let item = list.get(&items, 0 as usize)
+        assert(render_one_diagnostic("prog.wfr", "fn main() -> i32 {\n    let x = (1 + 2\n    return 0\n}\n", item, &mut out))
+        let text = mem.raw_slice[u8](out.data, out.len)
+        let expected = "prog.wfr:2:10: error [parser]: expected ')'\n   |\n  2 |     let x = (1 + 2\n   |          ^\n"
+        assert(string_eq(text, expected))
+    }
+}
+
+test "symbols dump sorts, deduplicates, and prefixes names" {
+    region work {
+        mut ir = emit_ir.new(emit_ir.linux_target())
+        mut void_ty = emit_ir.TypeIdx{ .value = 0 }
+        { let _ = emit_ir.add_void_type(&mut ir, &mut void_ty) }
+        mut main_fn = emit_ir.FuncId{ .value = 0 }
+        { let _ = emit_ir.add_function(&mut ir, "main", void_ty, 0, &mut main_fn) }
+        mut dup_fn = emit_ir.FuncId{ .value = 0 }
+        { let _ = emit_ir.add_function(&mut ir, "main", void_ty, 0, &mut dup_fn) }
+        mut message = emit_ir.GlobalId{ .value = 0 }
+        { let _ = emit_ir.add_string_global(&mut ir, "message", "hi", &mut message) }
+        mut external: u32 = 0
+        { let _ = emit_ir.add_extern(&mut ir, "wfr_std_write", &mut external) }
+        mut out = list.new[u8]()
+        assert(write_symbols(&ir, &mut out))
+        let text = mem.raw_slice[u8](out.data, out.len)
+        let expected = "wfr-symbols 1\nextern wfr_std_write\nfunction main\nglobal message\n"
+        assert(string_eq(text, expected))
+    }
+}

@@ -22,6 +22,9 @@ pub const Manifest = struct {
     version: []const u8 = "Dev (unstable)",
     /// Source file compiled by `ore build` / `ore run` when no file is given.
     entry: []const u8 = "src/main.wfr",
+    /// Compiler binary `ore build` delegates to instead of the in-process
+    /// seed pipeline ("wfc", or a path to a wfc binary). Empty = seed.
+    compiler: []const u8 = "",
 
     /// Parse a manifest from text. Values are duplicated into `allocator`.
     pub fn parse(allocator: Allocator, text: []const u8) !Manifest {
@@ -50,6 +53,8 @@ pub const Manifest = struct {
                 self.version = try allocator.dupe(u8, value);
             } else if (std.mem.eql(u8, key, "entry")) {
                 self.entry = try allocator.dupe(u8, value);
+            } else if (std.mem.eql(u8, key, "compiler")) {
+                self.compiler = try allocator.dupe(u8, value);
             }
         }
         return self;
@@ -103,6 +108,7 @@ test "manifest: parse full document" {
 
 test "manifest: missing fields fall back to defaults" {
     const manifest = try Manifest.parse(std.testing.allocator, "[package]\nname = \"x\"\n");
+    defer std.testing.allocator.free(manifest.name);
     try std.testing.expectEqualStrings("x", manifest.name);
     try std.testing.expectEqualStrings("Dev (unstable)", manifest.version);
     try std.testing.expectEqualStrings("src/main.wfr", manifest.entry);
@@ -118,8 +124,26 @@ test "manifest: ignores unknown sections and keys" {
         \\future-field = "whatever"
         \\
     );
+    defer std.testing.allocator.free(manifest.name);
+    defer std.testing.allocator.free(manifest.entry);
     try std.testing.expectEqualStrings("demo", manifest.name);
     try std.testing.expectEqualStrings("app.wfr", manifest.entry);
+}
+
+test "manifest: compiler key selects the delegation binary" {
+    const manifest = try Manifest.parse(std.testing.allocator,
+        \\[package]
+        \\name = "demo"
+        \\compiler = "wfc"
+        \\
+    );
+    defer std.testing.allocator.free(manifest.name);
+    defer std.testing.allocator.free(manifest.compiler);
+    try std.testing.expectEqualStrings("wfc", manifest.compiler);
+
+    const seed_manifest = try Manifest.parse(std.testing.allocator, "[package]\nname = \"x\"\n");
+    defer std.testing.allocator.free(seed_manifest.name);
+    try std.testing.expectEqualStrings("", seed_manifest.compiler);
 }
 
 test "manifest: render round-trips" {

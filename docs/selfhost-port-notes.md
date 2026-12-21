@@ -87,6 +87,7 @@ map. Rows marked *seed-only* stay in Zig by decision.
 | `semantic/move_check.zig` | `move_check.wfr` | explicit moves, partial aggregate places, restoration, and control-flow joins |
 | comptime evaluation (within the semantic passes) | `comptime_eval.wfr` | constant blocks, function evaluation, builtin roster |
 | `codegen/lower.zig` | `lower.wfr`, `lower_fns.wfr`, `lower_flow.wfr`, `lower_calls.wfr`, `lower_aggregates.wfr`, `lower_closures.wfr` | split by feature family |
+| `src/ore/compile.zig`+`link.zig` (the compile-driving half) | `main.wfr` + `driver.wfr` + `host.wfr` + `request.wfr` + `snapshot.wfr` | the stage-1 driver: one program rooted at `main.wfr`, the host boundary behind extern declarations, the command line via the request file (§4.1.2) |
 | `codegen/string.zig` | `emit_ir.wfr` | frontend-side writer producing canonical `wfr_abi` text; shares the one spellings/canonicalization table with printer and reader (ledger row 10) |
 | `diagnostics.zig` | `lib/diagnostics.wfr` | the one `Diagnostic` model (code, span, message, notes) shared frontend-wide (ledger row 12) |
 | `prelude.zig` | `prelude.wfr` | prelude roster per ADR-0001 |
@@ -142,7 +143,7 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 | # | Zig wart today | Cleanup decision | Seed-side target | Status |
 |---|---|---|---|---|
 | 1 | `semantic/typecheck.zig` monolith (8,737 lines) | Four independent passes over a shared checker context: expression typing; call + ABI checking; match/pattern + exhaustiveness; cast matrix. wfc mirrors them as sibling `check_*.wfr` modules | `compiler/semantic/check/` | **closed** — expression, call, shared ABI, match/pattern, and cast modules landed on both implementations; non-exhaustive fallback remains runtime behavior |
-| 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | **open** — wfc side complete: `lower.wfr` (shared state, ABI classes, records) + `lower_fns`/`lower_flow`/`lower_calls`/`lower_aggregates`/`lower_closures`, with `?`/defer/region flush in `lower_flow`; seed side landed `compiler/codegen/lower/{fns,flow,calls}.zig`; the aggregates/closures/propagation bodies are the remaining Zig-side move (S9.1 sweeps the rest) |
+| 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | **open** — wfc side complete: `lower.wfr` (shared state, ABI classes, records) + `lower_fns`/`lower_flow`/`lower_calls`/`lower_aggregates`/`lower_closures`, with `?`/defer/region flush in `lower_flow`; seed side landed `compiler/codegen/lower/{fns,flow,calls}.zig`; the aggregates/closures/propagation bodies are the remaining Zig-side move (the retirement sweep closes the rest) |
 | 3 | `parser/parser.zig` single file (2,834 lines) | Parser split by grammar level — `decls`, `types`, `stmts`, `exprs` beside the one recursive-descent driver; precedence table in exactly one place; one recovery policy | `compiler/parser/` submodules | **closed** |
 | 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open |
 | 5 | Enum-backed handle pools (`@backingInt`/`@fromBackingInt` idioms) | Plain u32-index newtype structs with checked constructors | `types`/symbols on both sides | open |
@@ -153,8 +154,8 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 | 10 | IR builder (`api.zig`) and printer as separate canonicalization paths | One spellings/canonicalization table shared by emitter, printer, and reader; round-trip tests keep them honest | emitter + `be_reader.wfr` | open — emitter half landed: the spellings table, canonical writer, and 160-snapshot round-trip live in `emit_ir.wfr`; the reader and backend printer complete the row with the backend port |
 | 11 | Ferro's seven files layered by accident of growth | Explicit layering inside `ferro/`: object reader → resolution → layout → executable emission | `libs/backend/src/ferro/` | open |
 | 12 | Diagnostics constructed ad hoc per pass | One `Diagnostic` model (code, span, message, notes) shared frontend-wide from the first ported pass | `lib/diagnostics.wfr` | **closed** |
-| 13 | Zig package imports (`@import("Tungsten")`, `"compiler"`) as module glue | The wfc program rooted at `compiler/wfr/` as a relative-file module graph; ore builds the entry | `compiler/wfr/main.wfr` | **closed by this document** (layout established; build wiring lands with the driver) |
-| 14 | Per-pass arena discipline implicit | Every pipeline stage owns a region; the driver resets per compilation unit — no global state; audited in the hardening sweep | wfc driver | open |
+| 13 | Zig package imports (`@import("Tungsten")`, `"compiler"`) as module glue | The wfc program rooted at `compiler/wfr/` as a relative-file module graph; ore builds the entry | `compiler/wfr/main.wfr` | **closed** — the driver's build command runs the wfc program from the request file; ore delegates to it (`--compiler`) |
+| 14 | Per-pass arena discipline implicit | Every pipeline stage owns a region; the driver resets per compilation unit — no global state; audited in the hardening sweep | wfc driver | **closed for the driver** — one command per process inside one region (asserted by allocation count in `main.wfr`); per-stage region reuse is audited in the hardening sweep |
 
 ## 4. Parity policy and harness levels
 
@@ -641,7 +642,7 @@ the unit tests, and region accounting in **2.07 seconds** wall-clock. The
 recorded reference-host budget is **3.0 seconds**; exceeding it requires
 investigation before the emitter performance gate is considered green.
 
-The lowering's dedicated H5 check (S5.3) is run from the repository root:
+The lowering's dedicated H5 check is run from the repository root:
 
 ```text
 zig build ore -- test compiler/wfr/lower_parity.wfr
@@ -656,11 +657,12 @@ load, full typecheck (definite-init and capture inference included), then
 must equal the seed's snapshots on both targets; a second independent
 lower+write per case re-asserts the harness's double-compile determinism.
 The manifest run verifies that its ambient region releases all allocations.
-The doc-fence inputs (§5.4) stay on the seed harness until the S5.4 driver
-gives wfc the external-producer `snapshot` command. Lowering surfaces that
-would silently diverge are explicit lowering errors in the wfc modules, so
-any corpus input that needs them fails loudly instead of silently
-diverging.
+The doc-fence inputs (§5.4) are verified through the wfc driver's
+external-producer snapshot command (`zig build parity --
+--compiler-file wfr-bin/wfc.exe --only docs`; §4.1.2). Lowering surfaces
+that would silently diverge are explicit lowering errors in the wfc
+modules, so any corpus input that needs them fails loudly instead of
+silently diverging.
 
 The lowering performance smoke is the direct `wfr-bin/lower_parity.exe` run.
 On 2026-12-21, a Windows x86_64 debug run on an AMD Ryzen 5 5625U lowered
@@ -668,6 +670,61 @@ all seven control-flow/call corpus cases (28 full pipelines including both
 targets and the determinism re-runs) in **0.17 seconds** wall-clock; the
 full 47-case corpus is re-measured when the stage-1 driver lands and the
 run moves under `zig build`.
+
+### 4.1.2 The wfc driver and the delegation contract
+
+The stage-1 driver (`compiler/wfr/main.wfr` + `driver.wfr`, `host.wfr`,
+`request.wfr`, `snapshot.wfr`) turns a source entry into a linked binary:
+load the graph, run the shared checker, lower through the graph-wide
+registry, hold the canonical `wfr_abi` bytes in memory, then drive the
+`wfr_abi` host entry points (parse → verify → emit object → Ferro link) and
+write the
+output. Diagnostics render to stderr in the seed's `file:line:col` report
+with snippet and caret; toolchain archives resolve from `zig-out/lib` and
+`build/zig-out/lib`, with the `wfr_abi_host` archive joined on demand when
+the program itself declares one of its entry points (the same rule ore
+applies to the program object).
+
+**Request file.** Wolframite programs have no argv access — Ferro's entry
+stub is `call _main; ret` and the runtime contract has no argv — so callers
+hand the driver its command line through `wfc-request.txt` in the working
+directory (one `key value` pair per line; the contract lives in
+`request.wfr`). ore and the parity harness write the file, run the wfc
+binary with no arguments, and delete it afterwards. One invocation runs one
+command inside one region.
+
+- ore: `ore build --compiler <path|wfc|seed>` (and the `[package] compiler`
+  manifest key) delegates source builds to wfc; `--ir`, `--obj`, `-o`,
+  `--target` map onto the request's `ir`/`object`/`output`/`target` keys.
+  `--dump-image`, `--emit-annotated`, `--separate-objects`, and `.wfir`
+  input stay on the in-process seed path.
+- Harness: `zig build parity -- --compiler-file <path>` runs the
+  external-producer protocol through the request file; `--compiler <path>`
+  keeps its argv contract for producers that have one.
+
+The stage-1 binary is built from source with the seed:
+
+```text
+zig build
+zig build ore -- build compiler/wfr/main.wfr --emit-bin -o wfr-bin/wfc.exe
+```
+
+**snapshot command.** wfc implements the external-producer `snapshot`
+protocol (§4.1) for source entries (H1–H6) and checked-in `.wfir` modules
+(H4–H6), producing every artifact twice and comparing (the determinism
+lock). `run` is rejected: wfc has no subprocess facility, so it cannot
+capture the built program's termination and streams — run cases stay on
+the seed producer until the driver gains one. The doc-fence corpus (§5.4)
+is verified through wfc's snapshot by `scripts/verify-wfc-snapshot.ps1`;
+the binary-parity gate over every example is
+`scripts/verify-wfc-parity.ps1`.
+
+On 2026-12-21, the gates over the full corpus (Windows x86_64):
+`ore build --compiler wfc` produces binaries **byte-identical to the
+seed's** for all 45 runnable examples with identical run outputs (10
+non-entry support modules reject identically on both paths), and wfc's
+snapshot matches all **90** checked-in H1–H6 snapshot families byte for
+byte, including the negative corpus and every doc fence.
 
 ### 4.1.1 Backend findings recorded during the emitter port
 
@@ -706,6 +763,18 @@ sources; each is a candidate backend fix, not a language change:
   through the `Option[V]` return. Map reads of struct values go through
   `find_occupied` + a direct `list.read_at[V]` of the slot
   (`lower.read_binding_slot`); the scope module already used this shape.
+- **A call-result struct appended to a `List[T]` lands with its columns
+  zeroed once the producing call's dead frame has been released** (the
+  persisted-row case generalized): the typed append marshals the value from
+  caller-side storage that deeper calls have since reused. Lists of type
+  handles are therefore built from scalars — `types.append_type` appends a
+  placeholder and rewrites the element through `write_at[u32]` — and the
+  seed-harness source spelling is used for module records so runtime panic
+  strings embed the same path either pipeline produces.
+- **`usize` and `u64` are one structural type in the checker**, so a
+  generic instantiated first with `u64` (lib/list's own tests) serves
+  `read_at[usize]` call sites; a cast through `usize` at the use site keeps
+  pointer-width integer casts legal (`driver.compile_entry`).
 - **A `String` field inside a struct stored in a list** mis-copies (the
   nested-aggregate case generalizes to slices). List-stored structs keep
   string payloads in flat `data`/`len` columns
@@ -714,13 +783,13 @@ sources; each is a candidate backend fix, not a language change:
   mis-compiles; comparisons cast both sides to `u8` first, matching the
   `node.kind == ast.x_kind() as u8` convention used everywhere else.
 - **A struct returned from a call and appended to a list** mis-copies its
-  tail (the S5.3 `mk-instance params` case): a call-result struct passed
-  through `list.append[T]` lands with later scalar columns zeroed. Persisted
-  rows write the call result through `list.write_at[u32]` scalar columns
-  right after the append (`make_instance`'s signature params); the same
-  shape bit the seed's own lowering in earlier sessions.
+  tail (`make_instance`'s signature params case): a call-result struct
+  passed through `list.append[T]` lands with later scalar columns zeroed.
+  Persisted rows write the call result through `list.write_at[u32]` scalar
+  columns right after the append (`make_instance`'s signature params); the
+  same shape bit the seed's own lowering during the port.
 - **A struct field of struct type read out of a list-stored row and passed
-  by value** mis-copies (the S5.3 `ShadowEntry.prev` case): reading
+  by value** mis-copies (`ShadowEntry.prev`): reading
   `entry.prev` (a nested `Binding`) corrupted the copy and trapped inside
   `map.set`. Flattened: `ShadowEntry` keeps `prev_value`/`prev_ty`/
   `prev_address`/`prev_mat` scalar columns and the restored `Binding` is
@@ -756,6 +825,16 @@ The following current behaviors are recorded, not hidden by the green harness:
   `symbol` grammar and an empty `table_switch` is an error (`emit_ir.wfr`
   header comment). No corpus input reaches these paths, so H1–H7 parity is
   unaffected; the rejection is the ledger's checked-constructor cleanup.
+- Module records in the wfc driver keep the entry's bare relative path (the
+  parity harness's directory-plus-basename spelling), and ore's seed
+  pipeline now loads the entry the same way, so runtime panic messages and
+  diagnostics embed `match.wfr` rather than the CLI's `examples\match.wfr`
+  spelling. Both pipelines produce identical bytes for a given invocation
+  shape; the harness snapshots already used the bare spelling.
+- wfc's snapshot writes `module.wfir` for a checked-in `.wfir` input by
+  copying the bytes (the seed re-prints them through its printer; the
+  checked-in files are round-trip stable, so the bytes agree). `--run`
+  snapshots are rejected loudly rather than approximated (§4.1.2).
 
 ## 5. Corpus manifest
 
@@ -829,7 +908,7 @@ noted. Multi-file programs list their entry and imported modules.
 | `examples/casts.ir`, `control_flow.ir`, `regions.ir`, `slices.ir` | legacy reference only | pre-versioned syntax, not accepted by the current reader; corresponding `.wfr` programs supply H1–H7 coverage |
 | `examples/wfr_abi_hello_linux.wfir` | H4–H7 (target `linux_x86_64`) | frontend-independent `.wfir` round trip, object determinism, and native run when on Linux |
 | `examples/wfr_abi_hello_windows.wfir` | H4–H7 (target `windows_x86_64`) | frontend-independent `.wfir` round trip, object determinism, and native run when on Windows |
-| `examples/wfr_abi_host.wfr` | host-shim (S0.4) | Wolframite-only driver over the `wfr_abi_host_*` entry points: version, parse/verify of the checked-in `.wfir`, object emission, Ferro link, run |
+| `examples/wfr_abi_host.wfr` | host-shim | Wolframite-only driver over the `wfr_abi_host_*` entry points: version, parse/verify of the checked-in `.wfir`, object emission, Ferro link, run |
 
 ### 5.4 ore-level and doc-conformance inputs
 

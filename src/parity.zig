@@ -42,6 +42,10 @@ const Case = struct {
 const Options = struct {
     update: bool = false,
     compiler_path: ?[]const u8 = null,
+    /// Compiler that takes its command line from the wfc request file
+    /// (`wfc-request.txt`) instead of argv (docs/selfhost-port-notes.md
+    /// §4.1.2). The two switches are mutually exclusive.
+    compiler_file_path: ?[]const u8 = null,
     target: ferro.Target,
     only: ?[]const u8 = null,
 };
@@ -189,6 +193,10 @@ fn runMain(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
             i += 1;
             if (i >= args.len) return usageError(io, "--compiler requires a path or 'seed'");
             if (!std.mem.eql(u8, args[i], "seed")) options.compiler_path = args[i];
+        } else if (std.mem.eql(u8, arg, "--compiler-file")) {
+            i += 1;
+            if (i >= args.len) return usageError(io, "--compiler-file requires a path");
+            options.compiler_file_path = args[i];
         } else if (std.mem.eql(u8, arg, "--target")) {
             i += 1;
             if (i >= args.len) return usageError(io, "--target requires a target");
@@ -205,6 +213,9 @@ fn runMain(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
         }
     }
 
+    if (options.compiler_path != null and options.compiler_file_path != null) {
+        return usageError(io, "--compiler and --compiler-file are mutually exclusive");
+    }
     return runHarness(gpa, io, options);
 }
 
@@ -534,6 +545,8 @@ fn processCase(gpa: Allocator, io: Io, options: Options, item: Case, target: fer
     if (cross_target) produced_item.run = false;
     if (options.compiler_path) |compiler_path| {
         try produceExternalSnapshot(allocator, io, compiler_path, produced_item, actual_dir, target);
+    } else if (options.compiler_file_path) |compiler_path| {
+        try produceRequestFileSnapshot(allocator, io, compiler_path, produced_item, actual_dir, target);
     } else {
         try produceSeedSnapshot(allocator, io, produced_item, actual_dir, target);
     }
@@ -553,6 +566,43 @@ fn processCase(gpa: Allocator, io: Io, options: Options, item: Case, target: fer
         try replaceSnapshot(io, actual_dir, expected_dir, cross_target);
     } else {
         try compareSnapshots(allocator, io, actual_dir, expected_dir, cross_target);
+    }
+}
+
+/// Run the compiler-under-test through the request-file contract: the
+/// command line is written to `wfc-request.txt` in the working directory,
+/// the compiler runs with no arguments, and the file is deleted afterwards
+/// (docs/selfhost-port-notes.md §4.1.2). Run cases are rejected loudly by
+/// the wfc driver (no subprocess facility), so they fail with a clear
+/// producer error rather than a silent divergence.
+fn produceRequestFileSnapshot(
+    gpa: Allocator,
+    io: Io,
+    compiler_path: []const u8,
+    item: Case,
+    output_dir: []const u8,
+    target: ferro.Target,
+) !void {
+    if (item.run) return error.CompilerUnderTestCannotRun;
+    const request = try std.fmt.allocPrint(gpa,
+        \\command snapshot
+        \\source {s}
+        \\output {s}
+        \\target {s}
+        \\expect {s}
+        \\no-run
+        \\
+    , .{ item.source_path, output_dir, targetArgument(target), @tagName(item.expect) });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = "wfc-request.txt", .data = request });
+    defer std.Io.Dir.cwd().deleteFile(io, "wfc-request.txt") catch {};
+    const result = try std.process.run(gpa, io, .{
+        .argv = &.{compiler_path},
+        .stdout_limit = .unlimited,
+        .stderr_limit = .unlimited,
+    });
+    if (!result.term.success()) {
+        printErr(io, "parity producer failed: {s}\n{s}\n", .{ result.stdout, result.stderr });
+        return error.CompilerUnderTestFailed;
     }
 }
 
@@ -1127,7 +1177,8 @@ fn usageError(io: Io, message: []const u8) u8 {
 fn printHelp(io: Io) void {
     printOut(io,
         \\Usage:
-        \\  zig build parity [-- --update] [--compiler <path|seed>] [--target <triple>] [--only <filter>]
+        \\  zig build parity [-- --update] [--compiler <path|seed>] [--compiler-file <path>]
+        \\                    [--target <triple>] [--only <filter>]
         \\  zig build parity -- module-graph <source> <output-file>
         \\  zig build parity -- resolution <source> <output-file>
         \\  zig build parity -- types <source> <output-file>

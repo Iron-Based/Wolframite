@@ -175,7 +175,19 @@ fn compileFileInDirImpl(
     diagnostics.owns_messages = true;
 
     var graph = module_graph_mod.ModuleGraph.init(arena, &diagnostics);
-    try graph.load(io, dir, source_path);
+    // Load the entry under its basename from its own directory, the same
+    // spelling the parity harness uses: module records keep the bare relative
+    // path (runtime panic messages and diagnostics embed it), while imports
+    // resolve inside the entry's directory.
+    const entry_parent = std.fs.path.dirname(source_path);
+    const entry_base = std.fs.path.basename(source_path);
+    if (entry_parent) |parent| {
+        var subdir = try dir.openDir(io, parent, .{});
+        defer subdir.close(io);
+        try graph.load(io, subdir, entry_base);
+    } else {
+        try graph.load(io, dir, entry_base);
+    }
     if (diagnostics.hasErrors()) {
         return .{ .ok = false, .text = null, .diagnostics = diagnostics };
     }

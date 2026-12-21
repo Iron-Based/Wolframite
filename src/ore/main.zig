@@ -179,6 +179,7 @@ fn cmdBuild(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     var separate_objects = false;
     var target = hostTarget();
     var target_given = false;
+    var compiler_given: ?[]const u8 = null;
     var file: ?[]const u8 = null;
 
     var i: usize = 0;
@@ -191,6 +192,12 @@ fn cmdBuild(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
             if (i + 1 >= args.len) return flagNeedsValue(io, arg);
             i += 1;
             out_path = args[i];
+        } else if (std.mem.eql(u8, arg, "--compiler")) {
+            i += 1;
+            if (i >= args.len) return flagNeedsValue(io, arg);
+            compiler_given = args[i];
+        } else if (std.mem.startsWith(u8, arg, "--compiler=")) {
+            compiler_given = arg["--compiler=".len..];
         } else if (std.mem.eql(u8, arg, "--target")) {
             if (i + 1 >= args.len) return flagNeedsValue(io, arg);
             i += 1;
@@ -250,6 +257,27 @@ fn cmdBuild(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     };
 
     const source_path = (try resolveSource(gpa, io, file)) orelse return 2;
+
+    // The delegation path: an explicit --compiler flag wins over the
+    // manifest's `compiler` key; `seed` (or empty) means the in-process
+    // pipeline. Compilation itself then runs in the wfc binary, which reads
+    // its command line from the request file this process writes.
+    const compiler_path = blk: {
+        const given = compiler_given orelse (try manifestCompiler(gpa, io)) orelse "";
+        if (given.len == 0 or std.mem.eql(u8, given, "seed")) break :blk null;
+        break :blk resolveCompilerPath(gpa, io, given) orelse {
+            reportErr(io, "error: could not find the '{s}' compiler binary\n", .{given});
+            reportErr(io, "       build it with `ore build compiler/wfr/main.wfr --emit-bin -o wfr-bin/wfc.exe`\n", .{});
+            return 2;
+        };
+    };
+    if (compiler_path) |wfc| {
+        if (dump_image or emit_annotated or separate_objects) {
+            reportErr(io, "error: --dump-image, --emit-annotated, and --separate-objects are not supported with --compiler\n", .{});
+            return 2;
+        }
+        return buildThroughCompiler(gpa, io, wfc, source_path, out_path, mode, emit_bin, target, target_given);
+    }
 
     if (wfir_mod.isWfirPath(source_path)) {
         if (mode == .ir) {
@@ -332,6 +360,199 @@ fn cmdBuild(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
             return 0;
         },
     }
+}
+
+// ============================================================================
+// compiler delegation (wfc)
+// ============================================================================
+
+/// The request file wfc reads its command line from: Wolframite programs have
+/// no argv access (the entry stub is `call _main; ret`), so the spawner writes
+/// this file in the working directory, runs the wfc binary with no arguments,
+/// and deletes the file afterwards.
+const wfc_request_file = "wfc-request.txt";
+
+/// The `[package] compiler` key from ore.toml, or null when absent.
+fn manifestCompiler(gpa: Allocator, io: Io) !?[]const u8 {
+    const manifest_text = std.Io.Dir.cwd().readFileAlloc(io, "ore.toml", gpa, .unlimited) catch return null;
+    const manifest = try manifest_mod.Manifest.parse(gpa, manifest_text);
+    if (manifest.compiler.len == 0) return null;
+    return manifest.compiler;
+}
+
+/// Resolve the delegation binary: a bare `wfc` names the well-known build
+/// output, anything else is a path used as given. Returns null when the
+/// binary does not exist.
+fn resolveCompilerPath(gpa: Allocator, io: Io, given: []const u8) ?[]const u8 {
+    if (!std.mem.eql(u8, given, "wfc")) {
+        return if (link_mod.fileExists(io, given)) gpa.dupe(u8, given) catch null else null;
+    }
+    const suffix = if (builtin.os.tag == .windows) ".exe" else "";
+    const candidates = [_][]const u8{
+        "wfr-bin/wfc",
+        "zig-out/bin/wfc",
+    };
+    for (candidates) |base| {
+        const with_suffix = std.fmt.allocPrint(gpa, "{s}{s}", .{ base, suffix }) catch continue;
+        if (link_mod.fileExists(io, with_suffix)) return with_suffix;
+    }
+    return null;
+}
+
+/// Render the wfc request text: one `key value` pair per line, the value
+/// being the rest of the line so paths may contain spaces.
+fn buildRequestText(
+    gpa: Allocator,
+    source_path: []const u8,
+    output_key: []const u8,
+    output_path: []const u8,
+    target: ferro.Target,
+) ![]u8 {
+    const triple = switch (target) {
+        .windows_x86_64 => "x86_64-microsoft-windows",
+        .linux_x86_64 => "x86_64-unknown-linux",
+    };
+    return std.fmt.allocPrint(gpa,
+        \\command build
+        \\source {s}
+        \\{s} {s}
+        \\target {s}
+        \\
+    , .{ source_path, output_key, output_path, triple });
+}
+
+/// Build `source_path` by delegating to the wfc binary. `emit_bin` selects a
+/// linked executable (`output`), `mode == .ir` the serialized text (`ir`),
+/// and otherwise a relocatable object (`object`). The exit code is wfc's.
+fn buildThroughCompiler(
+    gpa: Allocator,
+    io: Io,
+    compiler_path: []const u8,
+    source_path: []const u8,
+    out_path: ?[]const u8,
+    mode: compile_mod.EmitMode,
+    emit_bin: bool,
+    target: ferro.Target,
+    target_given: bool,
+) !u8 {
+    if (wfir_mod.isWfirPath(source_path)) {
+        reportErr(io, "error: --compiler delegation requires Wolframite source input; '{s}' is serialized IR\n", .{source_path});
+        return 2;
+    }
+
+    // wfc drives one artifact per request and links through the same Ferro
+    // options the seed path uses, so the outputs are byte-identical.
+    if (emit_bin) {
+        const exe_path = out_path orelse try defaultBinPath(gpa, source_path);
+        if (out_path == null) {
+            std.Io.Dir.cwd().createDirPath(io, "wfr-bin") catch {};
+        }
+        return runCompilerForArtifact(gpa, io, compiler_path, source_path, "output", exe_path, target, target_given);
+    }
+    if (mode == .ir) {
+        const ir_path = out_path orelse try link_mod.replaceExt(gpa, source_path, "ir");
+        return runCompilerForArtifact(gpa, io, compiler_path, source_path, "ir", ir_path, target, target_given);
+    }
+    const obj_path = out_path orelse try link_mod.replaceExt(gpa, source_path, link_mod.targetObjectExt(target));
+    return runCompilerForArtifact(gpa, io, compiler_path, source_path, "object", obj_path, target, target_given);
+}
+
+fn runCompilerForArtifact(
+    gpa: Allocator,
+    io: Io,
+    compiler_path: []const u8,
+    source_path: []const u8,
+    output_key: []const u8,
+    artifact_path: []const u8,
+    target: ferro.Target,
+    target_given: bool,
+) !u8 {
+    _ = target_given;
+    const request_text = try buildRequestText(gpa, source_path, output_key, artifact_path, target);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = wfc_request_file, .data = request_text });
+    defer std.Io.Dir.cwd().deleteFile(io, wfc_request_file) catch {};
+
+    var child = spawnOrShell(io, gpa, compiler_path, &.{compiler_path}) catch |err| {
+        reportErr(io, "error: could not start '{s}': {s}\n", .{ compiler_path, @errorName(err) });
+        return 1;
+    };
+    const term = child.wait(io) catch |err| {
+        reportErr(io, "error: could not wait for '{s}': {s}\n", .{ compiler_path, @errorName(err) });
+        return 1;
+    };
+    switch (term) {
+        .exited => |code| return code,
+        else => {
+            reportErr(io, "error: '{s}' terminated abnormally\n", .{compiler_path});
+            return 1;
+        },
+    }
+}
+
+test "buildRequestText maps the artifact key and target triple" {
+    const gpa = std.testing.allocator;
+    const request = try buildRequestText(gpa, "examples/hello.wfr", "output", "wfr-bin/hello.exe", .windows_x86_64);
+    defer gpa.free(request);
+    try std.testing.expectEqualStrings(
+        "command build\nsource examples/hello.wfr\noutput wfr-bin/hello.exe\ntarget x86_64-microsoft-windows\n",
+        request,
+    );
+    const linux_request = try buildRequestText(gpa, "a dir/prog.wfr", "ir", "out dir/prog.ir", .linux_x86_64);
+    defer gpa.free(linux_request);
+    try std.testing.expectEqualStrings(
+        "command build\nsource a dir/prog.wfr\nir out dir/prog.ir\ntarget x86_64-unknown-linux\n",
+        linux_request,
+    );
+}
+
+test "resolveCompilerPath uses the given path only when it exists" {
+    const io = std.testing.io;
+    const gpa = std.testing.allocator;
+    const missing = resolveCompilerPath(gpa, io, "no/such/compiler.exe");
+    try std.testing.expect(missing == null);
+}
+
+test "manifest compiler key reaches buildThroughCompiler's manifest lookup" {
+    const io = std.testing.io;
+    const gpa = std.testing.allocator;
+    // No ore.toml in the test working directory: the lookup is null.
+    const compiler = try manifestCompiler(gpa, io);
+    try std.testing.expect(compiler == null);
+}
+
+test "buildThroughCompiler delegates to wfc and byte-matches the seed" {
+    const io = std.testing.io;
+    const gpa = std.testing.allocator;
+    // The delegation end to end needs the built wfc binary; it lives in the
+    // development tree only, so the test is skipped without it.
+    const wfc_path = resolveCompilerPath(gpa, io, "wfc") orelse return;
+    defer gpa.free(wfc_path);
+
+    const source = "delegate_e2e.wfr";
+    const wfc_obj = "delegate_e2e_wfc.obj";
+    defer {
+        _ = std.Io.Dir.cwd().deleteFile(io, source) catch {};
+        _ = std.Io.Dir.cwd().deleteFile(io, wfc_obj) catch {};
+        _ = std.Io.Dir.cwd().deleteFile(io, wfc_request_file) catch {};
+    }
+    std.Io.Dir.cwd().writeFile(io, .{
+        .sub_path = source,
+        .data = "fn main() -> i32 { print(\"delegate ok\")\n    return 3 }\n",
+    }) catch return;
+
+    // The in-process seed pipeline's object for the same source.
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const seed = try compile_mod.compileFile(arena.allocator(), io, source, .obj, hostTarget(), false);
+    try std.testing.expect(seed.ok);
+
+    // The delegated build: wfc compiles the same source to an object.
+    const code = try buildThroughCompiler(gpa, io, wfc_path, source, wfc_obj, .obj, false, hostTarget(), false);
+    try std.testing.expectEqual(@as(u8, 0), code);
+
+    const delegated = try std.Io.Dir.cwd().readFileAlloc(io, wfc_obj, gpa, .unlimited);
+    defer gpa.free(delegated);
+    try std.testing.expectEqualSlices(u8, seed.text.?, delegated);
 }
 
 /// Assemble one verified `.wfir` module and either write its relocatable object
@@ -1172,6 +1393,12 @@ fn printBuildHelp(io: Io) void {
         \\                         (.o on Linux targets, .obj on Windows targets)
         \\      --emit-bin         Link into an executable via Ferro (default
         \\                         without --target; incompatible with --ir)
+        \\      --compiler <path>  Delegate compilation to the self-hosted wfc
+        \\                         binary at <path>, or `--compiler wfc` for
+        \\                         the well-known wfr-bin location, or `seed`
+        \\                         to force the in-process pipeline. The
+        \\                         [package] compiler manifest key does the
+        \\                         same without the flag.
         \\      --dump-image       Print Ferro's merged image (section sizes,
         \\                         symbol addresses, relocations before/after)
         \\                         to stderr before writing the executable
