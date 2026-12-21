@@ -1,0 +1,1170 @@
+// Closure and composition lowering (docs/semantics.md §5.2, §6.2, R31).
+//
+// A closure literal lifts its body into a module-level IR function with the
+// uniform env-first ABI (visible params at slots 1..n, env at slot 0) and
+// copies the captured set by value into an env record at the literal's site.
+// A composition prelude call (R31) is a source expansion: a statically known
+// operand lowers to a direct call (R31b), a not-fully-applied composition
+// materializes as a lifted function plus an env record (R31c), and the
+// binding that holds the value remembers the expansion (R31b). The lifted
+// bodies themselves are statement-shaped, so they live with the flow module;
+// everything here is value-side.
+//
+// The recursion into expressions passes through the `lower_expr` callback
+// the flow module hands in — module import graphs are acyclic.
+
+import ast
+import check_context
+import emit_ir
+import lower
+import scope
+import types
+import lib::list
+import lib::mem
+
+// ---------------------------------------------------------------------------
+// Fn value types
+// ---------------------------------------------------------------------------
+
+// IR `function_value` type for a semantic `function` type.
+fn fn_value_type_for_fn(lo: &mut lower.Lowerer, sem: &types.SemType) -> u32 {
+    let params = list.List[u32]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+    mut ir_params = list.new[u32]()
+    mut index: usize = 0
+    while index < params.len {
+        let param_ty = list.read_at[u32](params.data, index)
+        { let _ = list.append(&mut ir_params, lower.ir_type_for(lo, param_ty)) }
+        index += 1 as usize
+    }
+    let ret_ir = lower.ir_type_for(lo, sem.return_type)
+    let sig = lower.b_function_type(lo, ret_ir, ir_params.data, ir_params.len)
+    return lower.b_fn_value_type(lo, sig)
+}
+
+// IR `function_value` type for a declared function: its visible signature
+// (params + return), without the hidden env parameter (R14).
+fn fn_value_type_for_decl(lo: &mut lower.Lowerer, decl: u32) -> u32 {
+    let f = lower.node_at(lo, decl)
+    let params = ast.list1_of(&f)
+    mut ir_params = list.new[u32]()
+    mut index: usize = 0
+    while index < params.len {
+        let param_idx = list.read_at[ast.NodeIdx](params.data, index)
+        let param_ty = lower.param_type_of(lo, param_idx.value)
+        { let _ = list.append(&mut ir_params, lower.ir_type_for(lo, param_ty)) }
+        index += 1 as usize
+    }
+    let ret = lower.return_type_of(lo, decl)
+    let ret_ir = lower.ir_type_for(lo, ret)
+    let sig = lower.b_function_type(lo, ret_ir, ir_params.data, ir_params.len)
+    return lower.b_fn_value_type(lo, sig)
+}
+
+// ---------------------------------------------------------------------------
+// Captures
+// ---------------------------------------------------------------------------
+
+// Semantic type of a captured binding. Capture lists hold the *binder*
+// declaration nodes (a `param` or a `let_stmt`), and the checker records
+// each binder's type on its own node (R7/R8).
+fn capture_type(lo: &mut lower.Lowerer, decl: u32) -> u32 {
+    let node = lower.node_at(lo, decl)
+    if node.kind != (ast.param_kind() as u8) && node.kind != (ast.let_stmt_kind() as u8) {
+        { lower.codegen_error(lo, "captured binding is not a parameter or local") }
+        return lower.void_sem_ty(lo)
+    }
+    return lower.stored_type(lo, decl)
+}
+
+// Current value of a captured binding at a closure literal's site: a local's
+// slot is loaded (capture by value, R8c), a parameter is already an SSA
+// value. A fn-value binding is itself a `{ fn_ptr, env_ptr }` record address;
+// the env record copies its two words inline (R16d).
+fn capture_value(lo: &mut lower.Lowerer, decl: u32) -> u32 {
+    let node = lower.node_at(lo, decl)
+    let name = lower.name_of(lo, ast.ref0_of(&node))
+    mut binding = lower.no_binding()
+    let found_local = { lower.lookup_local(lo, name, &mut binding) }
+    if found_local {
+        return lower.b_load(lo, lo.i64_ty, binding.value)
+    }
+    let found_param = { lower.lookup_param(lo, name, &mut binding) }
+    if found_param {
+        return binding.value
+    }
+    { lower.codegen_error(lo, "captured binding '" + name + "' has no slot in this frame") }
+    return lower.no_value()
+}
+
+// IR type for one slot of a closure env record: fn values are their 16-byte
+// record type, everything else the ordinary one-slot type.
+fn field_ir_type(lo: &mut lower.Lowerer, ty: u32) -> u32 {
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ty, &mut sem) }
+    if sem.kind == (types.function_kind() as u8) {
+        return fn_value_type_for_fn(lo, &sem)
+    }
+    return lower.ir_type_for_sem(lo, &sem)
+}
+
+// Byte size of one capture slot in an env record: one 8-byte slot per value,
+// or the inline 16-byte record for a fn value (R8a, R16d).
+fn env_field_size(lo: &mut lower.Lowerer, ty: u32) -> u64 {
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ty, &mut sem) }
+    if sem.kind == (types.function_kind() as u8) {
+        return emit_ir.fn_value_size_bytes() as u64
+    }
+    return 8
+}
+
+// Whether the checker marked this fn value as escaping every active region:
+// its env record is allocated in the outermost storage instead of the
+// current frame.
+fn is_region_escaping_fn_value(lo: &mut lower.Lowerer, idx: u32) -> bool {
+    let checker = lower.checker_of(lo)
+    mut index: usize = 0
+    while index < checker.escaping_len {
+        if list.read_at[u32](checker.escaping_data, index) == idx { return true }
+        index += 1 as usize
+    }
+    return false
+}
+
+// ---------------------------------------------------------------------------
+// Outer (region-escaping) allocation
+// ---------------------------------------------------------------------------
+
+// Allocate in the storage outside every active region: the runtime walks
+// outward through the region chain.
+fn build_outer_allocation(lo: &mut lower.Lowerer, ty: u32, size: u64) -> u32 {
+    let size_value = lower.b_int_const(lo, lo.u64_ty, size as i64)
+    let levels = lower.b_int_const(lo, lo.u64_ty, lower.active_regions_list(lo).len as i64)
+    mut args = list.new[u32]()
+    { let _ = list.append(&mut args, size_value) }
+    { let _ = list.append(&mut args, levels) }
+    return lower.b_extern_call(lo, "wfr_std_region_alloc_outer", ty, args.data, args.len)
+}
+
+// The escaping closure's env record, allocated outside every active region
+// with each capture copied by value into its slot (R8c). A fn-value capture
+// stores its two words inline (R16d).
+fn build_outer_env_record(lo: &mut lower.Lowerer, fields_addr: usize, fields_count: usize, captures: list.List[ast.NodeIdx]) -> u32 {
+    if fields_count == 0 { return 0 }
+
+    mut size: u64 = 0
+    mut index: usize = 0
+    while index < captures.len {
+        let decl = list.read_at[ast.NodeIdx](captures.data, index)
+        size += env_field_size(lo, capture_type(lo, decl.value))
+        index += 1 as usize
+    }
+    let env = build_outer_allocation(lo, lo.ptr_ty, size)
+
+    mut slot_offset: u64 = 0
+    mut field_index: usize = 0
+    while field_index < captures.len {
+        let decl = list.read_at[ast.NodeIdx](captures.data, field_index)
+        let cap_ty = capture_type(lo, decl.value)
+        let slot = if slot_offset == 0 {
+            env
+        } else {
+            let off = lower.b_int_const(lo, lo.i64_ty, slot_offset as i64)
+            lower.b_ptr_add(lo, lo.ptr_ty, env, off)
+        }
+        let field_type = list.read_at[u32](fields_addr, field_index * 2)
+        let captured = list.read_at[u32](fields_addr, field_index * 2 + 1)
+        mut cap_sem = types.new_sem_type(types.void_kind())
+        { lower.read_sem(lo, cap_ty, &mut cap_sem) }
+        if cap_sem.kind == (types.function_kind() as u8) {
+            let word0 = lower.b_load(lo, lo.i64_ty, captured)
+            { let _ = lower.b_store(lo, lo.i64_ty, slot, word0) }
+            let eight0 = lower.b_int_const(lo, lo.i64_ty, 8)
+    let src1 = lower.b_ptr_add(lo, lo.ptr_ty, captured, eight0)
+            let word1 = lower.b_load(lo, lo.i64_ty, src1)
+            let dst_off = lower.b_int_const(lo, lo.i64_ty, (slot_offset + 8) as i64)
+            let dst1 = lower.b_ptr_add(lo, lo.ptr_ty, env, dst_off)
+            { let _ = lower.b_store(lo, lo.i64_ty, dst1, word1) }
+        } else {
+            { let _ = lower.b_store(lo, field_type, slot, captured) }
+        }
+        slot_offset += env_field_size(lo, cap_ty)
+        field_index += 1 as usize
+    }
+    return env
+}
+
+// The escaping fn value: a 16-byte record allocated outside every active
+// region, holding the function address and the env record pointer.
+fn build_outer_fn_value(lo: &mut lower.Lowerer, fv_ty: u32, fn_addr: u32, env_ptr: u32) -> u32 {
+    let record = build_outer_allocation(lo, fv_ty, emit_ir.fn_value_size_bytes() as u64)
+    { let _ = lower.b_store(lo, lo.i64_ty, record, fn_addr) }
+    let eight1 = lower.b_int_const(lo, lo.i64_ty, 8)
+    let env_slot = lower.b_ptr_add(lo, lo.ptr_ty, record, eight1)
+    { let _ = lower.b_store(lo, lo.i64_ty, env_slot, env_ptr) }
+    return record
+}
+
+// ---------------------------------------------------------------------------
+// Closure literals
+// ---------------------------------------------------------------------------
+
+// Lower a closure literal: lift the body, build the env record, and pair the
+// lifted callee's address with the record (§5.2, §6.2). An empty capture set
+// produces no record and pairs with a null env (R8b).
+fn lower_closure(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let fn_ty = lower.expr_type(lo, idx)
+    mut fn_sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, fn_ty, &mut fn_sem) }
+    if fn_sem.kind != (types.function_kind() as u8) {
+        { lower.codegen_error(lo, "closure without a function type") }
+        return lower.b_int_const(lo, lo.i64_ty, 0)
+    }
+    let fv_ty = fn_value_type_for_fn(lo, &fn_sem)
+    let ret_ty = fn_sem.return_type
+    let ret_ir = lower.ir_type_for(lo, ret_ty)
+
+    // Lift the body into its own function; the body pass lowers it after the
+    // current body (the function list is walked by index).
+    let name = "closure_" + lower.signed_to_string(lo.closure_counter as i64)
+    lo.closure_counter += 1 as u32
+    let params = list.List[u32]{ .data = fn_sem.items_data, .len = fn_sem.items_len, .capacity = fn_sem.items_capacity }
+    let fidx = lower.add_internal_function(lo, lower.dup_string(name), ret_ir, params, 1, lower.needs_sret(lo, ret_ty), false)
+    { lower.push_function_entry(lo, lower.body_closure_kind(), idx, fidx, ret_ty) }
+
+    // Env record: one slot per capture, each copied by value at the site
+    // (R8c). A fn-value capture stores its two words inline (R16d).
+    let env_list = ast.list1_of(&node)
+    mut fields = list.new[u32]()
+    mut index: usize = 0
+    while index < env_list.len {
+        let decl = list.read_at[ast.NodeIdx](env_list.data, index)
+        let cap_ty = capture_type(lo, decl.value)
+        { let _ = list.append(&mut fields, field_ir_type(lo, cap_ty)) }
+        { let _ = list.append(&mut fields, capture_value(lo, decl.value)) }
+        index += 1 as usize
+    }
+    let escaping = is_region_escaping_fn_value(lo, idx)
+    let env = if escaping {
+        build_outer_env_record(lo, fields.data, fields.len, env_list)
+    } else {
+        lower.b_env_record(lo, fields.data, fields.len)
+    }
+    let env_ptr = if env == 0 { lower.b_int_const(lo, lo.i64_ty, 0) } else { env }
+
+    let fn_addr = lower.b_func_addr(lo, lo.i64_ty, fidx)
+    if escaping {
+        return build_outer_fn_value(lo, fv_ty, fn_addr, env_ptr)
+    }
+    return lower.b_fn_value(lo, fv_ty, fn_addr, env_ptr)
+}
+
+// ---------------------------------------------------------------------------
+// Composition chains (R31)
+// ---------------------------------------------------------------------------
+
+// `_` in a piped call's argument list (R30a).
+fn is_hole(lo: &mut lower.Lowerer, idx: u32) -> bool {
+    let node = lower.node_at(lo, idx)
+    if node.kind != (ast.identifier_kind() as u8) { return false }
+    return string_eq(lower.name_of(lo, ast.ref0_of(&node)), "_")
+}
+
+// The effective argument list of a piped call: the piped value replaces the
+// `_` hole (R30a) or is prepended as argument 0 (R30b).
+fn effective_arg_nodes(args: list.List[ast.NodeIdx], piped: u32, hole: usize, out: &mut list.List[ast.NodeIdx]) -> bool {
+    out.* = list.new[ast.NodeIdx]()
+    if piped != 0 {
+        if hole != lower.no_hole() {
+            mut index: usize = 0
+            while index < args.len {
+                if out.len >= 8 { return false }
+                let arg = list.read_at[ast.NodeIdx](args.data, index)
+                let chosen = if index == hole { ast.index(piped) } else { arg }
+                { let _ = list.append(out, chosen) }
+                index += 1 as usize
+            }
+        } else {
+            if out.len >= 8 { return false }
+            { let _ = list.append(out, ast.index(piped)) }
+            mut index: usize = 0
+            while index < args.len {
+                if out.len >= 8 { return false }
+                { let _ = list.append(out, list.read_at[ast.NodeIdx](args.data, index)) }
+                index += 1 as usize
+            }
+        }
+    } else {
+        mut index: usize = 0
+        while index < args.len {
+            if out.len >= 8 { return false }
+            { let _ = list.append(out, list.read_at[ast.NodeIdx](args.data, index)) }
+            index += 1 as usize
+        }
+    }
+    return true
+}
+
+// The shape of the composition prelude entry named `name`, when the name is
+// one (slots 6..10 are the composition roster entries).
+fn prelude_composition_shape(lo: &mut lower.Lowerer, name: String, out: &mut u8) -> bool {
+    mut symbol = scope.empty_symbol()
+    let found = { lower.root_symbol(lo, name, &mut symbol) }
+    if !found { return false }
+    if symbol.kind != (scope.prelude_fn_kind() as u8) { return false }
+    if symbol.prelude < 6 || symbol.prelude > 10 { return false }
+    out.* = symbol.prelude - 6
+    return true
+}
+
+// Match a composition chain: a composition's result is applied
+// (`compose(f, g)(x)`, `curry(f)(a)(b)`, `uncurry(h)(a, b)`). The chain is
+// walked from the outermost call down to the prelude call at its root; every
+// level above the root contributes one application, collected in evaluation
+// order — the innermost level first. The chain record is region-allocated
+// and returned by address.
+fn match_composition_chain(lo: &mut lower.Lowerer, idx: u32, out: &mut usize) -> bool {
+    mut levels_data: usize = 0
+    mut levels_len: usize = 0
+    mut levels_cap: usize = 0
+    mut n_levels: usize = 0
+    mut cur = idx
+    while true {
+        let node = lower.node_at(lo, cur)
+        if node.kind != (ast.call_kind() as u8) { return false }
+        let callee = lower.node_at(lo, node.child0)
+        if callee.kind == (ast.identifier_kind() as u8) {
+            let name = lower.name_of(lo, ast.ref0_of(&callee))
+            mut shape: u8 = 0
+            let found = { prelude_composition_shape(lo, name, &mut shape) }
+            if !found { return false }
+            // The root is the prelude call; the levels above it apply its
+            // result. Evaluation order runs from the innermost level out.
+            let root_args = ast.list0_of(&node)
+            mut applied = list.new[ast.NodeIdx]()
+            mut level = n_levels
+            while level > 0 {
+                level -= 1 as usize
+                let item = list.read_at[LevelArgs](levels_data, level)
+                mut index: usize = 0
+                while index < item.len {
+                    if applied.len >= 8 { return false }
+                    { let _ = list.append(&mut applied, list.read_at[ast.NodeIdx](item.data, index)) }
+                    index += 1 as usize
+                }
+            }
+            let chain = lower.CompositionChain{
+                .shape = shape,
+                .operands_data = root_args.data,
+                .operands_len = root_args.len,
+                .applied_data = applied.data,
+                .applied_len = applied.len,
+                .root = cur,
+            }
+            out.* = store_chain(chain)
+            return true
+        }
+        if n_levels >= 8 { return false }
+        let args = ast.list0_of(&node)
+        mut level_list = list.new[ast.NodeIdx]()
+        mut index: usize = 0
+        while index < args.len {
+            { let _ = list.append(&mut level_list, list.read_at[ast.NodeIdx](args.data, index)) }
+            index += 1 as usize
+        }
+        mut levels = if levels_data == 0 { list.new[LevelArgs]() } else { list.List[LevelArgs]{ .data = levels_data, .len = levels_len, .capacity = levels_cap } }
+        { let _ = list.append(&mut levels, LevelArgs{ .data = level_list.data, .len = level_list.len }) }
+        levels_data = levels.data
+        levels_len = levels.len
+        levels_cap = levels.capacity
+        n_levels += 1 as usize
+        cur = node.child0
+    }
+}
+
+struct LevelArgs {
+    data: usize,
+    len: usize,
+}
+
+fn store_chain(chain: lower.CompositionChain) -> usize {
+    let block = mem.alloc(lower.size_of_chain())
+    if block == 0 { return 0 }
+    let src = unsafe { (&chain) as usize }
+    if !mem.copy_bytes(block, src, lower.size_of_chain()) { return 0 }
+    return block
+}
+
+fn chain_at(address: usize) -> lower.CompositionChain {
+    return unsafe { (address as &lower.CompositionChain).* }
+}
+
+// The operand list of the chain's root prelude call.
+fn chain_operands(chain: &lower.CompositionChain) -> list.List[ast.NodeIdx] {
+    return list.List[ast.NodeIdx]{ .data = chain.operands_data, .len = chain.operands_len, .capacity = chain.operands_len }
+}
+
+// The applications the chain's levels contribute.
+fn chain_applied(chain: &lower.CompositionChain) -> list.List[ast.NodeIdx] {
+    return list.List[ast.NodeIdx]{ .data = chain.applied_data, .len = chain.applied_len, .capacity = chain.applied_len }
+}
+
+// ---------------------------------------------------------------------------
+// Operands
+// ---------------------------------------------------------------------------
+
+// Classify a composition operand that is applied to arguments: a statically
+// known module-level `fn` is called directly (R31b); every other operand is
+// a fn value and goes through `call_ptr` (R16c).
+fn classify_callee(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32) -> lower.Operand {
+    let node = lower.node_at(lo, idx)
+    if node.kind == (ast.fn_ref_kind() as u8) {
+        let name = lower.name_of(lo, ast.ref0_of(&node))
+        mut symbol = scope.empty_symbol()
+        let found = { lower.root_symbol(lo, name, &mut symbol) }
+        if found && symbol.kind == (scope.function_kind() as u8) {
+            mut fidx: u32 = 0
+            let found_fn = { lower.registry_get_fn(lo, symbol.decl_node, &mut fidx) }
+            if found_fn {
+                let ret_ty = lower.return_type_of(lo, symbol.decl_node)
+                return lower.Operand{
+                    .kind = 0,
+                    .fidx = fidx,
+                    .value = 0,
+                    .fv_ty = fn_value_type_for_decl(lo, symbol.decl_node),
+                    .ret = lower.ir_type_for(lo, ret_ty),
+                    .ret_ty = ret_ty,
+                    .param_types_data = 0,
+                    .param_types_len = 0,
+                }
+            }
+        }
+    }
+    let ty = lower.expr_type(lo, idx)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ty, &mut sem) }
+    if sem.kind != (types.function_kind() as u8) {
+        { lower.codegen_error(lo, "a composition operand is not a function") }
+        let zero = lower.b_int_const(lo, lo.i64_ty, 0)
+        return lower.Operand{ .kind = 1, .fidx = 0, .value = zero, .fv_ty = lo.i64_ty, .ret = lo.i64_ty, .ret_ty = lower.void_sem_ty(lo), .param_types_data = 0, .param_types_len = 0 }
+    }
+    let value = lower_expr(lo, idx)
+    return lower.Operand{
+        .kind = 1,
+        .fidx = 0,
+        .value = value,
+        .fv_ty = fn_value_type_for_fn(lo, &sem),
+        .ret = lower.ir_type_for(lo, sem.return_type),
+        .ret_ty = sem.return_type,
+        .param_types_data = sem.items_data,
+        .param_types_len = sem.items_len,
+    }
+}
+
+// Call a composition operand with already-lowered arguments.
+fn call_operand(lo: &mut lower.Lowerer, op: &lower.Operand, vals_addr: usize, vals_count: usize) -> u32 {
+    if op.kind == 0 {
+        let null_env = lower.b_int_const(lo, lo.i64_ty, 0)
+        return lower.build_internal_call(lo, op.fidx, op.ret_ty, 1, null_env, vals_addr, vals_count)
+    }
+    return lower.build_indirect_call(lo, op.value, op.ret_ty, op.param_types_data, vals_addr, vals_count)
+}
+
+// The fn value of a composition operand. A statically known module-level
+// `fn` pairs its address with a null env (R3a/R14); a fn value is already
+// that record.
+fn fn_value_of(lo: &mut lower.Lowerer, op: &lower.Operand) -> u32 {
+    if op.kind == 0 {
+        let fn_addr = lower.b_func_addr(lo, lo.i64_ty, op.fidx)
+        let null_env = lower.b_int_const(lo, lo.i64_ty, 0)
+        return lower.b_fn_value(lo, op.fv_ty, fn_addr, null_env)
+    }
+    return op.value
+}
+
+// The runtime value of a composition operand, when it has one (0 = none).
+fn operand_value(op: &lower.Operand) -> u32 {
+    if op.kind == 0 { return 0 }
+    return op.value
+}
+
+// The env representation of a composition operand.
+fn capture_of(op: &lower.Operand) -> lower.Capture {
+    return lower.Capture{
+        .kind = op.kind,
+        .fidx = op.fidx,
+        .fv_ty = op.fv_ty,
+        .ret = op.ret,
+        .ret_ty = op.ret_ty,
+        .param_types_data = op.param_types_data,
+        .param_types_len = op.param_types_len,
+        .ir_ty = 0,
+    }
+}
+
+fn capture_return_type(lo: &mut lower.Lowerer, cap: lower.Capture) -> u32 {
+    if cap.kind == 2 { return lower.void_sem_ty(lo) }
+    return cap.ret_ty
+}
+
+// The env representation of a captured value: a fn value is stored inline as
+// its 16-byte record, anything else as one 8-byte slot.
+fn argument_capture(lo: &mut lower.Lowerer, sem_ty: u32) -> lower.Capture {
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, sem_ty, &mut sem) }
+    if sem.kind == (types.function_kind() as u8) {
+        return lower.Capture{
+            .kind = 1,
+            .fidx = 0,
+            .fv_ty = fn_value_type_for_fn(lo, &sem),
+            .ret = lower.ir_type_for(lo, sem.return_type),
+            .ret_ty = sem.return_type,
+            .param_types_data = sem.items_data,
+            .param_types_len = sem.items_len,
+            .ir_ty = 0,
+        }
+    }
+    return lower.Capture{
+        .kind = 2,
+        .fidx = 0,
+        .fv_ty = 0,
+        .ret = 0,
+        .ret_ty = 0,
+        .param_types_data = 0,
+        .param_types_len = 0,
+        .ir_ty = lower.ir_type_for_sem(lo, &sem),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Chain types
+// ---------------------------------------------------------------------------
+
+// The semantic type of a composition's root call.
+fn chain_type(lo: &mut lower.Lowerer, chain: &lower.CompositionChain) -> u32 {
+    return lower.stored_type(lo, chain.root)
+}
+
+// The type of `curry`'s first argument — the type the inner closure captures.
+fn curry_arg_type(lo: &mut lower.Lowerer, chain: &lower.CompositionChain) -> u32 {
+    let ty = chain_type(lo, chain)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ty, &mut sem) }
+    if sem.kind != (types.function_kind() as u8) || sem.items_len == 0 { return lower.void_sem_ty(lo) }
+    return list.read_at[u32](sem.items_data, 0)
+}
+
+// The `fn(B) -> R` type of `curry`'s inner closure.
+fn curry_inner_type(lo: &mut lower.Lowerer, chain: &lower.CompositionChain) -> u32 {
+    let ty = chain_type(lo, chain)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ty, &mut sem) }
+    if sem.kind != (types.function_kind() as u8) { return lower.void_sem_ty(lo) }
+    return sem.return_type
+}
+
+// The IR `function_value` type of `curry`'s inner closure.
+fn curry_inner_fv_type(lo: &mut lower.Lowerer, chain: &lower.CompositionChain) -> u32 {
+    let ty = curry_inner_type(lo, chain)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ty, &mut sem) }
+    if sem.kind != (types.function_kind() as u8) { return lo.i64_ty }
+    return fn_value_type_for_fn(lo, &sem)
+}
+
+// The IR `function_value` type of the whole composition — the type of the
+// closure a materialization produces.
+fn composition_fv_type(lo: &mut lower.Lowerer, chain: &lower.CompositionChain) -> u32 {
+    let ty = chain_type(lo, chain)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ty, &mut sem) }
+    if sem.kind != (types.function_kind() as u8) { return lo.i64_ty }
+    return fn_value_type_for_fn(lo, &sem)
+}
+
+// The semantic type of the value a composition's expansion produces.
+fn composition_result_type(lo: &mut lower.Lowerer, chain: &lower.CompositionChain) -> u32 {
+    let operands = chain_operands(chain)
+    if chain.shape == lower.shape_id_kind() {
+        return lower.expr_type(lo, list.read_at[ast.NodeIdx](operands.data, 0).value)
+    }
+    if chain.shape == lower.shape_pipe_kind() {
+        return callee_return_type(lo, list.read_at[ast.NodeIdx](operands.data, 1).value)
+    }
+    if chain.shape == lower.shape_uncurry_kind() {
+        let inner_ty = callee_return_type(lo, list.read_at[ast.NodeIdx](operands.data, 0).value)
+        mut inner = types.new_sem_type(types.void_kind())
+        { lower.read_sem(lo, inner_ty, &mut inner) }
+        if inner.kind != (types.function_kind() as u8) { return lower.void_sem_ty(lo) }
+        return inner.return_type
+    }
+    return callee_return_type(lo, list.read_at[ast.NodeIdx](operands.data, 0).value)
+}
+
+// The semantic type of a callee's result.
+fn callee_return_type(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let ty = lower.expr_type(lo, idx)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ty, &mut sem) }
+    if sem.kind == (types.function_kind() as u8) {
+        return sem.return_type
+    }
+    if sem.kind == (types.applied_fn_kind() as u8) {
+        mut sig = types.new_sem_type(types.void_kind())
+        { lower.read_sem(lo, sem.sig, &mut sig) }
+        if sig.kind == (types.function_kind() as u8) { return sig.return_type }
+    }
+    return lower.void_sem_ty(lo)
+}
+
+// Apply a fn value to already-lowered arguments (R16c): the callee's visible
+// signature drives the call's result type.
+fn apply_fn_value(lo: &mut lower.Lowerer, callee: u32, vals_addr: usize, vals_count: usize, fn_ty: u32) -> u32 {
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, fn_ty, &mut sem) }
+    if sem.kind != (types.function_kind() as u8) {
+        { lower.codegen_error(lo, "a composition result is not a function") }
+        return lower.b_int_const(lo, lo.i64_ty, 0)
+    }
+    return lower.build_indirect_call(lo, callee, sem.return_type, sem.items_data, vals_addr, vals_count)
+}
+
+// Lower an argument list into IR values.
+fn lower_arg_values(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, args: list.List[ast.NodeIdx]) -> list.List[u32] {
+    mut vals = list.new[u32]()
+    mut index: usize = 0
+    while index < args.len {
+        let arg = list.read_at[ast.NodeIdx](args.data, index)
+        { let _ = list.append(&mut vals, lower_expr(lo, arg.value)) }
+        index += 1 as usize
+    }
+    return vals
+}
+
+// The operand of a `curry(f)` the lowerer can see through (R31a): a directly
+// applied `curry` call, or a local known to hold one. Matching the pair in
+// `uncurry(curry(f))` lets the expansion produce `f` itself instead of an
+// intermediate inner closure.
+fn curry_operand(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32, out: &mut lower.Operand) -> bool {
+    mut chain_addr: usize = 0
+    let matched = { match_composition_chain(lo, idx, &mut chain_addr) }
+    if matched {
+        let chain = chain_at(chain_addr)
+        if chain.shape == lower.shape_curry_kind() && chain.applied_len == 0 {
+            let operands = chain_operands(&chain)
+            out.* = classify_callee(lo, lower_expr, list.read_at[ast.NodeIdx](operands.data, 0).value)
+            return true
+        }
+    }
+    let node = lower.node_at(lo, idx)
+    if node.kind == (ast.identifier_kind() as u8) {
+        let name = lower.name_of(lo, ast.ref0_of(&node))
+        mut binding = lower.no_binding()
+        let found = { lower.lookup_local(lo, name, &mut binding) }
+        if found && binding.mat != 0 {
+            if mat_kind_at(binding.mat) == 1 {
+                out.* = mat_f_operand(binding.mat)
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// ---------------------------------------------------------------------------
+// Env records and captured calls
+// ---------------------------------------------------------------------------
+
+// One capture at its creation site, in flat columns: the capture layout the
+// lifted body expects and the value the env record copies into it.
+struct EnvSlot {
+    kind: u8,
+    fidx: u32,
+    fv_ty: u32,
+    ret: u32,
+    ret_ty: u32,
+    param_data: usize,
+    param_len: usize,
+    ir_ty: u32,
+    value: u32,
+}
+
+fn slot_of(cap: lower.Capture, value: u32) -> EnvSlot {
+    let flat = lower.flat_of(cap)
+    return EnvSlot{
+        .kind = flat.kind,
+        .fidx = flat.fidx,
+        .fv_ty = flat.fv_ty,
+        .ret = flat.ret,
+        .ret_ty = flat.ret_ty,
+        .param_data = flat.param_data,
+        .param_len = flat.param_len,
+        .ir_ty = flat.ir_ty,
+        .value = value,
+    }
+}
+
+// Build an env record for a composition's captures, copying each capture by
+// value into its slot (R8c). Direct fn operands take no env slot (R31b).
+fn build_composition_env(lo: &mut lower.Lowerer, slots_addr: usize, slots_count: usize) -> u32 {
+    mut fields = list.new[u32]()
+    mut index: usize = 0
+    while index < slots_count {
+        let slot = list.read_at[EnvSlot](slots_addr, index)
+        if slot.kind == 1 {
+            { let _ = list.append(&mut fields, slot.fv_ty) }
+            { let _ = list.append(&mut fields, slot.value) }
+        } else if slot.kind == 2 {
+            { let _ = list.append(&mut fields, slot.ir_ty) }
+            { let _ = list.append(&mut fields, slot.value) }
+        }
+        index += 1 as usize
+    }
+    let env = lower.b_env_record(lo, fields.data, fields.len)
+    if env == 0 {
+        return lower.b_int_const(lo, lo.i64_ty, 0)
+    }
+    return env
+}
+
+// Load a capture out of the env record (R8a): a fn value is copied into a
+// fresh 16-byte record, a plain value is loaded from its slot.
+fn load_capture(lo: &mut lower.Lowerer, env: u32, offset: u64, cap: lower.Capture) -> u32 {
+    let off = lower.b_int_const(lo, lo.i64_ty, offset as i64)
+    let slot = lower.b_ptr_add(lo, lo.ptr_ty, env, off)
+    if cap.kind == 0 {
+        { lower.codegen_error(lo, "a direct operand has no env slot") }
+        return lower.b_int_const(lo, lo.i64_ty, 0)
+    }
+    if cap.kind == 1 {
+        let record = lower.b_alloca_bytes(lo, lo.ptr_ty, emit_ir.fn_value_size_bytes())
+        let word0 = lower.b_load(lo, lo.i64_ty, slot)
+        { let _ = lower.b_store(lo, lo.i64_ty, record, word0) }
+        let eight2 = lower.b_int_const(lo, lo.i64_ty, 8)
+    let src1 = lower.b_ptr_add(lo, lo.ptr_ty, slot, eight2)
+        let word1 = lower.b_load(lo, lo.i64_ty, src1)
+        let eight3 = lower.b_int_const(lo, lo.i64_ty, 8)
+    let dst1 = lower.b_ptr_add(lo, lo.ptr_ty, record, eight3)
+        { let _ = lower.b_store(lo, lo.i64_ty, dst1, word1) }
+        return record
+    }
+    return lower.b_load(lo, cap.ir_ty, slot)
+}
+
+// Call a captured operand from a lifted composition body: a statically known
+// fn is called directly, a captured fn value through `call_ptr`.
+fn call_capture(lo: &mut lower.Lowerer, cap: lower.Capture, env: u32, offset: u64, vals_addr: usize, vals_count: usize) -> u32 {
+    if cap.kind == 0 {
+        let null_env = lower.b_int_const(lo, lo.i64_ty, 0)
+        return lower.build_internal_call(lo, cap.fidx, cap.ret_ty, 1, null_env, vals_addr, vals_count)
+    }
+    if cap.kind == 1 {
+        let record = load_capture(lo, env, offset, cap)
+        return lower.build_indirect_call(lo, record, cap.ret_ty, cap.param_types_data, vals_addr, vals_count)
+    }
+    { lower.codegen_error(lo, "a plain value is not callable") }
+    return lower.b_int_const(lo, lo.i64_ty, 0)
+}
+
+// A unique name for a lifted composition function.
+fn composition_name(lo: &mut lower.Lowerer, prefix: String) -> []u8 {
+    let name = prefix + "_" + lower.signed_to_string(lo.composition_counter as i64)
+    lo.composition_counter += 1 as u32
+    return lower.dup_string(name)
+}
+
+// ---------------------------------------------------------------------------
+// Materialization (R31c)
+// ---------------------------------------------------------------------------
+
+// Lifted-body records, built from captures into the flat column layout the
+// body pass reads back.
+fn compose_body_of(f: lower.Capture, g: lower.Capture) -> lower.CompositionBody {
+    let ff = lower.flat_of(f)
+    let gf = lower.flat_of(g)
+    return lower.CompositionBody{
+        .kind = lower.comp_compose_kind(),
+        .f_kind = ff.kind, .f_fidx = ff.fidx, .f_fv_ty = ff.fv_ty, .f_ret = ff.ret, .f_ret_ty = ff.ret_ty, .f_param_data = ff.param_data, .f_param_len = ff.param_len, .f_ir_ty = ff.ir_ty,
+        .g_kind = gf.kind, .g_fidx = gf.fidx, .g_fv_ty = gf.fv_ty, .g_ret = gf.ret, .g_ret_ty = gf.ret_ty, .g_param_data = gf.param_data, .g_param_len = gf.param_len, .g_ir_ty = gf.ir_ty,
+        .a_kind = 2, .a_fidx = 0, .a_fv_ty = 0, .a_ret = 0, .a_ret_ty = 0, .a_param_data = 0, .a_param_len = 0, .a_ir_ty = 0,
+        .h_kind = 2, .h_fidx = 0, .h_fv_ty = 0, .h_ret = 0, .h_ret_ty = 0, .h_param_data = 0, .h_param_len = 0, .h_ir_ty = 0,
+        .inner = 0, .inner_fv_ty = 0, .ret = 0, .ret_ty = 0,
+    }
+}
+
+fn curry_outer_body_of(f: lower.Capture, a: lower.Capture, inner: u32, inner_fv_ty: u32) -> lower.CompositionBody {
+    let ff = lower.flat_of(f)
+    let af = lower.flat_of(a)
+    return lower.CompositionBody{
+        .kind = lower.comp_curry_outer_kind(),
+        .f_kind = ff.kind, .f_fidx = ff.fidx, .f_fv_ty = ff.fv_ty, .f_ret = ff.ret, .f_ret_ty = ff.ret_ty, .f_param_data = ff.param_data, .f_param_len = ff.param_len, .f_ir_ty = ff.ir_ty,
+        .g_kind = 2, .g_fidx = 0, .g_fv_ty = 0, .g_ret = 0, .g_ret_ty = 0, .g_param_data = 0, .g_param_len = 0, .g_ir_ty = 0,
+        .a_kind = af.kind, .a_fidx = af.fidx, .a_fv_ty = af.fv_ty, .a_ret = af.ret, .a_ret_ty = af.ret_ty, .a_param_data = af.param_data, .a_param_len = af.param_len, .a_ir_ty = af.ir_ty,
+        .h_kind = 2, .h_fidx = 0, .h_fv_ty = 0, .h_ret = 0, .h_ret_ty = 0, .h_param_data = 0, .h_param_len = 0, .h_ir_ty = 0,
+        .inner = inner, .inner_fv_ty = inner_fv_ty, .ret = 0, .ret_ty = 0,
+    }
+}
+
+fn curry_inner_body_of(f: lower.Capture, a: lower.Capture) -> lower.CompositionBody {
+    let ff = lower.flat_of(f)
+    let af = lower.flat_of(a)
+    return lower.CompositionBody{
+        .kind = lower.comp_curry_inner_kind(),
+        .f_kind = ff.kind, .f_fidx = ff.fidx, .f_fv_ty = ff.fv_ty, .f_ret = ff.ret, .f_ret_ty = ff.ret_ty, .f_param_data = ff.param_data, .f_param_len = ff.param_len, .f_ir_ty = ff.ir_ty,
+        .g_kind = 2, .g_fidx = 0, .g_fv_ty = 0, .g_ret = 0, .g_ret_ty = 0, .g_param_data = 0, .g_param_len = 0, .g_ir_ty = 0,
+        .a_kind = af.kind, .a_fidx = af.fidx, .a_fv_ty = af.fv_ty, .a_ret = af.ret, .a_ret_ty = af.ret_ty, .a_param_data = af.param_data, .a_param_len = af.param_len, .a_ir_ty = af.ir_ty,
+        .h_kind = 2, .h_fidx = 0, .h_fv_ty = 0, .h_ret = 0, .h_ret_ty = 0, .h_param_data = 0, .h_param_len = 0, .h_ir_ty = 0,
+        .inner = 0, .inner_fv_ty = 0, .ret = 0, .ret_ty = 0,
+    }
+}
+
+fn uncurry_body_of(h: lower.Capture, ret: u32, ret_ty: u32) -> lower.CompositionBody {
+    let hf = lower.flat_of(h)
+    return lower.CompositionBody{
+        .kind = lower.comp_uncurry_kind(),
+        .f_kind = 2, .f_fidx = 0, .f_fv_ty = 0, .f_ret = 0, .f_ret_ty = 0, .f_param_data = 0, .f_param_len = 0, .f_ir_ty = 0,
+        .g_kind = 2, .g_fidx = 0, .g_fv_ty = 0, .g_ret = 0, .g_ret_ty = 0, .g_param_data = 0, .g_param_len = 0, .g_ir_ty = 0,
+        .a_kind = 2, .a_fidx = 0, .a_fv_ty = 0, .a_ret = 0, .a_ret_ty = 0, .a_param_data = 0, .a_param_len = 0, .a_ir_ty = 0,
+        .h_kind = hf.kind, .h_fidx = hf.fidx, .h_fv_ty = hf.fv_ty, .h_ret = hf.ret, .h_ret_ty = hf.ret_ty, .h_param_data = hf.param_data, .h_param_len = hf.param_len, .h_ir_ty = hf.ir_ty,
+        .inner = 0, .inner_fv_ty = 0, .ret = ret, .ret_ty = ret_ty,
+    }
+}
+
+// Materialize `compose(f, g)` as a closure: the lifted function takes `x`
+// and computes `f(g(x))`, capturing `f` and `g`.
+fn materialize_compose(lo: &mut lower.Lowerer, f: &lower.Operand, g: &lower.Operand, chain_addr: usize) -> u32 {
+    let chain = chain_at(chain_addr)
+    let f_capture = capture_of(f)
+    let g_capture = capture_of(g)
+    let ty = chain_type(lo, &chain)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ty, &mut sem) }
+    let ret_ty = if sem.kind == (types.function_kind() as u8) { sem.return_type } else { lower.void_sem_ty(lo) }
+    let ret = lower.ir_type_for(lo, ret_ty)
+
+    let name = composition_name(lo, "compose")
+    let params = list.List[u32]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+    let fidx = lower.add_internal_function(lo, name, ret, params, 1, lower.needs_sret(lo, ret_ty), false)
+
+    { lower.push_composition_body(lo, compose_body_of(f_capture, g_capture), fidx, ret_ty) }
+
+    mut slots = list.new[EnvSlot]()
+    let f_value = operand_value(f)
+    if f_value != 0 {
+        { let _ = list.append(&mut slots, slot_of(f_capture, f_value)) }
+    }
+    let g_value = operand_value(g)
+    if g_value != 0 {
+        { let _ = list.append(&mut slots, slot_of(g_capture, g_value)) }
+    }
+    let env = build_composition_env(lo, slots.data, slots.len)
+    let fn_addr = lower.b_func_addr(lo, lo.i64_ty, fidx)
+    { lower.clear_pending_materialized(lo) }
+    return lower.b_fn_value(lo, composition_fv_type(lo, &chain), fn_addr, env)
+}
+
+// Materialize `curry(f)` as a closure: the outer lifted function takes `a`
+// and returns the inner closure `|b| f(a, b)`, which captures `f` and `a`.
+fn materialize_curry_outer(lo: &mut lower.Lowerer, f: &lower.Operand, chain_addr: usize) -> u32 {
+    let chain = chain_at(chain_addr)
+    let f_capture = capture_of(f)
+    let a_capture = argument_capture(lo, curry_arg_type(lo, &chain))
+    let inner_fv_ty = curry_inner_fv_type(lo, &chain)
+    let inner_ty = curry_inner_type(lo, &chain)
+    mut inner_sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, inner_ty, &mut inner_sem) }
+    let inner_ret_ty = if inner_sem.kind == (types.function_kind() as u8) { inner_sem.return_type } else { lower.void_sem_ty(lo) }
+    let inner_ret = lower.ir_type_for(lo, inner_ret_ty)
+
+    // The inner closure `|b| f(a, b)`.
+    let inner_name = composition_name(lo, "curry_inner")
+    let inner_params = list.List[u32]{ .data = inner_sem.items_data, .len = inner_sem.items_len, .capacity = inner_sem.items_capacity }
+    let inner_fidx = lower.add_internal_function(lo, inner_name, inner_ret, inner_params, 1, lower.needs_sret(lo, inner_ret_ty), false)
+    { lower.push_composition_body(lo, curry_inner_body_of(f_capture, a_capture), inner_fidx, inner_ret_ty) }
+
+    // The outer closure `|a| |b| f(a, b)`.
+    let outer_name = composition_name(lo, "curry_outer")
+    let outer_ty = chain_type(lo, &chain)
+    mut outer_sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, outer_ty, &mut outer_sem) }
+    let outer_params = list.List[u32]{ .data = outer_sem.items_data, .len = outer_sem.items_len, .capacity = outer_sem.items_capacity }
+    let outer_fidx = lower.add_internal_function(lo, outer_name, inner_fv_ty, outer_params, 1, false, false)
+    { lower.push_composition_body(lo, curry_outer_body_of(f_capture, a_capture, inner_fidx, inner_fv_ty), outer_fidx, outer_ret_ty_of(&chain)) }
+
+    // The outer's env record holds `f`; `a` arrives as its argument.
+    mut slots = list.new[EnvSlot]()
+    let f_value = operand_value(f)
+    if f_value != 0 {
+        { let _ = list.append(&mut slots, slot_of(f_capture, f_value)) }
+    }
+    let env = build_composition_env(lo, slots.data, slots.len)
+    let fn_addr = lower.b_func_addr(lo, lo.i64_ty, outer_fidx)
+    // The binding that holds this value knows the composition, so an
+    // application of it materializes the inner closure at the application
+    // site (R31b).
+    let f_flat = lower.flat_of(f_capture)
+    { lower.set_pending_materialized(lo, lower.Materialized{ .kind = 1, .f_kind = f_flat.kind, .f_fidx = f_flat.fidx, .f_value = operand_value(f), .f_fv_ty = f_flat.fv_ty, .f_ret = f_flat.ret, .f_ret_ty = f_flat.ret_ty, .f_param_data = f_flat.param_data, .f_param_len = f_flat.param_len, .chain = chain_addr, .fidx = 0, .ret = 0, .ret_ty = 0, .env = 0 }) }
+    return lower.b_fn_value(lo, composition_fv_type(lo, &chain), fn_addr, env)
+}
+
+// The outer function's body produces the inner fn value; its return type in
+// the IR signature is the inner closure's fn-value type (already passed), so
+// the stored semantic return type rides along unused.
+fn outer_ret_ty_of(chain: &lower.CompositionChain) -> u32 {
+    return 0
+}
+
+// Materialize `curry(f)(a)` as a closure: the lifted function takes `b` and
+// calls `f(a, b)`, capturing `f` and `a`.
+fn materialize_curry_inner(lo: &mut lower.Lowerer, f: &lower.Operand, a: u32, chain_addr: usize) -> u32 {
+    let chain = chain_at(chain_addr)
+    let f_capture = capture_of(f)
+    let a_capture = argument_capture(lo, curry_arg_type(lo, &chain))
+    let inner_fv_ty = curry_inner_fv_type(lo, &chain)
+    let inner_ty = curry_inner_type(lo, &chain)
+    mut inner_sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, inner_ty, &mut inner_sem) }
+    let inner_ret_ty = if inner_sem.kind == (types.function_kind() as u8) { inner_sem.return_type } else { lower.void_sem_ty(lo) }
+    let inner_ret = lower.ir_type_for(lo, inner_ret_ty)
+
+    let name = composition_name(lo, "curry_inner")
+    let params = list.List[u32]{ .data = inner_sem.items_data, .len = inner_sem.items_len, .capacity = inner_sem.items_capacity }
+    let fidx = lower.add_internal_function(lo, name, inner_ret, params, 1, lower.needs_sret(lo, inner_ret_ty), false)
+
+    { lower.push_composition_body(lo, curry_inner_body_of(f_capture, a_capture), fidx, inner_ret_ty) }
+
+    mut slots = list.new[EnvSlot]()
+    let f_value = operand_value(f)
+    if f_value != 0 {
+        { let _ = list.append(&mut slots, slot_of(f_capture, f_value)) }
+    }
+    { let _ = list.append(&mut slots, slot_of(a_capture, a)) }
+    let env = build_composition_env(lo, slots.data, slots.len)
+    let fn_addr = lower.b_func_addr(lo, lo.i64_ty, fidx)
+    // The binding that holds this value knows the composition, so an
+    // application of it is a direct call to the lifted inner function
+    // (R31b).
+    { lower.set_pending_materialized(lo, lower.Materialized{ .kind = 2, .f_kind = 0, .f_fidx = 0, .f_value = 0, .f_fv_ty = 0, .f_ret = 0, .f_ret_ty = 0, .f_param_data = 0, .f_param_len = 0, .chain = 0, .fidx = fidx, .ret = inner_ret, .ret_ty = inner_ret_ty, .env = env }) }
+    return lower.b_fn_value(lo, inner_fv_ty, fn_addr, env)
+}
+
+// Materialize `uncurry(h)` as a closure: the lifted function takes `a` and
+// `b` and computes `h(a)(b)`, capturing `h`.
+fn materialize_uncurry(lo: &mut lower.Lowerer, h: &lower.Operand, chain_addr: usize) -> u32 {
+    let chain = chain_at(chain_addr)
+    let h_capture = capture_of(h)
+    let ty = chain_type(lo, &chain)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ty, &mut sem) }
+    let ret_ty = if sem.kind == (types.function_kind() as u8) { sem.return_type } else { lower.void_sem_ty(lo) }
+    let ret = lower.ir_type_for(lo, ret_ty)
+
+    let name = composition_name(lo, "uncurry")
+    let params = list.List[u32]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+    let fidx = lower.add_internal_function(lo, name, ret, params, 1, lower.needs_sret(lo, ret_ty), false)
+
+    { lower.push_composition_body(lo, uncurry_body_of(h_capture, ret, ret_ty), fidx, ret_ty) }
+
+    mut slots = list.new[EnvSlot]()
+    let h_value = operand_value(h)
+    if h_value != 0 {
+        { let _ = list.append(&mut slots, slot_of(h_capture, h_value)) }
+    }
+    let env = build_composition_env(lo, slots.data, slots.len)
+    let fn_addr = lower.b_func_addr(lo, lo.i64_ty, fidx)
+    { lower.clear_pending_materialized(lo) }
+    return lower.b_fn_value(lo, composition_fv_type(lo, &chain), fn_addr, env)
+}
+
+// ---------------------------------------------------------------------------
+// Chain expansion (R31)
+// ---------------------------------------------------------------------------
+
+// The kind recorded in a materialized record.
+fn mat_kind_at(address: usize) -> u8 {
+    let mat = lower.mat_of(address)
+    return mat.kind
+}
+
+// The operand recorded in a materialized record, rebuilt from its flat
+// columns.
+fn mat_f_operand(address: usize) -> lower.Operand {
+    let mat = lower.mat_of(address)
+    return lower.Operand{
+        .kind = mat.f_kind,
+        .fidx = mat.f_fidx,
+        .value = mat.f_value,
+        .fv_ty = mat.f_fv_ty,
+        .ret = mat.f_ret,
+        .ret_ty = mat.f_ret_ty,
+        .param_types_data = mat.f_param_data,
+        .param_types_len = mat.f_param_len,
+    }
+}
+
+// Apply a materialized composition (R31b): the expansion is known statically,
+// so the application lowers to the expansion's own call.
+fn lower_materialized_call(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32, mat_addr: usize, args: list.List[ast.NodeIdx], piped: u32, hole: usize) -> u32 {
+    let mat = lower.mat_of(mat_addr)
+    mut effective = list.new[ast.NodeIdx]()
+    let ok = { effective_arg_nodes(args, piped, hole, &mut effective) }
+    if !ok {
+        { lower.codegen_error(lo, "too many arguments to a curried function") }
+        return lower.b_int_const(lo, lo.i64_ty, 0)
+    }
+    if mat.kind == 1 {
+        if effective.len != 1 {
+            { lower.codegen_error(lo, "a curried function takes one argument") }
+            return lower.b_int_const(lo, lo.i64_ty, 0)
+        }
+        let applied = list.read_at[ast.NodeIdx](effective.data, 0)
+        let a = lower_expr(lo, applied.value)
+        let f_operand = mat_f_operand(mat_addr)
+        return materialize_curry_inner(lo, &f_operand, a, mat.chain)
+    }
+    let vals = lower_arg_values(lo, lower_expr, effective)
+    return lower.build_internal_call(lo, mat.fidx, mat.ret_ty, 1, mat.env, vals.data, vals.len)
+}
+
+// Lower a composition chain: a statically known operand lowers to a direct
+// call (R31b); a composition whose result is not fully applied materializes
+// as a lifted function plus an env record (R31c).
+fn lower_composition_chain(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, chain_addr: usize) -> u32 {
+    let chain = chain_at(chain_addr)
+    let expected = lower.shape_applications(chain.shape)
+    let applied = chain_applied(&chain)
+    if applied.len <= expected {
+        return lower_composition_expanded(lo, lower_expr, chain_addr, applied)
+    }
+    // The expansion's result is itself applied: `id(f)(x)` is `f(x)`.
+    mut head = list.new[ast.NodeIdx]()
+    mut tail = list.new[ast.NodeIdx]()
+    mut index: usize = 0
+    while index < applied.len {
+        let arg = list.read_at[ast.NodeIdx](applied.data, index)
+        if index < expected {
+            { let _ = list.append(&mut head, arg) }
+        } else {
+            { let _ = list.append(&mut tail, arg) }
+        }
+        index += 1 as usize
+    }
+    let value = lower_composition_expanded(lo, lower_expr, chain_addr, head)
+    let vals = lower_arg_values(lo, lower_expr, tail)
+    let result = apply_fn_value(lo, value, vals.data, vals.len, composition_result_type(lo, &chain))
+    { lower.clear_pending_materialized(lo) }
+    return result
+}
+
+// Lower a composition's expansion with the given applications.
+fn lower_composition_expanded(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, chain_addr: usize, applied: list.List[ast.NodeIdx]) -> u32 {
+    let chain = chain_at(chain_addr)
+    let operands = chain_operands(&chain)
+    if chain.shape == lower.shape_id_kind() {
+        if applied.len == 0 {
+            return lower_expr(lo, list.read_at[ast.NodeIdx](operands.data, 0).value)
+        }
+        // `id(f)(x)` is `f(x)`.
+        let f = classify_callee(lo, lower_expr, list.read_at[ast.NodeIdx](operands.data, 0).value)
+        let vals = lower_arg_values(lo, lower_expr, applied)
+        let result = call_operand(lo, &f, vals.data, vals.len)
+        { lower.clear_pending_materialized(lo) }
+        return result
+    }
+    if chain.shape == lower.shape_pipe_kind() {
+        let x = lower_expr(lo, list.read_at[ast.NodeIdx](operands.data, 0).value)
+        let f = classify_callee(lo, lower_expr, list.read_at[ast.NodeIdx](operands.data, 1).value)
+        mut vals = list.new[u32]()
+        { let _ = list.append(&mut vals, x) }
+        let result = call_operand(lo, &f, vals.data, vals.len)
+        { lower.clear_pending_materialized(lo) }
+        return result
+    }
+    if chain.shape == lower.shape_compose_kind() {
+        let f = classify_callee(lo, lower_expr, list.read_at[ast.NodeIdx](operands.data, 0).value)
+        let g = classify_callee(lo, lower_expr, list.read_at[ast.NodeIdx](operands.data, 1).value)
+        if applied.len == 0 {
+            return materialize_compose(lo, &f, &g, chain_addr)
+        }
+        let x = lower_expr(lo, list.read_at[ast.NodeIdx](applied.data, 0).value)
+        mut one_g = list.new[u32]()
+        { let _ = list.append(&mut one_g, x) }
+        let gx = call_operand(lo, &g, one_g.data, one_g.len)
+        mut one_f = list.new[u32]()
+        { let _ = list.append(&mut one_f, gx) }
+        let result = call_operand(lo, &f, one_f.data, one_f.len)
+        { lower.clear_pending_materialized(lo) }
+        return result
+    }
+    if chain.shape == lower.shape_curry_kind() {
+        let f = classify_callee(lo, lower_expr, list.read_at[ast.NodeIdx](operands.data, 0).value)
+        if applied.len == 2 {
+            let a = lower_expr(lo, list.read_at[ast.NodeIdx](applied.data, 0).value)
+            let b = lower_expr(lo, list.read_at[ast.NodeIdx](applied.data, 1).value)
+            mut vals = list.new[u32]()
+            { let _ = list.append(&mut vals, a) }
+            { let _ = list.append(&mut vals, b) }
+            let result = call_operand(lo, &f, vals.data, vals.len)
+            { lower.clear_pending_materialized(lo) }
+            return result
+        }
+        if applied.len == 1 {
+            let a = lower_expr(lo, list.read_at[ast.NodeIdx](applied.data, 0).value)
+            return materialize_curry_inner(lo, &f, a, chain_addr)
+        }
+        return materialize_curry_outer(lo, &f, chain_addr)
+    }
+    // `uncurry(curry(f))` is `f` (R31a): the pair list applies `f`'s own
+    // argument list, and the unapplied form is `f`'s fn value. Fusing the
+    // pair also keeps the intermediate inner closure out of the expansion —
+    // its env record would be built in the `curry_outer` frame and die with
+    // it.
+    mut fused: lower.Operand = lower.no_operand()
+    let is_fused = { curry_operand(lo, lower_expr, list.read_at[ast.NodeIdx](operands.data, 0).value, &mut fused) }
+    if is_fused {
+        if applied.len == 2 {
+            let a = lower_expr(lo, list.read_at[ast.NodeIdx](applied.data, 0).value)
+            let b = lower_expr(lo, list.read_at[ast.NodeIdx](applied.data, 1).value)
+            mut vals = list.new[u32]()
+            { let _ = list.append(&mut vals, a) }
+            { let _ = list.append(&mut vals, b) }
+            { lower.clear_pending_materialized(lo) }
+            return call_operand(lo, &fused, vals.data, vals.len)
+        }
+        if applied.len == 1 {
+            let a = lower_expr(lo, list.read_at[ast.NodeIdx](applied.data, 0).value)
+            // The node passed to `uncurry` has type `fn(A) -> fn(B) -> R`,
+            // which is exactly the type shape `curry`'s inner closure is
+            // derived from.
+            let sub_chain = lower.CompositionChain{
+                .shape = lower.shape_curry_kind(),
+                .operands_data = chain.operands_data,
+                .operands_len = chain.operands_len,
+                .applied_data = 0,
+                .applied_len = 0,
+                .root = list.read_at[ast.NodeIdx](operands.data, 0).value,
+            }
+            let sub_addr = store_chain(sub_chain)
+            return materialize_curry_inner(lo, &fused, a, sub_addr)
+        }
+        { lower.clear_pending_materialized(lo) }
+        return fn_value_of(lo, &fused)
+    }
+    let h = classify_callee(lo, lower_expr, list.read_at[ast.NodeIdx](operands.data, 0).value)
+    if applied.len == 2 {
+        let a = lower_expr(lo, list.read_at[ast.NodeIdx](applied.data, 0).value)
+        let b = lower_expr(lo, list.read_at[ast.NodeIdx](applied.data, 1).value)
+        mut one_h = list.new[u32]()
+        { let _ = list.append(&mut one_h, a) }
+        let inner = call_operand(lo, &h, one_h.data, one_h.len)
+        // `h(a)` is the inner closure; `b` is applied to it.
+        let inner_ret = callee_return_type(lo, list.read_at[ast.NodeIdx](operands.data, 0).value)
+        mut one_b = list.new[u32]()
+        { let _ = list.append(&mut one_b, b) }
+        let result = apply_fn_value(lo, inner, one_b.data, one_b.len, inner_ret)
+        { lower.clear_pending_materialized(lo) }
+        return result
+    }
+    return materialize_uncurry(lo, &h, chain_addr)
+}

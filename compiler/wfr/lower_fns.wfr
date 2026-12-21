@@ -1,0 +1,445 @@
+// Function and module scaffolding: module declaration (functions, tests,
+// monomorphized instances), the hidden-env ABI of every lowered function
+// (R14), and the body-pass driver.
+
+import ast
+import check_context
+import check_expr
+import comptime_eval
+import emit_ir
+import generics
+import lower
+import lower_flow
+import module_graph
+import lib::list
+import lib::mem
+import lib::string_builder
+import types
+
+// ---------------------------------------------------------------------------
+// Symbols
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Function creation
+// ---------------------------------------------------------------------------
+
+fn create_function(lo: &mut lower.Lowerer, decl: u32) -> u32 {
+    let f = lower.node_at(lo, decl)
+    let fn_name = lower.name_of(lo, ast.ref0_of(&f))
+    { print("declare fn: " + fn_name) }
+    let ret_ty = lower.return_type_of(lo, decl)
+    let ret_ir = lower.ir_type_for(lo, ret_ty)
+    // R14: every lowered function carries a leading hidden env parameter so
+    // it can also be called through a fn value with no thunk; `main` is
+    // exempt (R15). A large aggregate's return slot follows the env slot.
+    let entry_main = lower.is_entry_main(lo, decl)
+    let env_hole: u32 = if entry_main { 0 as u32 } else { 1 as u32 }
+    let params = ast.list1_of(&f)
+    mut param_types = list.new[u32]()
+    mut index: usize = 0
+    while index < params.len {
+        let param_idx = list.read_at[ast.NodeIdx](params.data, index)
+        let param = lower.node_at(lo, param_idx.value)
+        { let _ = list.append(&mut param_types, lower.param_type_of(lo, param_idx.value)) }
+        index += 1 as usize
+    }
+    let name = lower.name_of(lo, ast.ref0_of(&f))
+    let sret = lower.needs_sret(lo, ret_ty)
+    let fidx = lower.add_internal_function(lo, name, ret_ir, param_types, env_hole, sret, entry_main)
+    { lower.registry_put_fn(lo, decl, fidx) }
+    { lower.push_function_entry(lo, lower.body_decl_kind(), decl, fidx, ret_ty) }
+    return fidx
+}
+
+fn create_test_function(lo: &mut lower.Lowerer, decl: u32, name: []u8) -> u32 {
+    let symbol_name = lower.module_symbol(lo, name)
+    // env + failed pointer
+    let fidx = lower.b_add_function(lo, symbol_name, lo.void_ty, 2)
+    { lower.push_function_entry(lo, lower.body_test_kind(), decl, fidx, lo.void_ty) }
+    return fidx
+}
+
+// Create the function of one monomorphized instance (R21 step 4).
+//
+// The instance's symbol is the mangled name `<base>__<args>` (R22) and its
+// body is the clone the checker type-checked with the type arguments bound.
+// An instance is never `main`, so it always carries the hidden env parameter.
+fn create_instance_function(lo: &mut lower.Lowerer, instance: generics.GenericInstance) -> u32 {
+    let rt_buf = string_builder.new()
+    { let _ = string_builder.append_u64(&mut rt_buf, instance.return_type as u64) }
+    let rt_text = string_builder.to_string(&rt_buf)
+    { print("declare instance ret=" + rt_text) }
+    let sig_buf = string_builder.new()
+    { let _ = string_builder.append_u64(&mut sig_buf, instance.sig as u64) }
+    let sig_text = string_builder.to_string(&sig_buf)
+    { print("declare instance sig=" + sig_text) }
+    let ret_ir = lower.ir_type_for(lo, instance.return_type)
+    let signature_types = param_signature_types(lo, instance.sig)
+    mut st_index: usize = 0
+    while st_index < signature_types.len {
+        let st = list.read_at[u32](signature_types.data, st_index)
+        let st_buf = string_builder.new()
+        { let _ = string_builder.append_u64(&mut st_buf, st as u64) }
+        let st_text = string_builder.to_string(&st_buf)
+        { print("  instance param: " + st_text) }
+        st_index += 1 as usize
+    }
+    let mangled = mem.raw_slice[u8](instance.mangled_data, instance.mangled_len)
+    let instance_sret = lower.needs_sret(lo, instance.return_type)
+    let fidx = lower.add_internal_function(lo, mangled, ret_ir, signature_types, 1, instance_sret, false)
+    { lower.registry_put_fn(lo, instance.clone, fidx) }
+    { lower.push_function_entry(lo, lower.body_decl_kind(), instance.clone, fidx, instance.return_type) }
+    return fidx
+}
+
+// The visible parameter types of a signature type.
+fn param_signature_types(lo: &mut lower.Lowerer, sig: u32) -> list.List[u32] {
+    mut out = list.new[u32]()
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, sig, &mut sem) }
+    if sem.kind != (types.function_kind() as u8) { return out }
+    let params = list.List[u32]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+    mut index: usize = 0
+    while index < params.len {
+        { let _ = list.append(&mut out, list.read_at[u32](params.data, index)) }
+        index += 1 as usize
+    }
+    return out
+}
+
+// ---------------------------------------------------------------------------
+// Module declaration
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Module globals
+// ---------------------------------------------------------------------------
+
+// One word of static data, little-endian. Shifts are unusable in the
+// current backend, so the bytes split by div/mod (the emit_ir convention).
+fn append_global_word(lo: &mut lower.Lowerer, bytes: &mut list.List[u8], word: u64) {
+    mut remaining = word
+    mut byte_index: usize = 0
+    while byte_index < 8 {
+        { let _ = list.append(bytes, (remaining % 256) as u8) }
+        remaining = remaining / 256
+        byte_index += 1 as usize
+    }
+}
+
+// The comptime value of a static-data initializer: the cached value when the
+// checker recorded one, otherwise the small constant-expression subset the
+// evaluator accepts for ordinary literal/operator nodes.
+fn constant_value_of(lo: &mut lower.Lowerer, idx: u32, out: &mut comptime_eval.ValueBinding) {
+    let checker = lower.checker_mut(lo)
+    let cached = { comptime_eval.cached(&checker.*, idx, out) }
+    if cached { return }
+    let graph = lower.graph_mut(lo)
+    let mutable_graph = unsafe { (graph as usize) as &mut module_graph.ModuleGraph }
+    let value = comptime_eval.evaluate(&mut lower.checker_mut(lo).*, mutable_graph, idx, eval_check_fn, eval_check_global)
+    out.kind = value.kind
+    out.bool_value = value.bool_value
+    out.int_value = value.int_value
+    out.float_value = value.float_value
+    out.type_value = value.type_value
+    out.decl = value.decl
+    out.data = value.data
+    out.len = value.len
+}
+
+fn eval_check_fn(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    { check_expr.eval_check_fn(ctx, graph, idx) }
+}
+
+fn eval_check_global(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    { check_expr.eval_check_global(ctx, graph, idx) }
+}
+
+// Append one value in the compiler's static-data layout. Every scalar and
+// aggregate field occupies an eight-byte slot, matching local storage.
+// Relocations accumulate as (offset lo, offset hi, global) triples.
+fn append_global_constant(lo: &mut lower.Lowerer, binding: &comptime_eval.ValueBinding, ty: u32, bytes: &mut list.List[u8], relocs: &mut list.List[u32]) -> bool {
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ty, &mut sem) }
+    if sem.kind == (types.int_kind() as u8) {
+        if binding.kind != 2 { return false }
+        { append_global_word(lo, bytes, binding.int_value as u64) }
+        return true
+    }
+    if sem.kind == (types.bool_kind() as u8) {
+        if binding.kind != 1 { return false }
+        { append_global_word(lo, bytes, if binding.bool_value != 0 { 1 as u64 } else { 0 as u64 }) }
+        return true
+    }
+    if sem.kind == (types.float_kind() as u8) {
+        if binding.kind != 3 { return false }
+        { append_global_word(lo, bytes, f64_to_bits(binding.float_value)) }
+        return true
+    }
+    if sem.kind == (types.slice_kind() as u8) {
+        if binding.kind != 4 { return false }
+        let text = mem.raw_slice[u8](binding.data, binding.len)
+        let data_global = lower.b_literal_global(lo, text)
+        { let _ = list.append(relocs, bytes.len as u32) }
+        { let _ = list.append(relocs, 0 as u32) }
+        { let _ = list.append(relocs, data_global) }
+        { append_global_word(lo, bytes, 0) }
+        { append_global_word(lo, bytes, text.len as u64) }
+        return true
+    }
+    if sem.kind == (types.array_kind() as u8) {
+        if binding.kind != 5 { return false }
+        let elements = list.List[comptime_eval.Value]{ .data = binding.data, .len = binding.len, .capacity = binding.len }
+        if elements.len != sem.size as usize { return false }
+        let graph = lower.graph_mut(lo)
+        let shared_graph = unsafe { (graph as usize) as &module_graph.ModuleGraph }
+        mut elem_sem = types.new_sem_type(types.void_kind())
+        { lower.read_sem(lo, sem.elem, &mut elem_sem) }
+        mut index: usize = 0
+        while index < elements.len {
+            let element = list.read_at[comptime_eval.Value](elements.data, index)
+            if elem_sem.kind == (types.int_kind() as u8) && elem_sem.bits == 8 {
+                if element.kind != 2 { return false }
+                { let _ = list.append(bytes, element.int_value as u8) }
+            } else {
+                mut element_binding = comptime_eval.empty_value_binding()
+                element_binding.kind = element.kind
+                element_binding.bool_value = element.bool_value
+                element_binding.int_value = element.int_value
+                element_binding.float_value = element.float_value
+                element_binding.type_value = element.type_value
+                element_binding.decl = element.decl
+                element_binding.data = element.data
+                element_binding.len = element.len
+                if !append_global_constant(lo, &element_binding, sem.elem, bytes, relocs) { return false }
+            }
+            index += 1 as usize
+        }
+        let _ = shared_graph
+        return true
+    }
+    if sem.kind == (types.struct_kind() as u8) || sem.kind == (types.applied_struct_kind() as u8) {
+        if binding.kind != 6 { return false }
+        if binding.decl != sem.decl { return false }
+        let decl = lower.node_at(lo, sem.decl)
+        let fields = ast.list1_of(&decl)
+        let values = list.List[comptime_eval.Value]{ .data = binding.data, .len = binding.len, .capacity = binding.len }
+        if values.len != fields.len { return false }
+        let graph = lower.graph_mut(lo)
+        let shared_graph = unsafe { (graph as usize) as &module_graph.ModuleGraph }
+        mut index: usize = 0
+        while index < fields.len {
+            let field_idx = list.read_at[ast.NodeIdx](fields.data, index)
+            let field = lower.node_at(lo, field_idx.value)
+            let field_name = lower.name_of(lo, ast.ref0_of(&field))
+            mut field_ty = types.none_type()
+            let found = { check_expr.field_type(&mut lower.checker_mut(lo).*, shared_graph, types.type_index(ty), field_name, &mut field_ty) }
+            if !found { return false }
+            let element = list.read_at[comptime_eval.Value](values.data, index)
+            mut element_binding = comptime_eval.empty_value_binding()
+            element_binding.kind = element.kind
+            element_binding.bool_value = element.bool_value
+            element_binding.int_value = element.int_value
+            element_binding.float_value = element.float_value
+            element_binding.type_value = element.type_value
+            element_binding.decl = element.decl
+            element_binding.data = element.data
+            element_binding.len = element.len
+            if !append_global_constant(lo, &element_binding, field_ty.value, bytes, relocs) { return false }
+            index += 1 as usize
+        }
+        return true
+    }
+    return false
+}
+
+// IEEE-754 bit pattern of a float constant, one little-endian word.
+fn f64_to_bits(value: f64) -> u64 {
+    return unsafe { ((&value) as &u64).* }
+}
+
+// Static module-level data: one data global per module-level `let`, laid out
+// by the constant's type. Zero-length arrays still receive an addressable
+// storage slot, just like their stack-allocated counterparts.
+fn create_global(lo: &mut lower.Lowerer, decl: u32) {
+    let node = lower.node_at(lo, decl)
+    if node.child1 == 0 { return }
+    mut binding = comptime_eval.empty_value_binding()
+    { constant_value_of(lo, node.child1, &mut binding) }
+    let ty = lower.stored_type(lo, decl)
+    mut bytes = list.new[u8]()
+    mut relocs = list.new[u32]()
+    let represented = { append_global_constant(lo, &binding, ty, &mut bytes, &mut relocs) }
+    if !represented {
+        { lower.codegen_error(lo, "global initializer cannot be represented in static data") }
+        return
+    }
+    if bytes.len == 0 {
+        { append_global_word(lo, &mut bytes, 0) }
+    }
+    let name = lower.name_of(lo, ast.ref0_of(&node))
+    let symbol_name = lower.module_symbol(lo, lower.dup_string(name))
+    let mutable = (node.flags & 1) != 0
+    let m = lower.ir_of(lo)
+    mut global = emit_ir.GlobalId{ .value = 0 }
+    { let _ = emit_ir.add_data_global(m, symbol_name, mem.raw_slice[u8](bytes.data, bytes.len), mutable, relocs.data, relocs.len, &mut global) }
+    { lower.registry_put_global(lo, decl, global.value) }
+}
+
+// ---------------------------------------------------------------------------
+// Module declaration
+// ---------------------------------------------------------------------------
+
+fn declare_module(lo: &mut lower.Lowerer) {
+    let module_node = lower.node_at(lo, lo.module_node)
+    let decls = ast.list0_of(&module_node)
+
+    // Pass 0: materialize module-level constants and mutable globals. Static
+    // initializers may intern string literals, so this also runs before any
+    // function body uses the literal pool.
+    mut index: usize = 0
+    while index < decls.len {
+        let decl_id = list.read_at[ast.NodeIdx](decls.data, index)
+        let decl = lower.node_at(lo, decl_id.value)
+        if decl.kind == (ast.let_stmt_kind() as u8) {
+            { create_global(lo, decl_id.value) }
+        }
+        index += 1 as usize
+    }
+
+    // One IR function per non-generic, non-extern declaration.
+    index = 0
+    while index < decls.len {
+        let decl_id = list.read_at[ast.NodeIdx](decls.data, index)
+        let decl = lower.node_at(lo, decl_id.value)
+        if decl.kind == (ast.fn_decl_kind() as u8) {
+            let generic_params = ast.list0_of(&decl)
+            if (decl.flags & 1) == 0 && generic_params.len == 0 {
+                { let _ = create_function(lo, decl_id.value) }
+            }
+        } else if decl.kind == (ast.test_decl_kind() as u8) {
+            let test_name = "__test_" + lower.signed_to_string(index as i64)
+            { let _ = create_test_function(lo, decl_id.value, test_name) }
+        }
+        index += 1 as usize
+    }
+
+    // One function per monomorphized instance owned by this module (R21
+    // step 4): the checker created the instances lazily, and this is where
+    // the generic templates turn into real functions.
+    let checker = lower.checker_of(lo)
+    let cache = check_context.cache_of(&checker.*)
+    let instances = generics.instances_of(&cache)
+    let instance_count = instances.len
+    let module_node_id = lo.module_node
+    mut instance_index: usize = 0
+    while instance_index < instance_count {
+        let instance = list.read_at[generics.GenericInstance](instances.data, instance_index)
+        if instance.module == module_node_id {
+            { let _ = create_instance_function(lo, instance) }
+        }
+        instance_index += 1 as usize
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bodies
+// ---------------------------------------------------------------------------
+
+fn lower_bodies(lo: &mut lower.Lowerer) {
+    // Body lowering may append lifted functions (closures, compositions);
+    // the walk is index-based so those bodies are lowered in the same pass.
+    mut i: usize = 0
+    while i < lower.all_functions(lo).len {
+        let items = lower.all_functions(lo)
+        let entry = list.read_at[lower.FuncEntry](items.data, i)
+        { lower_function_body(lo, entry) }
+        i += 1 as usize
+    }
+}
+
+// Reset the per-function body state.
+fn reset_body_state(lo: &mut lower.Lowerer) {
+    { lower.clear_bindings(lo) }
+    lo.pending_defers_len = 0
+    { lower.store_active_regions(lo, list.new[u32]()) }
+    { lower.store_loop_targets(lo, list.new[lower.LoopTarget]()) }
+    lo.block_terminated = 0
+    lo.sret_slot = 0
+    lo.sret_ty = 0
+    lo.current_ret_ty = lower.void_sem_ty(lo)
+    lo.test_failed_ptr = 0
+    { lower.clear_pending_materialized(lo) }
+}
+
+fn lower_function_body(lo: &mut lower.Lowerer, entry: lower.FuncEntry) {
+    { lower.b_set_function(lo, entry.fidx) }
+    lo.current_fn = entry.fidx
+    { reset_body_state(lo) }
+
+    let body = lower.b_append_block(lo)
+    { lower.b_set_block(lo, body) }
+
+    if entry.kind == lower.body_test_kind() {
+        let t = lower.node_at(lo, entry.node)
+        lo.test_failed_ptr = lower.b_param(lo, 1)
+        if t.child0 != 0 {
+            { lower_flow.lower_stmt(lo, t.child0) }
+        }
+        lo.test_failed_ptr = 0
+        if lo.block_terminated == 0 {
+            { let _ = lower.b_ret_void(lo) }
+            lo.block_terminated = 1
+        }
+        return
+    }
+
+    // Lifted closure and composition bodies: a closure reads its visible
+    // parameters from hidden argument slots 1..n and its captures from the
+    // env record in parameter 0; a composition body is its source expansion.
+    if entry.kind == lower.body_closure_kind() {
+        { lower_flow.lower_lifted_body(lo, entry.node) }
+        return
+    }
+    if entry.kind == lower.body_composition_kind() {
+        { lower_flow.lower_composition_body(lo, entry.node) }
+        return
+    }
+
+    let f = lower.node_at(lo, entry.node)
+    let ret_ty = entry.ret_ty
+    lo.current_ret_ty = ret_ty
+    let sret = lower.needs_sret(lo, ret_ty)
+    // Visible parameters follow the hidden env parameter (`main` is exempt).
+    // A large aggregate's hidden return slot comes next, keeping direct and
+    // fn-value calls on the same layout.
+    let entry_main = lower.is_entry_main(lo, entry.node)
+    let env_hole: u32 = if entry_main { 0 as u32 } else { 1 as u32 }
+    mut visible_start: u32 = env_hole
+    if sret {
+        lo.sret_slot = lower.b_param(lo, env_hole)
+        lo.sret_ty = ret_ty
+        visible_start += 1 as u32
+    }
+    mut param_cursor: u32 = visible_start
+    let params = ast.list1_of(&f)
+    mut index: usize = 0
+    while index < params.len {
+        let param_idx = list.read_at[ast.NodeIdx](params.data, index)
+        let param = lower.node_at(lo, param_idx.value)
+        let param_ty = lower.param_type_of(lo, param_idx.value)
+        let param_value = lower.materialize_param(lo, param_ty, &mut param_cursor)
+        let name = lower.name_of(lo, ast.ref0_of(&param))
+        { lower.put_param(lo, name, lower.Binding{ .value = param_value, .ty = param_ty, .address = 0 }) }
+        index += 1 as usize
+    }
+
+    if f.child1 != 0 {
+            { lower_flow.lower_stmt(lo, f.child1) }
+        }
+
+    if lo.block_terminated == 0 {
+        { lower_flow.default_ret(lo, entry.ret_ty) }
+    }
+}

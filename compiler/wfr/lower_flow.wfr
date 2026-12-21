@@ -1,0 +1,2342 @@
+// Statement and expression lowering: the value dispatcher every pass
+
+
+import ast
+import check_casts
+import check_context
+import check_expr
+import comptime_eval
+import emit_ir
+import escape_check
+import lower
+import lower_aggregates
+import lower_calls
+import lower_closures
+import module_graph
+import types
+import lib::list
+import lib::mem
+import lib::string_builder
+
+let table_switch_min_arms: usize = 8
+
+struct DenseIntArm {
+    value: i64,
+    arm_idx: u32,
+}
+
+// ---------------------------------------------------------------------------
+// Comptime constants
+// ---------------------------------------------------------------------------
+
+fn eval_check_fn(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    { check_expr.eval_check_fn(ctx, graph, idx) }
+}
+
+fn eval_check_global(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGraph, idx: u32) {
+    { check_expr.eval_check_global(ctx, graph, idx) }
+}
+
+// The compile-time integer value of a match pattern, or `found = false`.
+fn match_int_value(lo: &mut lower.Lowerer, pattern: u32, out: &mut i64) -> bool {
+    let checker = lower.checker_mut(lo)
+    mut binding = comptime_eval.empty_value_binding()
+    let cached_found = { comptime_eval.cached(&checker.*, pattern, &mut binding) }
+    if cached_found {
+        if binding.kind == 2 {
+            out.* = binding.int_value
+            return true
+        }
+        return false
+    }
+    let value = comptime_eval.evaluate(checker, lower.graph_mut(lo), pattern, eval_check_fn, eval_check_global)
+    if value.kind == 2 {
+        out.* = value.int_value
+        return true
+    }
+    return false
+}
+
+// ---------------------------------------------------------------------------
+// Literals and scalar expressions
+// ---------------------------------------------------------------------------
+
+fn lower_int_literal(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let ty = lower.expr_type(lo, idx)
+    let ir = lower.ir_type_for(lo, ty)
+    let out = lower.b_int_const(lo, ir, node.int_value)
+    return out
+}
+
+fn lower_float_literal(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let ty = lower.expr_type(lo, idx)
+    let ir = lower.ir_type_for(lo, ty)
+    return lower.b_float_const(lo, ir, node.float_value)
+}
+
+fn lower_bool_literal(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let one = (node.flags & 1) != 0
+    return lower.b_int_const(lo, lo.bool_ty, if one { 1 as i64 } else { 0 as i64 })
+}
+
+fn lower_char_literal(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let reference = lower.ref0_of(lo, idx)
+    let raw = lower.name_of(lo, reference)
+    let body = raw[1..(raw.len - 1) as usize]
+    let bytes = lower.unescape(body)
+    let value: i64 = if bytes.len as usize > 0 { bytes[0] as i64 } else { 0 as i64 }
+    return lower.b_int_const(lo, lo.u8_ty, value)
+}
+
+fn lower_string_literal(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let reference = lower.ref0_of(lo, idx)
+    let raw = lower.name_of(lo, reference)
+    let body = raw[1..(raw.len - 1) as usize]
+    let bytes = lower.unescape(body)
+    return lower.build_string_literal(lo, bytes)
+}
+
+fn lower_identifier(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let name = lower.name_of(lo, ast.ref0_of(&node))
+    mut binding = lower.no_binding()
+    let found_param = { lower.lookup_param(lo, name, &mut binding) }
+    if found_param { return binding.value }
+    let found_local = { lower.lookup_local(lo, name, &mut binding) }
+    if found_local {
+        // Aggregates larger than one slot (structs, strings, fn values) keep
+        // the pointer to their storage as the value; scalars load. The
+        // aggregate decision reads the use node's own cached type.
+        let use_ty = lower.stored_type(lo, idx)
+        if lower.is_aggregate_value(lo, use_ty) { return binding.value }
+        return lower.b_load(lo, lo.i64_ty, binding.value)
+    }
+    let decl = lower.global_decl(lo, name)
+    if decl != 0 {
+        let address = lower.global_address(lo, decl, idx)
+        if lo.failed != 0 { return lower.no_value() }
+        let global_ty = lower.stored_type(lo, decl)
+        if lower.is_aggregate_value(lo, global_ty) { return address }
+        return lower.b_load(lo, lower.ir_type_for(lo, global_ty), address)
+    }
+    { lower.codegen_error(lo, "unknown identifier '" + name + "'") }
+    return lower.no_value()
+}
+
+fn lower_unary(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    if node.op == ast.ref_op() as u8 || node.op == ast.mut_ref_op() as u8 {
+        return lower_ref(lo, idx, node.child0)
+    }
+    let operand = lower_expr(lo, node.child0)
+    let operand_ty = lower.stored_type(lo, node.child0)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, operand_ty, &mut sem) }
+    let is_float = sem.kind == (types.float_kind() as u8)
+    let ir_ty = lower.ir_type_for(lo, operand_ty)
+    if node.op == 0 {
+        // Negation: 0 - operand, in the operand's own type.
+        if is_float {
+            let zero = lower.b_float_const(lo, ir_ty, 0.0)
+            return lower.b_binop(lo, emit_ir.fsub_opcode(), ir_ty, zero, operand)
+        }
+        let zero = lower.b_int_const(lo, ir_ty, 0)
+        return lower.b_binop(lo, emit_ir.sub_opcode(), ir_ty, zero, operand)
+    }
+    if node.op == 1 {
+        // Logical not: operand ^ 1 in bool.
+        return lower.b_binop(lo, emit_ir.xor_opcode(), lo.bool_ty, operand, lower.b_int_const(lo, lo.bool_ty, 1))
+    }
+    // Bitwise not: operand ^ -1.
+    return lower.b_binop(lo, emit_ir.xor_opcode(), ir_ty, operand, lower.b_int_const(lo, ir_ty, 0 - 1))
+}
+
+fn lower_deref(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let addr = lower_expr(lo, node.child0)
+    let reference_ty = lower.expr_type(lo, node.child0)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, reference_ty, &mut sem) }
+    if sem.kind != (types.pointer_kind() as u8) {
+        { lower.codegen_error(lo, "cannot dereference a non-reference value") }
+        return lower.no_value()
+    }
+    let pointee = sem.elem
+    if lower.is_aggregate_value(lo, pointee) { return addr }
+    let load_ty = lower.ir_type_for(lo, pointee)
+    return lower.b_load(lo, load_ty, addr)
+}
+
+// Address-of uses the operand's storage, never the temporary produced by
+// reading it. Scalar parameters are SSA values, so their first address-of
+// spills them to one cached slot; subsequent references alias that slot.
+fn lower_ref(lo: &mut lower.Lowerer, idx: u32, operand_idx: u32) -> u32 {
+    let node = lower.node_at(lo, operand_idx)
+    if node.kind == (ast.identifier_kind() as u8) {
+        let name = lower.name_of(lo, ast.ref0_of(&node))
+        mut binding = lower.no_binding()
+        let found = { lower.lookup_param(lo, name, &mut binding) }
+        if found {
+            if lower.is_aggregate_value(lo, binding.ty) { return binding.value }
+            if binding.address != 0 { return binding.address }
+            let slot = lower.b_alloca_bytes(lo, lo.ptr_ty, 8)
+            { let _ = lower.b_store(lo, lo.i64_ty, slot, binding.value) }
+            { lower.update_param_address(lo, name, slot) }
+            return slot
+        }
+    }
+    mut address: u32 = 0
+    let found = { lower_aggregates.lower_lvalue(lo, lower_expr, operand_idx, &mut address) }
+    if found { return address }
+    { lower.codegen_error(lo, "cannot take the address of an rvalue") }
+    return lower.no_value()
+}
+
+// Byte-slice concatenation produces a runtime-owned descriptor and data
+// allocation. Ordering and equality compare contents lexicographically,
+// never the addresses of the two descriptors.
+fn lower_string_binary(lo: &mut lower.Lowerer, op: u8, lhs: u32, rhs: u32) -> u32 {
+    if op == 0 {
+        mut args = list.new[u32]()
+        { let _ = list.append(&mut args, lhs) }
+        { let _ = list.append(&mut args, rhs) }
+        return lower.b_extern_call(lo, "wfr_std_string_concat", lo.ptr_ty, args.data, args.len)
+    }
+    let predicate: u8 = match op {
+        10 => emit_ir.icmp_eq_opcode(),
+        11 => emit_ir.icmp_ne_opcode(),
+        12 => emit_ir.icmp_slt_opcode(),
+        13 => emit_ir.icmp_sgt_opcode(),
+        14 => emit_ir.icmp_sle_opcode(),
+        15 => emit_ir.icmp_sge_opcode(),
+        _ => 255 as u8,
+    }
+    if predicate == 255 {
+        { lower.codegen_error(lo, "operator is not defined for String operands") }
+        return lower.no_value()
+    }
+    mut args = list.new[u32]()
+    { let _ = list.append(&mut args, lhs) }
+    { let _ = list.append(&mut args, rhs) }
+    let order = lower.b_extern_call(lo, "wfr_std_string_compare", lo.i32_ty, args.data, args.len)
+    let zero = lower.b_int_const(lo, lo.i32_ty, 0)
+    return lower.b_icmp(lo, predicate, lo.bool_ty, order, zero)
+}
+
+// Pointer offsets are measured in elements, while `ptr_add` consumes a byte
+// offset: the same storage stride as checked indexing.
+fn lower_pointer_arithmetic(lo: &mut lower.Lowerer, op: u8, elem_ty: u32, ptr: u32, index: u32) -> u32 {
+    let stride = lower.b_int_const(lo, lo.i64_ty, lower.aggregate_byte_size(lo, elem_ty) as i64)
+    let scaled = lower.b_binop(lo, emit_ir.mul_opcode(), lo.i64_ty, index, stride)
+    let offset = if op == 1 {
+        let zero = lower.b_int_const(lo, lo.i64_ty, 0)
+        lower.b_binop(lo, emit_ir.sub_opcode(), lo.i64_ty, zero, scaled)
+    } else {
+        scaled
+    }
+    return lower.b_ptr_add(lo, lo.ptr_ty, ptr, offset)
+}
+
+fn lower_compare(lo: &mut lower.Lowerer, sem: &types.SemType, ir_ty: u32, op: u8, lhs: u32, rhs: u32) -> u32 {
+    if sem.kind == (types.float_kind() as u8) {
+        let predicate: u8 = match op {
+            10 => emit_ir.fcmp_oeq_opcode(),
+            11 => emit_ir.fcmp_one_opcode(),
+            12 => emit_ir.fcmp_olt_opcode(),
+            13 => emit_ir.fcmp_ogt_opcode(),
+            14 => emit_ir.fcmp_ole_opcode(),
+            _ => emit_ir.fcmp_oge_opcode(),
+        }
+        return lower.b_fcmp(lo, predicate, ir_ty, lhs, rhs)
+    }
+    let signed = sem.kind == (types.int_kind() as u8) && sem.signed != 0
+    let predicate: u8 = match op {
+        10 => emit_ir.icmp_eq_opcode(),
+        11 => emit_ir.icmp_ne_opcode(),
+        12 => if signed { emit_ir.icmp_slt_opcode() } else { emit_ir.icmp_ult_opcode() },
+        13 => if signed { emit_ir.icmp_sgt_opcode() } else { emit_ir.icmp_ugt_opcode() },
+        14 => if signed { emit_ir.icmp_sle_opcode() } else { emit_ir.icmp_ule_opcode() },
+        _ => if signed { emit_ir.icmp_sge_opcode() } else { emit_ir.icmp_uge_opcode() },
+    }
+    return lower.b_icmp(lo, predicate, lo.bool_ty, lhs, rhs)
+}
+
+fn lower_logical_and(lo: &mut lower.Lowerer, node: ast.Node) -> u32 {
+    let lhs = lower_expr(lo, node.child0)
+    let rhs_block = lower.b_append_block(lo)
+    let false_block = lower.b_append_block(lo)
+    let merge = lower.b_append_block(lo)
+    { let _ = lower.b_cond_br(lo, lhs, rhs_block, false_block) }
+
+    { lower.b_set_block(lo, rhs_block) }
+    let rhs = lower_expr(lo, node.child1)
+    let has_rhs = lo.block_terminated == 0
+    let rhs_pred = lo.current_block
+    if has_rhs { let _ = lower.b_br(lo, merge) }
+
+    { lower.b_set_block(lo, false_block) }
+    let zero = lower.b_int_const(lo, lo.bool_ty, 0)
+    { let _ = lower.b_br(lo, merge) }
+
+    { lower.b_set_block(lo, merge) }
+    mut incoming = list.new[u32]()
+    if has_rhs {
+        { let _ = list.append(&mut incoming, rhs) }
+        { let _ = list.append(&mut incoming, rhs_pred) }
+    }
+    { let _ = list.append(&mut incoming, zero) }
+    { let _ = list.append(&mut incoming, false_block) }
+    return lower.b_phi(lo, lo.bool_ty, incoming.data, incoming.len)
+}
+
+fn lower_logical_or(lo: &mut lower.Lowerer, node: ast.Node) -> u32 {
+    let lhs = lower_expr(lo, node.child0)
+    let true_block = lower.b_append_block(lo)
+    let rhs_block = lower.b_append_block(lo)
+    let merge = lower.b_append_block(lo)
+    { let _ = lower.b_cond_br(lo, lhs, true_block, rhs_block) }
+
+    { lower.b_set_block(lo, true_block) }
+    let one = lower.b_int_const(lo, lo.bool_ty, 1)
+    { let _ = lower.b_br(lo, merge) }
+
+    { lower.b_set_block(lo, rhs_block) }
+    let rhs = lower_expr(lo, node.child1)
+    let has_rhs = lo.block_terminated == 0
+    let rhs_pred = lo.current_block
+    if has_rhs { let _ = lower.b_br(lo, merge) }
+
+    { lower.b_set_block(lo, merge) }
+    mut incoming = list.new[u32]()
+    { let _ = list.append(&mut incoming, one) }
+    { let _ = list.append(&mut incoming, true_block) }
+    if has_rhs {
+        { let _ = list.append(&mut incoming, rhs) }
+        { let _ = list.append(&mut incoming, rhs_pred) }
+    }
+    return lower.b_phi(lo, lo.bool_ty, incoming.data, incoming.len)
+}
+
+// The assignment target's storage address: bindings, fields, elements, and
+// dereferences all live in the aggregate lowering.
+fn lower_lvalue(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    mut addr: u32 = 0
+    let found = { lower_aggregates.lower_lvalue(lo, lower_expr, idx, &mut addr) }
+    if !found { return lower.no_value() }
+    return addr
+}
+
+// Whether the target stores a sub-slot scalar (a byte element or a byte
+// pointee): its stores and read-modify-writes use the value's own width.
+fn is_packed_lvalue(lo: &mut lower.Lowerer, idx: u32, ty: u32) -> bool {
+    if lower.aggregate_byte_size(lo, ty) >= 8 { return false }
+    let node = lower.constant_syntax_node(lo, idx)
+    return node.kind == (ast.index_access_kind() as u8) || node.kind == (ast.deref_kind() as u8)
+}
+
+fn lower_assign(lo: &mut lower.Lowerer, node: ast.Node) -> u32 {
+    let addr = lower_lvalue(lo, node.child0)
+    let rhs = lower_expr(lo, node.child1)
+    if lo.failed != 0 { return rhs }
+
+    let left_ty = lower.stored_type(lo, node.child0)
+    if node.op == 18 {
+        // Plain assignment: aggregates copy; scalars store one slot, at the
+        // value's own width when the slot is packed.
+        if lower.is_aggregate_value(lo, left_ty) {
+            { lower.copy_aggregate(lo, addr, rhs, left_ty) }
+        } else {
+            let store_ty = if is_packed_lvalue(lo, node.child0, left_ty) { lower.ir_type_for(lo, left_ty) } else { lo.i64_ty }
+            { let _ = lower.b_store(lo, store_ty, addr, rhs) }
+        }
+        return rhs
+    }
+
+    let access_ty = if is_packed_lvalue(lo, node.child0, left_ty) { lower.ir_type_for(lo, left_ty) } else { lo.i64_ty }
+    let cur = lower.b_load(lo, access_ty, addr)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, left_ty, &mut sem) }
+    let ir_ty = lower.ir_type_for_sem(lo, &sem)
+    let is_float = sem.kind == (types.float_kind() as u8)
+    let opcode: u8 = match node.op {
+        19 => if is_float { emit_ir.fadd_opcode() } else { emit_ir.add_opcode() },
+        20 => if is_float { emit_ir.fsub_opcode() } else { emit_ir.sub_opcode() },
+        21 => if is_float { emit_ir.fmul_opcode() } else { emit_ir.mul_opcode() },
+        _ => if is_float { emit_ir.fdiv_opcode() } else if sem.signed != 0 { emit_ir.sdiv_opcode() } else { emit_ir.udiv_opcode() },
+    }
+    let result = lower.b_binop(lo, opcode, ir_ty, cur, rhs)
+    { let _ = lower.b_store(lo, access_ty, addr, result) }
+    return result
+}
+
+fn lower_binary(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    if node.op >= 18 && node.op <= 22 {
+        return lower_assign(lo, node)
+    }
+    if node.op == 16 {
+        return lower_logical_and(lo, node)
+    }
+    if node.op == 17 {
+        return lower_logical_or(lo, node)
+    }
+
+    let lhs = lower_expr(lo, node.child0)
+    let rhs = lower_expr(lo, node.child1)
+    let left_ty = lower.expr_type(lo, node.child0)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, left_ty, &mut sem) }
+    let is_float = sem.kind == (types.float_kind() as u8)
+    let ir_ty = lower.ir_type_for(lo, left_ty)
+
+    if sem.kind == (types.pointer_kind() as u8) && (node.op == 0 || node.op == 1) {
+        // Pointer offsets are measured in elements, while `ptr_add` consumes
+        // a byte offset: scale by the same storage stride as checked
+        // indexing.
+        return lower_pointer_arithmetic(lo, node.op, sem.elem, lhs, rhs)
+    }
+    if escape_check.is_string_type(&lower.checker_of(lo).*, types.type_index(left_ty)) {
+        return lower_string_binary(lo, node.op, lhs, rhs)
+    }
+
+    let opcode: u8 = match node.op {
+        0 => if is_float { emit_ir.fadd_opcode() } else { emit_ir.add_opcode() },
+        1 => if is_float { emit_ir.fsub_opcode() } else { emit_ir.sub_opcode() },
+        2 => if is_float { emit_ir.fmul_opcode() } else { emit_ir.mul_opcode() },
+        3 => if is_float { emit_ir.fdiv_opcode() } else if sem.signed != 0 { emit_ir.sdiv_opcode() } else { emit_ir.udiv_opcode() },
+        4 => if is_float { 0 as u8 } else if sem.signed != 0 { emit_ir.srem_opcode() } else { emit_ir.urem_opcode() },
+        5 => emit_ir.and_opcode(),
+        6 => emit_ir.or_opcode(),
+        7 => emit_ir.xor_opcode(),
+        8 => emit_ir.shl_opcode(),
+        9 => emit_ir.shr_opcode(),
+        10 => emit_ir.icmp_eq_opcode(),
+        11 => emit_ir.icmp_ne_opcode(),
+        12 => emit_ir.icmp_slt_opcode(),
+        13 => emit_ir.icmp_sgt_opcode(),
+        14 => emit_ir.icmp_sle_opcode(),
+        15 => emit_ir.icmp_sge_opcode(),
+        _ => 255 as u8,
+    }
+    if opcode == 255 {
+        { lower.codegen_error(lo, "range expression outside of a for loop") }
+        return lower.no_value()
+    }
+    if node.op == 4 && is_float {
+        { lower.codegen_error(lo, "modulo on float operands") }
+        return lower.no_value()
+    }
+    if node.op >= 10 && node.op <= 15 {
+        return lower_compare(lo, &sem, ir_ty, node.op, lhs, rhs)
+    }
+    return lower.b_binop(lo, opcode, ir_ty, lhs, rhs)
+}
+
+// ---------------------------------------------------------------------------
+// Blocks, bindings, and defers
+// ---------------------------------------------------------------------------
+
+// Emit pending defers from index `marker` onward, last first.
+fn flush_defers_from(lo: &mut lower.Lowerer, marker: usize) {
+    mut defers = list.List[u32]{ .data = lo.pending_defers_data, .len = lo.pending_defers_len, .capacity = lo.pending_defers_capacity }
+    while defers.len > marker {
+        let expr = list.read_at[u32](defers.data, defers.len - 1 as usize)
+        defers.len -= 1 as usize
+        lo.pending_defers_len = defers.len
+        { let _ = lower_expr(lo, expr) }
+        defers = list.List[u32]{ .data = lo.pending_defers_data, .len = lo.pending_defers_len, .capacity = lo.pending_defers_capacity }
+    }
+}
+
+// Emit pending defers from index `marker` onward, last first, without
+// consuming them: an early exit runs the defers it unwinds but the enclosing
+// block keeps them for its own exit.
+fn emit_defers_from(lo: &mut lower.Lowerer, marker: usize) {
+    mut defers = list.List[u32]{ .data = lo.pending_defers_data, .len = lo.pending_defers_len, .capacity = lo.pending_defers_capacity }
+    mut i = defers.len
+    while i > marker {
+        i -= 1 as usize
+        let expr = list.read_at[u32](defers.data, i)
+        { let _ = lower_expr(lo, expr) }
+        defers = list.List[u32]{ .data = lo.pending_defers_data, .len = lo.pending_defers_len, .capacity = lo.pending_defers_capacity }
+    }
+}
+
+// Reset every region unwound by an early exit, innermost first.
+fn emit_region_resets_from(lo: &mut lower.Lowerer, marker: usize) {
+    mut regions = lower.active_regions_list(lo)
+    mut i = regions.len
+    while i > marker {
+        i -= 1 as usize
+        let handle = list.read_at[u32](regions.data, i)
+        mut args = list.new[u32]()
+        { let _ = list.append(&mut args, handle) }
+        { let _ = lower.b_extern_call(lo, "wfr_std_region_reset", lo.void_ty, args.data, args.len) }
+        regions = lower.active_regions_list(lo)
+    }
+}
+
+fn bind_local(lo: &mut lower.Lowerer, name: String, slot: u32, ty: u32) {
+    { lower.bind_binding(lo, 0, name, lower.Binding{ .value = slot, .ty = ty, .address = 0, .mat = 0 }) }
+}
+
+// Bind a local, recording the materialized composition it holds, if any
+// (R31b): a heap Materialized record address, 0 when none.
+fn bind_local_materialized(lo: &mut lower.Lowerer, name: String, slot: u32, ty: u32, mat: usize) {
+    { lower.bind_binding(lo, 0, name, lower.Binding{ .value = slot, .ty = ty, .address = 0, .mat = mat }) }
+}
+
+fn lower_let(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let ty = lower.stored_type(lo, idx)
+    let slot = lower.alloc_var_slot(lo, ty)
+    mut mat: usize = 0
+    if node.child1 != 0 {
+        { lower.clear_pending_materialized(lo) }
+        let val = lower_expr(lo, node.child1)
+        if lo.failed != 0 { return lower.no_value() }
+        { lower.take_pending_materialized(lo, &mut mat) }
+        // Aggregate initializers produce the address of temporary storage;
+        // the binding receives an independent by-value copy (R8c).
+        if lower.is_aggregate_value(lo, ty) {
+            { lower.copy_aggregate(lo, slot, val, ty) }
+        } else {
+            { let _ = lower.b_store(lo, lo.i64_ty, slot, val) }
+        }
+    } else {
+        let zero = lower.b_int_const(lo, lo.i64_ty, 0)
+        { let _ = lower.b_store(lo, lo.i64_ty, slot, zero) }
+    }
+    let name = lower.name_of(lo, ast.ref0_of(&node))
+    { bind_local_materialized(lo, name, slot, ty, mat) }
+    return lower.no_value()
+}
+
+fn lower_block_stmts(lo: &mut lower.Lowerer, stmts: list.List[ast.NodeIdx]) {
+    let defer_marker = lo.pending_defers_len
+    let local_marker = lo.shadows_len
+
+    mut index: usize = 0
+    while index < stmts.len {
+        let stmt = list.read_at[ast.NodeIdx](stmts.data, index)
+        { lower_stmt(lo, stmt.value) }
+        if lo.block_terminated != 0 { break }
+        index += 1 as usize
+    }
+
+    if lo.block_terminated == 0 {
+        { flush_defers_from(lo, defer_marker) }
+    }
+    { lower.pop_local_scope(lo, local_marker) }
+}
+
+// A block in expression position: the last expression statement is the
+// block's value.
+fn lower_block_value(lo: &mut lower.Lowerer, block_node: ast.Node) -> u32 {
+    let stmts = ast.list0_of(&block_node)
+    let defer_marker = lo.pending_defers_len
+    let local_marker = lo.shadows_len
+    mut last_val = lower.no_value()
+    mut has_value = false
+
+    mut index: usize = 0
+    while index < stmts.len {
+        if lo.block_terminated != 0 { break }
+        let stmt_id = list.read_at[ast.NodeIdx](stmts.data, index)
+        let stmt = lower.node_at(lo, stmt_id.value)
+        if index + 1 as usize == stmts.len && stmt.kind == (ast.expr_stmt_kind() as u8) {
+            last_val = lower_expr(lo, stmt.child0)
+            has_value = true
+        } else {
+            { lower_stmt(lo, stmt_id.value) }
+        }
+        index += 1 as usize
+    }
+
+    if lo.block_terminated == 0 {
+        { flush_defers_from(lo, defer_marker) }
+    }
+    { lower.pop_local_scope(lo, local_marker) }
+
+    if has_value { return last_val }
+    // A statement-only block that returned has no value and must not grow a
+    // dummy instruction after its terminator; callers observe
+    // block_terminated and do not consume this sentinel.
+    if lo.block_terminated != 0 { return lower.no_value() }
+    return lower.b_int_const(lo, lo.i64_ty, 0)
+}
+
+// ---------------------------------------------------------------------------
+// Returns
+// ---------------------------------------------------------------------------
+
+// Return a non-void value through the current function's ABI.
+fn return_value(lo: &mut lower.Lowerer, value: u32, ret_ty: u32) {
+    // Copy a large result into caller-owned storage before returning.
+    if lo.sret_slot != 0 {
+        { lower.copy_aggregate(lo, lo.sret_slot, value, ret_ty) }
+    }
+    { emit_region_resets_from(lo, 0) }
+    { let _ = lower.b_ret(lo, if lo.sret_slot != 0 { lo.sret_slot } else { value }) }
+}
+
+fn lower_return(lo: &mut lower.Lowerer, idx: u32) {
+    // Deferred expressions run before the function leaves, innermost first.
+    { flush_defers_from(lo, 0) }
+    let node = lower.node_at(lo, idx)
+    if (node.flags & 1) != 0 {
+        let val = lower_expr(lo, node.child0)
+        let ret_ty = if lo.sret_ty != 0 { lo.sret_ty } else { lower.expr_type(lo, node.child0) }
+        { return_value(lo, val, ret_ty) }
+    } else {
+        { emit_region_resets_from(lo, 0) }
+        { let _ = lower.b_ret_void(lo) }
+    }
+    lo.block_terminated = 1
+}
+
+// Emit the fallthrough return for a body that did not terminate: a void
+// function returns nothing, a large aggregate zeroes its caller-provided
+// slot, and anything else returns a zero value.
+fn default_ret(lo: &mut lower.Lowerer, ret_ty: u32) {
+    if lo.block_terminated != 0 { return }
+    if lo.sret_slot != 0 {
+        // Large aggregate return: zero the caller's slot and return its
+        // pointer (R55).
+        { lower.zero_aggregate(lo, lo.sret_slot, ret_ty) }
+        { let _ = lower.b_ret(lo, lo.sret_slot) }
+    } else {
+        mut sem = types.new_sem_type(types.void_kind())
+        { lower.read_sem(lo, ret_ty, &mut sem) }
+        if sem.kind == (types.void_kind() as u8) {
+            { let _ = lower.b_ret_void(lo) }
+        } else if lower.is_aggregate_value(lo, ret_ty) {
+            let zero = lower.alloc_var_slot(lo, ret_ty)
+            { lower.zero_aggregate(lo, zero, ret_ty) }
+            { let _ = lower.b_ret(lo, zero) }
+        } else {
+            let zero = lower.b_int_const(lo, lo.i64_ty, 0)
+            { let _ = lower.b_ret(lo, zero) }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Loop control
+// ---------------------------------------------------------------------------
+
+fn lower_loop_control(lo: &mut lower.Lowerer, idx: u32, control: lower.LoopControl) {
+    let node = lower.node_at(lo, idx)
+    let has_label = (node.flags & 2) != 0
+    let targets = lower.loop_targets_list(lo)
+
+    if has_label {
+        let label = lower.name_of(lo, ast.ref1_of(&node))
+        mut index = targets.len
+        let keyword = if (control as u8) == (lower.break_loop() as u8) { "break" } else { "continue" }
+        while index > 0 {
+            index -= 1 as usize
+            let candidate = list.read_at[lower.LoopTarget](targets.data, index)
+            let candidate_label = mem.raw_slice[u8](candidate.label_data, candidate.label_len)
+            if string_eq(candidate_label, label) {
+                { emit_defers_from(lo, candidate.defer_marker) }
+                { emit_region_resets_from(lo, candidate.region_marker) }
+                let destination = if (control as u8) == (lower.break_loop() as u8) { candidate.break_block } else { candidate.continue_block }
+                { let _ = lower.b_br(lo, destination) }
+                lo.block_terminated = 1
+                return
+            }
+        }
+        { lower.codegen_error(lo, "'" + keyword + "' label '" + label + "' does not refer to an enclosing loop") }
+        return
+    }
+
+    if targets.len == 0 {
+        let keyword = if (control as u8) == (lower.break_loop() as u8) { "break" } else { "continue" }
+        { lower.codegen_error(lo, "'" + keyword + "' used outside a loop") }
+        return
+    }
+    let target = list.read_at[lower.LoopTarget](targets.data, targets.len - 1 as usize)
+    { emit_defers_from(lo, target.defer_marker) }
+    { emit_region_resets_from(lo, target.region_marker) }
+    let destination = if (control as u8) == (lower.break_loop() as u8) { target.break_block } else { target.continue_block }
+    { let _ = lower.b_br(lo, destination) }
+    lo.block_terminated = 1
+}
+
+// ---------------------------------------------------------------------------
+// If
+// ---------------------------------------------------------------------------
+
+fn lower_if(lo: &mut lower.Lowerer, idx: u32) {
+    let node = lower.node_at(lo, idx)
+    let cond = lower_expr(lo, node.child0)
+
+    let then_b = lower.b_append_block(lo)
+    let else_b = lower.b_append_block(lo)
+    let merge = lower.b_append_block(lo)
+    { let _ = lower.b_cond_br(lo, cond, then_b, else_b) }
+
+    { lower.b_set_block(lo, then_b) }
+    { lower_stmt(lo, node.child1) }
+    if lo.block_terminated == 0 { let _ = lower.b_br(lo, merge) }
+
+    { lower.b_set_block(lo, else_b) }
+    if node.child2 != 0 {
+        { lower_stmt(lo, node.child2) }
+    }
+    if lo.block_terminated == 0 { let _ = lower.b_br(lo, merge) }
+
+    { lower.b_set_block(lo, merge) }
+}
+
+// Evaluate a branch body in expression position: blocks yield their last
+// expression, other nodes lower as expressions.
+fn lower_branch_value(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    if node.kind == (ast.block_kind() as u8) {
+        return lower_block_value(lo, node)
+    }
+    return lower_expr(lo, idx)
+}
+
+// Lower an `if` in expression position: branches contribute values to a phi
+// at the merge block; terminated branches contribute no incoming edge.
+fn lower_if_expr(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let expr_ty = lower.expr_type(lo, idx)
+    let result_ty = lower.ir_type_for(lo, expr_ty)
+    if result_ty == lo.void_ty {
+        { lower_if(lo, idx) }
+        return lower.b_int_const(lo, lo.i64_ty, 0)
+    }
+
+    let cond = lower_expr(lo, node.child0)
+    let then_b = lower.b_append_block(lo)
+    let else_b = lower.b_append_block(lo)
+    let merge = lower.b_append_block(lo)
+    { let _ = lower.b_cond_br(lo, cond, then_b, else_b) }
+
+    { lower.b_set_block(lo, then_b) }
+    let then_val = lower_branch_value(lo, node.child1)
+    let then_has = lo.block_terminated == 0
+    let then_pred = lo.current_block
+    if then_has { let _ = lower.b_br(lo, merge) }
+
+    { lower.b_set_block(lo, else_b) }
+    let else_val = if node.child2 != 0 {
+        lower_branch_value(lo, node.child2)
+    } else {
+        lower.b_int_const(lo, lo.i64_ty, 0)
+    }
+    let else_has = lo.block_terminated == 0
+    let else_pred = lo.current_block
+    if else_has { let _ = lower.b_br(lo, merge) }
+
+    { lower.b_set_block(lo, merge) }
+    mut incoming = list.new[u32]()
+    if then_has {
+        { let _ = list.append(&mut incoming, then_val) }
+        { let _ = list.append(&mut incoming, then_pred) }
+    }
+    if else_has {
+        { let _ = list.append(&mut incoming, else_val) }
+        { let _ = list.append(&mut incoming, else_pred) }
+    }
+    if incoming.len == 0 {
+        return lower.b_int_const(lo, lo.i64_ty, 0)
+    }
+    let match_expr_ty = lower.expr_type(lo, idx)
+    let phi_ty = lower.ir_type_for(lo, match_expr_ty)
+    return lower.b_phi(lo, phi_ty, incoming.data, incoming.len)
+}
+
+// ---------------------------------------------------------------------------
+// While and for
+// ---------------------------------------------------------------------------
+
+fn lower_while(lo: &mut lower.Lowerer, idx: u32) {
+    let node = lower.node_at(lo, idx)
+    let header = lower.b_append_block(lo)
+    let body = lower.b_append_block(lo)
+    let end = lower.b_append_block(lo)
+    { let _ = lower.b_br(lo, header) }
+
+    { lower.b_set_block(lo, header) }
+    let cond = lower_expr(lo, node.child0)
+    { let _ = lower.b_cond_br(lo, cond, body, end) }
+
+    { lower.b_set_block(lo, body) }
+    let defer_marker = lo.pending_defers_len
+    let label = if (node.flags & 1) != 0 { lower.name_of(lo, ast.ref0_of(&node)) } else { "" }
+    let label_descriptor = unsafe { (&label) as usize }
+    let label_data = unsafe { (label_descriptor as &u64).* } as usize
+    mut targets = lower.loop_targets_list(lo)
+    let regions_now = lower.active_regions_list(lo).len
+    { let _ = list.append(&mut targets, lower.LoopTarget{
+        .label_data = label_data,
+        .label_len = label.len as usize,
+        .break_block = end,
+        .continue_block = header,
+        .defer_marker = defer_marker,
+        .region_marker = regions_now,
+    }) }
+    { lower.store_loop_targets(lo, targets) }
+    { lower_stmt(lo, node.child1) }
+    mut popped = lower.loop_targets_list(lo)
+    popped.len -= 1 as usize
+    { lower.store_loop_targets(lo, popped) }
+    if lo.pending_defers_len > defer_marker { lo.pending_defers_len = defer_marker }
+    if lo.block_terminated == 0 { let _ = lower.b_br(lo, header) }
+
+    { lower.b_set_block(lo, end) }
+}
+
+fn lower_for_range(lo: &mut lower.Lowerer, idx: u32) {
+    let node = lower.node_at(lo, idx)
+
+    // Loop variable lives in a mutable slot; the bound is evaluated once.
+    let slot = lower.b_alloca_bytes(lo, lo.ptr_ty, 8)
+    let start = lower_expr(lo, node.child0)
+    { let _ = lower.b_store(lo, lo.i64_ty, slot, start) }
+    let end = lower_expr(lo, node.child1)
+
+    let header = lower.b_append_block(lo)
+    let body = lower.b_append_block(lo)
+    let incr = lower.b_append_block(lo)
+    let exit = lower.b_append_block(lo)
+    { let _ = lower.b_br(lo, header) }
+
+    { lower.b_set_block(lo, header) }
+    let cur = lower.b_load(lo, lo.i64_ty, slot)
+    let cond = lower.b_icmp(lo, emit_ir.icmp_slt_opcode(), lo.bool_ty, cur, end)
+    { let _ = lower.b_cond_br(lo, cond, body, exit) }
+
+    { lower.b_set_block(lo, body) }
+    let var_name = lower.name_of(lo, ast.ref1_of(&node))
+    let label = if (node.flags & 1) != 0 { lower.name_of(lo, ast.ref0_of(&node)) } else { "" }
+    let label_descriptor = unsafe { (&label) as usize }
+    let label_data = unsafe { (label_descriptor as &u64).* } as usize
+    let var_ty = lower.stored_type(lo, node.child0)
+    { bind_local(lo, var_name, slot, var_ty) }
+    let defer_marker = lo.pending_defers_len
+    mut targets = lower.loop_targets_list(lo)
+    let regions_now = lower.active_regions_list(lo).len
+    { let _ = list.append(&mut targets, lower.LoopTarget{
+        .label_data = label_data,
+        .label_len = label.len as usize,
+        .break_block = exit,
+        .continue_block = incr,
+        .defer_marker = defer_marker,
+        .region_marker = regions_now,
+    }) }
+    { lower.store_loop_targets(lo, targets) }
+    { lower_stmt(lo, node.child2) }
+    mut popped = lower.loop_targets_list(lo)
+    popped.len -= 1 as usize
+    { lower.store_loop_targets(lo, popped) }
+    if lo.pending_defers_len > defer_marker { lo.pending_defers_len = defer_marker }
+    if lo.block_terminated == 0 { let _ = lower.b_br(lo, incr) }
+
+    { lower.b_set_block(lo, incr) }
+    let current = lower.b_load(lo, lo.i64_ty, slot)
+    let one = lower.b_int_const(lo, lo.i64_ty, 1)
+    let next = lower.b_binop(lo, emit_ir.add_opcode(), lo.i64_ty, current, one)
+    { let _ = lower.b_store(lo, lo.i64_ty, slot, next) }
+    { let _ = lower.b_br(lo, header) }
+
+    { lower.b_set_block(lo, exit) }
+    mut marker = lo.shadows_len
+    if lower.has_local(lo, var_name) { marker -= 1 as usize }
+    { lower.pop_local_scope(lo, marker) }
+}
+
+// `for x in iterable` walks strings by byte and arrays/slices by their
+// element stride. The loop bound and data pointer are evaluated once.
+fn lower_for_each(lo: &mut lower.Lowerer, idx: u32) {
+    let node = lower.node_at(lo, idx)
+    let iterable = lower_expr(lo, node.child0)
+    let iterable_ty = lower.expr_type(lo, node.child0)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, iterable_ty, &mut sem) }
+    if sem.kind == (types.pointer_kind() as u8) {
+        { lower.read_sem(lo, sem.elem, &mut sem) }
+    }
+
+    if sem.kind == (types.array_kind() as u8) {
+        let len = lower.b_int_const(lo, lo.i64_ty, sem.size as i64)
+        { lower_for_each_sequence(lo, node, iterable, len, sem.elem) }
+        return
+    }
+    if sem.kind == (types.slice_kind() as u8) {
+        let data = lower.load_slice_data(lo, iterable)
+        let len = lower.load_slice_len(lo, iterable)
+        { lower_for_each_sequence(lo, node, data, len, sem.elem) }
+        return
+    }
+    { lower.codegen_error(lo, "'for ... in' requires a String, array or slice") }
+}
+
+fn lower_for_each_sequence(lo: &mut lower.Lowerer, fe: ast.Node, data: u32, len: u32, elem_ty: u32) {
+    let elem_size = lower.aggregate_byte_size(lo, elem_ty)
+    let var_slot = lower.alloc_var_slot(lo, elem_ty)
+    let i_slot = lower.b_alloca_bytes(lo, lo.ptr_ty, 8)
+    let zero = lower.b_int_const(lo, lo.i64_ty, 0)
+    { let _ = lower.b_store(lo, lo.i64_ty, i_slot, zero) }
+
+    let header = lower.b_append_block(lo)
+    let body = lower.b_append_block(lo)
+    let incr = lower.b_append_block(lo)
+    let exit = lower.b_append_block(lo)
+    { let _ = lower.b_br(lo, header) }
+
+    { lower.b_set_block(lo, header) }
+    let i = lower.b_load(lo, lo.i64_ty, i_slot)
+    let cond = lower.b_icmp(lo, emit_ir.icmp_ult_opcode(), lo.bool_ty, i, len)
+    { let _ = lower.b_cond_br(lo, cond, body, exit) }
+
+    { lower.b_set_block(lo, body) }
+    let cur_i = lower.b_load(lo, lo.i64_ty, i_slot)
+    let stride = lower.b_int_const(lo, lo.i64_ty, elem_size as i64)
+    let offset = lower.b_binop(lo, emit_ir.mul_opcode(), lo.i64_ty, cur_i, stride)
+    let elem_ptr = lower.b_ptr_add(lo, lo.ptr_ty, data, offset)
+    if lower.is_aggregate_value(lo, elem_ty) {
+        { lower.copy_aggregate(lo, var_slot, elem_ptr, elem_ty) }
+    } else {
+        let load_ty = lower.ir_type_for(lo, elem_ty)
+        let elem = lower.b_load(lo, load_ty, elem_ptr)
+        { let _ = lower.b_store(lo, lo.i64_ty, var_slot, elem) }
+    }
+    let var_name = lower.name_of(lo, ast.ref1_of(&fe))
+    let label = if (fe.flags & 1) != 0 { lower.name_of(lo, ast.ref0_of(&fe)) } else { "" }
+    let label_descriptor = unsafe { (&label) as usize }
+    let label_data = unsafe { (label_descriptor as &u64).* } as usize
+    { bind_local(lo, var_name, var_slot, elem_ty) }
+    let defer_marker = lo.pending_defers_len
+    mut targets = lower.loop_targets_list(lo)
+    let regions_now = lower.active_regions_list(lo).len
+    { let _ = list.append(&mut targets, lower.LoopTarget{
+        .label_data = label_data,
+        .label_len = label.len as usize,
+        .break_block = exit,
+        .continue_block = incr,
+        .defer_marker = defer_marker,
+        .region_marker = regions_now,
+    }) }
+    { lower.store_loop_targets(lo, targets) }
+    { lower_stmt(lo, fe.child1) }
+    mut popped = lower.loop_targets_list(lo)
+    popped.len -= 1 as usize
+    { lower.store_loop_targets(lo, popped) }
+    if lo.pending_defers_len > defer_marker { lo.pending_defers_len = defer_marker }
+    if lo.block_terminated == 0 { let _ = lower.b_br(lo, incr) }
+
+    { lower.b_set_block(lo, incr) }
+    let current = lower.b_load(lo, lo.i64_ty, i_slot)
+    let one = lower.b_int_const(lo, lo.i64_ty, 1)
+    let next = lower.b_binop(lo, emit_ir.add_opcode(), lo.i64_ty, current, one)
+    { let _ = lower.b_store(lo, lo.i64_ty, i_slot, next) }
+    { let _ = lower.b_br(lo, header) }
+
+    { lower.b_set_block(lo, exit) }
+    mut marker = lo.shadows_len
+    if lower.has_local(lo, var_name) { marker -= 1 as usize }
+    { lower.pop_local_scope(lo, marker) }
+}
+
+// ---------------------------------------------------------------------------
+// Match
+// ---------------------------------------------------------------------------
+
+// Terminate a match's no-arm path through the runtime panic contract. The
+// trap is only a backend safeguard for the extern declaration's void type:
+// `wfr_std_panic` writes the message and exits before it can execute. The
+// location is the `match` keyword's, like every other seed diagnostic.
+fn emit_match_panic(lo: &mut lower.Lowerer, idx: u32) {
+    let node = lower.node_at(lo, idx)
+    let keyword = ast.ref0_of(&node)
+    let graph = lower.graph_of(lo)
+    let modules = module_graph.modules_of(graph)
+    let module = list.read_at[module_graph.Module](modules.data, lo.module_id as usize)
+    let source = mem.raw_slice[u8](module.source_data, module.source_len)
+    let text = ast.source_slice(keyword, source)
+    let start = keyword.start as usize
+    mut line: u32 = 1
+    mut col: u32 = 1
+    mut pos: usize = 0
+    { let _ = text.len }
+    while pos < start {
+        let ch = source[pos]
+        if ch == 10 {
+            line += 1
+            col = 1
+        } else {
+            col += 1
+        }
+        pos += 1 as usize
+    }
+    let path = module_graph.string_of_sid(graph, lo.module_path_sid)
+    mut sb = string_builder.new()
+    { let _ = string_builder.append(&mut sb, "non-exhaustive match at ") }
+    { let _ = string_builder.append(&mut sb, path) }
+    { let _ = string_builder.append(&mut sb, ":") }
+    { let _ = string_builder.append_i64(&mut sb, line as i64) }
+    { let _ = string_builder.append(&mut sb, ":") }
+    { let _ = string_builder.append_i64(&mut sb, col as i64) }
+    let message = string_builder.to_string(&sb)
+    let msg = lower.build_string_literal(lo, message)
+    mut args = list.new[u32]()
+    { let _ = list.append(&mut args, msg) }
+    { let _ = lower.b_extern_call(lo, "wfr_std_panic", lo.void_ty, args.data, args.len) }
+    { let _ = lower.b_trap(lo) }
+    lo.block_terminated = 1
+}
+
+// Whether a type is an enum, generic or not. An applied enum has the layout
+// of the declaration it was instantiated from (R2a), so both lower the same
+// way.
+fn is_enum_type(lo: &mut lower.Lowerer, ty: u32) -> bool {
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ty, &mut sem) }
+    return sem.kind == (types.enum_kind() as u8) || sem.kind == (types.applied_enum_kind() as u8)
+}
+
+fn lower_match(lo: &mut lower.Lowerer, idx: u32) {
+    let node = lower.node_at(lo, idx)
+    let scrutinee = lower_expr(lo, node.child0)
+    let scrutinee_ty = lower.expr_type(lo, node.child0)
+    if is_enum_type(lo, scrutinee_ty) {
+        { let _ = lower_match_enum(lo, idx, scrutinee, false) }
+    } else {
+        { let _ = lower_match_int(lo, idx, scrutinee, false) }
+    }
+}
+
+// Lower a match in expression position (value-producing arms).
+fn lower_match_expr(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let expr_ty = lower.expr_type(lo, idx)
+    let result_ty = lower.ir_type_for(lo, expr_ty)
+    if result_ty == lo.void_ty {
+        { lower_match(lo, idx) }
+        return lower.b_int_const(lo, lo.i64_ty, 0)
+    }
+    let node = lower.node_at(lo, idx)
+    let scrutinee = lower_expr(lo, node.child0)
+    let scrutinee_ty = lower.expr_type(lo, node.child0)
+    if is_enum_type(lo, scrutinee_ty) {
+        return lower_match_enum(lo, idx, scrutinee, true)
+    }
+    return lower_match_int(lo, idx, scrutinee, true)
+}
+
+// Source arms sorted into contiguous value order when a table is both
+// profitable and semantics-preserving. Guards and wildcards retain the
+// ordinary compare ladder. An empty result means "not dense".
+fn dense_int_match_arms(lo: &mut lower.Lowerer, arms: list.List[ast.NodeIdx]) -> list.List[DenseIntArm] {
+    mut dense = list.new[DenseIntArm]()
+    if arms.len < table_switch_min_arms { return dense }
+    mut index: usize = 0
+    while index < arms.len {
+        let arm_id = list.read_at[ast.NodeIdx](arms.data, index)
+        let arm = lower.node_at(lo, arm_id.value)
+        if arm.child1 != 0 { return list.new[DenseIntArm]() }
+        mut value: i64 = 0
+        if !match_int_value(lo, arm.child0, &mut value) { return list.new[DenseIntArm]() }
+        { let _ = list.append(&mut dense, DenseIntArm{ .value = value, .arm_idx = arm_id.value }) }
+        index += 1 as usize
+    }
+
+    // Insertion sort by value.
+    mut i: usize = 1
+    while i < dense.len {
+        let key = list.read_at[DenseIntArm](dense.data, i)
+        mut j = i
+        while j > 0 {
+            let prev = list.read_at[DenseIntArm](dense.data, j - 1 as usize)
+            if prev.value <= key.value { break }
+            { list.set(&mut dense, j, prev) }
+            j -= 1 as usize
+        }
+        { list.set(&mut dense, j, key) }
+        i += 1 as usize
+    }
+
+    let first = list.read_at[DenseIntArm](dense.data, 0).value
+    index = 0
+    while index < dense.len {
+        let arm = list.read_at[DenseIntArm](dense.data, index)
+        if arm.value - first != index as i64 { return list.new[DenseIntArm]() }
+        index += 1 as usize
+    }
+    return dense
+}
+
+fn lower_dense_match_int(lo: &mut lower.Lowerer, idx: u32, scrutinee: u32, want_value: bool, dense: list.List[DenseIntArm]) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let arms = ast.list0_of(&node)
+
+    mut body_blocks = list.new[u32]()
+    mut body_vals = list.new[u32]()
+    mut terminated_flags = list.new[u8]()
+    mut index: usize = 0
+    while index < arms.len {
+        { let _ = list.append(&mut body_blocks, 0 as u32) }
+        { let _ = list.append(&mut body_vals, 0 as u32) }
+        { let _ = list.append(&mut terminated_flags, 0 as u8) }
+        index += 1 as usize
+    }
+
+    let panic_block = lower.b_append_block(lo)
+    let dispatch = lower.b_append_block(lo)
+    mut bodies = list.new[u32]()
+    index = 0
+    while index < arms.len {
+        { let _ = list.append(&mut bodies, lower.b_append_block(lo)) }
+        index += 1 as usize
+    }
+    let merge = lower.b_append_block(lo)
+
+    // Keep table dispatch for valid values, but route the source-level
+    // missing-arm case through the ordinary match panic contract rather than
+    // the opcode's own raw-trap safeguard.
+    let first_value = list.read_at[DenseIntArm](dense.data, 0).value
+    let first = lower.b_int_const(lo, lo.i64_ty, first_value)
+    let offset = lower.b_binop(lo, emit_ir.sub_opcode(), lo.i64_ty, scrutinee, first)
+    let len = lower.b_int_const(lo, lo.i64_ty, dense.len as i64)
+    let in_range = lower.b_icmp(lo, emit_ir.icmp_ult_opcode(), lo.bool_ty, offset, len)
+    { let _ = lower.b_cond_br(lo, in_range, dispatch, panic_block) }
+
+    { lower.b_set_block(lo, panic_block) }
+    { emit_match_panic(lo, idx) }
+    { lower.b_set_block(lo, dispatch) }
+    { let _ = lower.b_table_switch(lo, scrutinee, first_value, bodies.data, bodies.len) }
+
+    index = 0
+    while index < dense.len {
+        let dense_arm = list.read_at[DenseIntArm](dense.data, index)
+        let arm = lower.node_at(lo, dense_arm.arm_idx)
+        { lower.b_set_block(lo, list.read_at[u32](bodies.data, index)) }
+        if want_value {
+            let value = lower_expr(lo, arm.child2)
+            { list.set(&mut body_vals, index, value) }
+        } else {
+            { lower_stmt(lo, arm.child2) }
+        }
+        { list.set(&mut terminated_flags, index, lo.block_terminated) }
+        { list.set(&mut body_blocks, index, lo.current_block) }
+        if lo.block_terminated == 0 { let _ = lower.b_br(lo, merge) }
+        index += 1 as usize
+    }
+
+    { lower.b_set_block(lo, merge) }
+    if !want_value { return lower.b_int_const(lo, lo.i64_ty, 0) }
+    mut incoming = list.new[u32]()
+    index = 0
+    while index < dense.len {
+        if list.read_at[u8](terminated_flags.data, index) == 0 {
+            { let _ = list.append(&mut incoming, list.read_at[u32](body_vals.data, index)) }
+            { let _ = list.append(&mut incoming, list.read_at[u32](body_blocks.data, index)) }
+        }
+        index += 1 as usize
+    }
+    if incoming.len == 0 { return lower.b_int_const(lo, lo.i64_ty, 0) }
+    let match_expr_ty = lower.expr_type(lo, idx)
+    let phi_ty = lower.ir_type_for(lo, match_expr_ty)
+    return lower.b_phi(lo, phi_ty, incoming.data, incoming.len)
+}
+
+// Integer-literal match: a dense unguarded run uses a table; other matches
+// use an icmp chain. A `_` pattern matches every value, and a guard decides
+// whether a matched arm runs.
+fn lower_match_int(lo: &mut lower.Lowerer, idx: u32, scrutinee: u32, want_value: bool) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let arms = ast.list0_of(&node)
+
+    let dense = dense_int_match_arms(lo, arms)
+    if dense.len != 0 {
+        return lower_dense_match_int(lo, idx, scrutinee, want_value, dense)
+    }
+
+    mut arm_consts = list.new[u32]()
+    mut wildcards = list.new[u8]()
+    mut index: usize = 0
+    while index < arms.len {
+        let arm_id = list.read_at[ast.NodeIdx](arms.data, index)
+        let arm = lower.node_at(lo, arm_id.value)
+        let pattern = lower.node_at(lo, arm.child0)
+        mut value: i64 = 0
+        if match_int_value(lo, arm.child0, &mut value) {
+            { let _ = list.append(&mut arm_consts, lower.b_int_const(lo, lo.i64_ty, value)) }
+            { let _ = list.append(&mut wildcards, 0 as u8) }
+            index += 1 as usize
+            continue
+        }
+        if pattern.kind == (ast.identifier_kind() as u8) {
+            let name = lower.name_of(lo, ast.ref0_of(&pattern))
+            if string_eq(name, "_") {
+                { let _ = list.append(&mut arm_consts, lower.b_int_const(lo, lo.i64_ty, 0)) }
+                { let _ = list.append(&mut wildcards, 1 as u8) }
+                index += 1 as usize
+                continue
+            }
+        }
+        { lower.codegen_error(lo, "only integer match patterns are supported for non-enum scrutinees") }
+        { let _ = list.append(&mut arm_consts, lower.b_int_const(lo, lo.i64_ty, 0)) }
+        { let _ = list.append(&mut wildcards, 0 as u8) }
+        index += 1 as usize
+    }
+
+    mut checks = list.new[u32]()
+    mut bodies = list.new[u32]()
+    mut body_blocks = list.new[u32]()
+    mut body_vals = list.new[u32]()
+    mut terminated_flags = list.new[u8]()
+    index = 0
+    while index < arms.len {
+        { let _ = list.append(&mut checks, lower.b_append_block(lo)) }
+        { let _ = list.append(&mut bodies, lower.b_append_block(lo)) }
+        { let _ = list.append(&mut body_blocks, 0 as u32) }
+        { let _ = list.append(&mut body_vals, 0 as u32) }
+        { let _ = list.append(&mut terminated_flags, 0 as u8) }
+        index += 1 as usize
+    }
+    let merge = lower.b_append_block(lo)
+    let panic_block = lower.b_append_block(lo)
+    { let _ = lower.b_br(lo, list.read_at[u32](checks.data, 0)) }
+
+    index = 0
+    while index < arms.len {
+        let arm_id = list.read_at[ast.NodeIdx](arms.data, index)
+        let arm = lower.node_at(lo, arm_id.value)
+        { lower.b_set_block(lo, list.read_at[u32](checks.data, index)) }
+        let next_check = if index + 1 as usize < checks.len { list.read_at[u32](checks.data, index + 1 as usize) } else { panic_block }
+        if list.read_at[u8](wildcards.data, index) != 0 {
+            { let _ = lower.b_br(lo, list.read_at[u32](bodies.data, index)) }
+        } else {
+            let match_cond = lower.b_icmp(lo, emit_ir.icmp_eq_opcode(), lo.bool_ty, scrutinee, list.read_at[u32](arm_consts.data, index))
+            { let _ = lower.b_cond_br(lo, match_cond, list.read_at[u32](bodies.data, index), next_check) }
+        }
+
+        { lower.b_set_block(lo, list.read_at[u32](bodies.data, index)) }
+        // A guard runs after the pattern matched; a failed guard falls
+        // through to the next arm.
+        if arm.child1 != 0 {
+            let guard_block = lower.b_append_block(lo)
+            { list.set(&mut body_blocks, index, guard_block) }
+            let guard_val = lower_expr(lo, arm.child1)
+            { let _ = lower.b_cond_br(lo, guard_val, guard_block, next_check) }
+            { lower.b_set_block(lo, guard_block) }
+        } else {
+            { list.set(&mut body_blocks, index, list.read_at[u32](bodies.data, index)) }
+        }
+        if want_value {
+            let value = lower_expr(lo, arm.child2)
+            { list.set(&mut body_vals, index, value) }
+        } else {
+            { lower_stmt(lo, arm.child2) }
+        }
+        { list.set(&mut terminated_flags, index, lo.block_terminated) }
+        // The arm value may be produced after nested control flow; its phi
+        // predecessor is the block that actually branches to the merge.
+        { list.set(&mut body_blocks, index, lo.current_block) }
+        if lo.block_terminated == 0 { let _ = lower.b_br(lo, merge) }
+        index += 1 as usize
+    }
+
+    { lower.b_set_block(lo, panic_block) }
+    { emit_match_panic(lo, idx) }
+    { lower.b_set_block(lo, merge) }
+    if !want_value { return lower.b_int_const(lo, lo.i64_ty, 0) }
+    mut incoming = list.new[u32]()
+    index = 0
+    while index < arms.len {
+        if list.read_at[u8](terminated_flags.data, index) == 0 {
+            { let _ = list.append(&mut incoming, list.read_at[u32](body_vals.data, index)) }
+            { let _ = list.append(&mut incoming, list.read_at[u32](body_blocks.data, index)) }
+        }
+        index += 1 as usize
+    }
+    if incoming.len == 0 { return lower.b_int_const(lo, lo.i64_ty, 0) }
+    let match_expr_ty = lower.expr_type(lo, idx)
+    let phi_ty = lower.ir_type_for(lo, match_expr_ty)
+    return lower.b_phi(lo, phi_ty, incoming.data, incoming.len)
+}
+
+// Whether a match pattern is the `_` wildcard.
+fn is_wildcard_pattern(lo: &mut lower.Lowerer, pattern: ast.Node) -> bool {
+    if pattern.kind != (ast.identifier_kind() as u8) { return false }
+    return string_eq(lower.name_of(lo, ast.ref0_of(&pattern)), "_")
+}
+
+// Resolve a match arm pattern to an enum variant (either a bare variant name
+// or a `Variant(...)` call), reporting an error when neither fits.
+fn match_variant_for(lo: &mut lower.Lowerer, arm_idx: u32, pattern: ast.Node) -> lower.VariantInfo {
+    mut name: String = ""
+    if pattern.kind == (ast.identifier_kind() as u8) {
+        name = lower.name_of(lo, check_context.ref0_value(pattern))
+    } else if pattern.kind == (ast.call_kind() as u8) {
+        if lower.node_at(lo, pattern.child0).kind != (ast.identifier_kind() as u8) {
+            { lower.codegen_error(lo, "unsupported match pattern") }
+            return lower.empty_variant_info()
+        }
+        name = lower.name_of(lo, check_context.ref0_value(lower.node_at(lo, pattern.child0)))
+    } else {
+        { lower.codegen_error(lo, "match arm pattern must be an enum variant") }
+        return lower.empty_variant_info()
+    }
+    mut vi = lower.empty_variant_info()
+    let found_variant = { lower.find_variant(lo, name, &mut vi) }
+    if !found_variant {
+        { lower.codegen_error(lo, "'" + name + "' is not an enum variant") }
+        return lower.empty_variant_info()
+    }
+    return vi
+}
+
+// Enum match: compare the tag byte, then bind the matched variant's payload
+// identifiers for the arm body. A `_` pattern matches every variant, and a
+// guard decides whether a matched arm runs. Returns an expression value when
+// the match is in expression position.
+fn lower_match_enum(lo: &mut lower.Lowerer, idx: u32, scrutinee: u32, want_value: bool) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let arms = ast.list0_of(&node)
+    let tag = lower.b_load(lo, lo.i64_ty, scrutinee)
+
+    mut checks = list.new[u32]()
+    mut bodies = list.new[u32]()
+    mut body_blocks = list.new[u32]()
+    mut body_vals = list.new[u32]()
+    mut terminated_flags = list.new[u8]()
+    mut index: usize = 0
+    while index < arms.len {
+        { let _ = list.append(&mut checks, lower.b_append_block(lo)) }
+        { let _ = list.append(&mut bodies, lower.b_append_block(lo)) }
+        { let _ = list.append(&mut body_blocks, 0 as u32) }
+        { let _ = list.append(&mut body_vals, 0 as u32) }
+        { let _ = list.append(&mut terminated_flags, 0 as u8) }
+        index += 1 as usize
+    }
+    let merge = lower.b_append_block(lo)
+    let panic_block = lower.b_append_block(lo)
+    { let _ = lower.b_br(lo, list.read_at[u32](checks.data, 0)) }
+
+    index = 0
+    while index < arms.len {
+        let arm_id = list.read_at[ast.NodeIdx](arms.data, index)
+        let arm = lower.node_at(lo, arm_id.value)
+        let pattern = lower.node_at(lo, arm.child0)
+        let next_check = if index + 1 as usize < checks.len { list.read_at[u32](checks.data, index + 1 as usize) } else { panic_block }
+        let wildcard = is_wildcard_pattern(lo, pattern)
+        let vi = if wildcard { lower.empty_variant_info() } else { match_variant_for(lo, arm_id.value, pattern) }
+
+        if wildcard {
+            { lower.b_set_block(lo, list.read_at[u32](checks.data, index)) }
+            { let _ = lower.b_br(lo, list.read_at[u32](bodies.data, index)) }
+        } else if vi.variant_node == 0 {
+            { lower.b_set_block(lo, list.read_at[u32](checks.data, index)) }
+            { let _ = lower.b_cond_br(lo, tag, list.read_at[u32](bodies.data, index), next_check) }
+            { lower.b_set_block(lo, list.read_at[u32](bodies.data, index)) }
+            { let _ = lower.b_br(lo, merge) }
+            { list.set(&mut terminated_flags, index, 0 as u8) }
+            { list.set(&mut body_blocks, index, list.read_at[u32](bodies.data, index)) }
+            if want_value {
+                { list.set(&mut body_vals, index, lower.b_int_const(lo, lo.i64_ty, 0)) }
+            }
+            index += 1 as usize
+            continue
+        } else {
+            { lower.b_set_block(lo, list.read_at[u32](checks.data, index)) }
+            let tag_const = lower.b_int_const(lo, lo.i64_ty, vi.index as i64)
+            let match_cond = lower.b_icmp(lo, emit_ir.icmp_eq_opcode(), lo.bool_ty, tag, tag_const)
+            { let _ = lower.b_cond_br(lo, match_cond, list.read_at[u32](bodies.data, index), next_check) }
+        }
+
+        { lower.b_set_block(lo, list.read_at[u32](bodies.data, index)) }
+        let local_marker = lo.shadows_len
+        if pattern.kind == (ast.call_kind() as u8) {
+            let variant_node = lower.node_at(lo, vi.variant_node)
+            let fields = ast.list0_of(&variant_node)
+            let pattern_args = ast.list0_of(&pattern)
+            mut j: usize = 0
+            while j < pattern_args.len {
+                let arg_id = list.read_at[ast.NodeIdx](pattern_args.data, j)
+                let arg = lower.node_at(lo, arg_id.value)
+                if arg.kind == (ast.identifier_kind() as u8) {
+                    let payload_offset = lower.b_int_const(lo, lo.i64_ty, lower.enum_payload_offset(j as u64) as i64)
+                    let payload_addr = lower.b_ptr_add(lo, lo.ptr_ty, scrutinee, payload_offset)
+                    let payload = lower.b_load(lo, lo.i64_ty, payload_addr)
+                    let slot = lower.b_alloca_bytes(lo, lo.ptr_ty, 8)
+                    { let _ = lower.b_store(lo, lo.i64_ty, slot, payload) }
+                    mut payload_ty = lower.void_sem_ty(lo)
+                    let void_ir = lower.ir_type_for(lo, payload_ty)
+                    let ir_buf = string_builder.new()
+                    { let _ = string_builder.append_u64(&mut ir_buf, void_ir as u64) }
+                    let ir_text = string_builder.to_string(&ir_buf)
+                    { print("void ir ty: " + ir_text) }
+                    if j < fields.len {
+                        // The seed types variant field nodes only for
+                        // non-generic enums (its checkEnumDecl), so a
+                        // generic enum's binder stays void and every other
+                        // binder takes the declared field node's type.
+                        let enum_node = lower.node_at(lo, vi.enum_decl)
+                        let generic_params = ast.list0_of(&enum_node)
+                        if generic_params.len == 0 {
+                            let field_id = list.read_at[ast.NodeIdx](fields.data, j)
+                            let field_ty = lower.stored_type(lo, field_id.value)
+                            if field_ty != 0 {
+                                mut field_sem = types.new_sem_type(types.void_kind())
+                                { lower.read_sem(lo, field_ty, &mut field_sem) }
+                                if field_sem.kind != (types.inferred_kind() as u8) {
+                                    payload_ty = field_ty
+                                }
+                            }
+                        }
+                    }
+                    let payload_name = lower.name_of(lo, ast.ref0_of(&arg))
+                    { bind_local(lo, payload_name, slot, payload_ty) }
+                }
+                j += 1 as usize
+            }
+        }
+        // A guard runs after the pattern matched and its payload is bound; a
+        // failed guard falls through to the next arm.
+        if arm.child1 != 0 {
+            let guard_block = lower.b_append_block(lo)
+            { list.set(&mut body_blocks, index, guard_block) }
+            let guard_val = lower_expr(lo, arm.child1)
+            { let _ = lower.b_cond_br(lo, guard_val, guard_block, next_check) }
+            { lower.b_set_block(lo, guard_block) }
+        } else {
+            { list.set(&mut body_blocks, index, list.read_at[u32](bodies.data, index)) }
+        }
+        if want_value {
+            let value = lower_expr(lo, arm.child2)
+            { list.set(&mut body_vals, index, value) }
+        } else {
+            { lower_stmt(lo, arm.child2) }
+        }
+        { list.set(&mut terminated_flags, index, lo.block_terminated) }
+        { list.set(&mut body_blocks, index, lo.current_block) }
+        if lo.block_terminated == 0 { let _ = lower.b_br(lo, merge) }
+        { lower.pop_local_scope(lo, local_marker) }
+        index += 1 as usize
+    }
+
+    { lower.b_set_block(lo, panic_block) }
+    { emit_match_panic(lo, idx) }
+    { lower.b_set_block(lo, merge) }
+    if !want_value { return lower.b_int_const(lo, lo.i64_ty, 0) }
+    mut incoming = list.new[u32]()
+    index = 0
+    while index < arms.len {
+        if list.read_at[u8](terminated_flags.data, index) == 0 {
+            { let _ = list.append(&mut incoming, list.read_at[u32](body_vals.data, index)) }
+            { let _ = list.append(&mut incoming, list.read_at[u32](body_blocks.data, index)) }
+        }
+        index += 1 as usize
+    }
+    if incoming.len == 0 { return lower.b_int_const(lo, lo.i64_ty, 0) }
+    let match_expr_ty = lower.expr_type(lo, idx)
+    let phi_ty = lower.ir_type_for(lo, match_expr_ty)
+    return lower.b_phi(lo, phi_ty, incoming.data, incoming.len)
+}
+
+// ---------------------------------------------------------------------------
+// Dispatchers
+// ---------------------------------------------------------------------------
+
+fn lower_stmt(lo: &mut lower.Lowerer, idx: u32) {
+    if lo.failed != 0 { return }
+    let node = lower.node_at(lo, idx)
+    if node.kind == (ast.block_kind() as u8) {
+        { lower_block_stmts(lo, ast.list0_of(&node)) }
+        return
+    }
+    if node.kind == (ast.let_stmt_kind() as u8) {
+        { let _ = lower_let(lo, idx) }
+        return
+    }
+    if node.kind == (ast.return_stmt_kind() as u8) {
+        { lower_return(lo, idx) }
+        return
+    }
+    if node.kind == (ast.break_stmt_kind() as u8) {
+        { lower_loop_control(lo, idx, lower.break_loop()) }
+        return
+    }
+    if node.kind == (ast.continue_stmt_kind() as u8) {
+        { lower_loop_control(lo, idx, lower.continue_loop()) }
+        return
+    }
+    if node.kind == (ast.unreachable_stmt_kind() as u8) {
+        { let _ = lower.b_trap(lo) }
+        lo.block_terminated = 1
+        return
+    }
+    if node.kind == (ast.expr_stmt_kind() as u8) {
+        let inner = lower.node_at(lo, node.child0)
+        if inner.kind == (ast.comptime_expr_kind() as u8) {
+            { lower_stmt(lo, node.child0) }
+        } else {
+            { let _ = lower_expr(lo, node.child0) }
+        }
+        return
+    }
+    if node.kind == (ast.defer_stmt_kind() as u8) {
+        mut defers = list.List[u32]{ .data = lo.pending_defers_data, .len = lo.pending_defers_len, .capacity = lo.pending_defers_capacity }
+        { let _ = list.append(&mut defers, node.child0) }
+        lo.pending_defers_data = defers.data
+        lo.pending_defers_len = defers.len
+        lo.pending_defers_capacity = defers.capacity
+        return
+    }
+    if node.kind == (ast.if_expr_kind() as u8) {
+        { lower_if(lo, idx) }
+        return
+    }
+    if node.kind == (ast.while_expr_kind() as u8) {
+        { lower_while(lo, idx) }
+        return
+    }
+    if node.kind == (ast.for_range_kind() as u8) {
+        { lower_for_range(lo, idx) }
+        return
+    }
+    if node.kind == (ast.for_each_kind() as u8) {
+        { lower_for_each(lo, idx) }
+        return
+    }
+    if node.kind == (ast.match_expr_kind() as u8) {
+        { lower_match(lo, idx) }
+        return
+    }
+    if node.kind == (ast.fn_decl_kind() as u8) || node.kind == (ast.comptime_block_kind() as u8) {
+        // Comptime blocks execute in the semantic pass and emit no runtime
+        // statements of their own.
+        return
+    }
+    if node.kind == (ast.comptime_expr_kind() as u8) {
+        { lower_comptime_stmt(lo, idx, node) }
+        return
+    }
+    if node.kind == (ast.comptime_call_kind() as u8) {
+        { let _ = lower_comptime_call(lo, idx) }
+        return
+    }
+    { let _ = lower_expr(lo, idx) }
+}
+
+// A `comptime if` in statement position lowers only the taken branch.
+fn lower_comptime_stmt(lo: &mut lower.Lowerer, idx: u32, node: ast.Node) {
+    let inner = lower.node_at(lo, node.child0)
+    if inner.kind == (ast.if_expr_kind() as u8) {
+        let checker = lower.checker_of(lo)
+        mut taken = false
+        let has_branch = { comptime_eval.branch_taken(checker, node.child0, &mut taken) }
+        if has_branch {
+            let branch = if taken { inner.child1 } else { inner.child2 }
+            if branch == 0 { return }
+            let branch_node = lower.node_at(lo, branch)
+            if branch_node.kind == (ast.block_kind() as u8) {
+                { lower_block_stmts(lo, ast.list0_of(&branch_node)) }
+            } else {
+                { let _ = lower_expr(lo, branch) }
+            }
+            return
+        }
+    }
+    // Any other `comptime` expression carries its evaluated value (R23a).
+    { let _ = lower_expr(lo, idx) }
+}
+
+fn lower_expr(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    if lo.failed != 0 { return lower.no_value() }
+    let node = lower.node_at(lo, idx)
+    if node.kind == (ast.int_literal_kind() as u8) { return lower_int_literal(lo, idx) }
+    if node.kind == (ast.float_literal_kind() as u8) { return lower_float_literal(lo, idx) }
+    if node.kind == (ast.bool_literal_kind() as u8) { return lower_bool_literal(lo, idx) }
+    if node.kind == (ast.null_literal_kind() as u8) { return lower.b_int_const(lo, lo.i64_ty, 0) }
+    if node.kind == (ast.char_literal_kind() as u8) { return lower_char_literal(lo, idx) }
+    if node.kind == (ast.string_literal_kind() as u8) { return lower_string_literal(lo, idx) }
+    if node.kind == (ast.fn_ref_kind() as u8) { return lower_calls.lower_fn_ref(lo, idx) }
+    if node.kind == (ast.identifier_kind() as u8) {
+        let name = lower.name_of(lo, ast.ref0_of(&node))
+        mut vi = lower.empty_variant_info()
+        let found_variant = { lower.find_variant(lo, name, &mut vi) }
+        if found_variant {
+            let empty = list.new[u32]()
+            return lower_calls.lower_variant_init_values(lo, vi, empty)
+        }
+        return lower_identifier(lo, idx)
+    }
+    if node.kind == (ast.binary_operation_kind() as u8) { return lower_binary(lo, idx) }
+    if node.kind == (ast.unary_operation_kind() as u8) { return lower_unary(lo, idx) }
+    if node.kind == (ast.deref_kind() as u8) { return lower_deref(lo, idx) }
+    if node.kind == (ast.call_kind() as u8) { return lower_calls.lower_call(lo, lower_expr, idx) }
+    if node.kind == (ast.field_access_kind() as u8) {
+        mut addr: u32 = 0
+        let found = { lower_aggregates.lower_field_addr(lo, lower_expr, idx, &mut addr) }
+        if !found { return lower.no_value() }
+        // Struct fields occupy one slot. Aggregates (including fn values) are
+        // stored as pointers in that slot, so reading the field loads the
+        // pointer rather than returning the address of the slot itself.
+        // Lvalue and address-of paths still use `addr` directly.
+        let field_ty = lower.expr_type(lo, idx)
+        if lower.is_aggregate_value(lo, field_ty) {
+            return lower.b_load(lo, lo.i64_ty, addr)
+        }
+        return lower.b_load(lo, lower.ir_type_for(lo, field_ty), addr)
+    }
+    if node.kind == (ast.index_access_kind() as u8) { return lower_aggregates.lower_index_access(lo, lower_expr, idx) }
+    if node.kind == (ast.array_literal_kind() as u8) { return lower_aggregates.lower_array_literal(lo, lower_expr, idx) }
+    if node.kind == (ast.struct_init_kind() as u8) { return lower_aggregates.lower_struct_init(lo, lower_expr, idx) }
+    if node.kind == (ast.paren_expr_kind() as u8) { return lower_expr(lo, node.child0) }
+    if node.kind == (ast.closure_kind() as u8) { return lower_closures.lower_closure(lo, idx) }
+    if node.kind == (ast.pipeline_kind() as u8) { return lower_calls.lower_pipeline(lo, lower_expr, idx) }
+    if node.kind == (ast.if_expr_kind() as u8) { return lower_if_expr(lo, idx) }
+    if node.kind == (ast.match_expr_kind() as u8) { return lower_match_expr(lo, idx) }
+    if node.kind == (ast.cast_expr_kind() as u8) { return lower_cast(lo, idx) }
+    if node.kind == (ast.try_propagate_kind() as u8) { return lower_propagate(lo, idx, node.child0) }
+    if node.kind == (ast.move_expr_kind() as u8) {
+        // Move checking is entirely semantic; the value and its ABI behavior
+        // are identical to lowering the operand directly.
+        return lower_expr(lo, node.child0)
+    }
+    if node.kind == (ast.comptime_block_kind() as u8) {
+        let checker = lower.checker_of(lo)
+        mut binding = comptime_eval.empty_value_binding()
+        let cached = { comptime_eval.cached(&checker.*, idx, &mut binding) }
+        if !cached {
+            { lower.codegen_error(lo, "comptime value has no lowering yet") }
+            return lower.no_value()
+        }
+        return lower_comptime_value_as(lo, idx, &binding, lower.expr_type(lo, idx))
+    }
+    if node.kind == (ast.comptime_expr_kind() as u8) {
+        let inner = lower.node_at(lo, node.child0)
+        if inner.kind == (ast.if_expr_kind() as u8) {
+            let checker = lower.checker_of(lo)
+            mut taken = false
+            let has_branch = { comptime_eval.branch_taken(checker, node.child0, &mut taken) }
+            if has_branch {
+                let branch = if taken { inner.child1 } else { inner.child2 }
+                if branch == 0 { return lower.b_int_const(lo, lo.i64_ty, 0) }
+                return lower_expr(lo, branch)
+            }
+        }
+        let checker = lower.checker_of(lo)
+        mut binding = comptime_eval.empty_value_binding()
+        let cached = { comptime_eval.cached(&checker.*, idx, &mut binding) }
+        if cached {
+            return lower_comptime_value_as(lo, idx, &binding, lower.expr_type(lo, idx))
+        }
+        return lower_expr(lo, node.child0)
+    }
+    if node.kind == (ast.comptime_call_kind() as u8) { return lower_comptime_call(lo, idx) }
+    if node.kind == (ast.unsafe_block_kind() as u8) {
+        // An `unsafe` block has no runtime representation (R50).
+        return lower_expr(lo, node.child0)
+    }
+    if node.kind == (ast.region_expr_kind() as u8) { return lower_region(lo, node) }
+    if node.kind == (ast.while_expr_kind() as u8) || node.kind == (ast.for_range_kind() as u8) || node.kind == (ast.for_each_kind() as u8) {
+        { lower.codegen_error(lo, "loops in expression position are not supported") }
+        return lower.no_value()
+    }
+    if node.kind == (ast.block_kind() as u8) { return lower_block_value(lo, node) }
+    if node.kind == (ast.array_type_kind() as u8) {
+        { lower.codegen_error(lo, "an array type is not a runtime value") }
+        return lower.no_value()
+    }
+    if node.kind == (ast.generic_app_kind() as u8) {
+        { lower.codegen_error(lo, "a type application is not a value") }
+        return lower.no_value()
+    }
+    if node.kind == (ast.fn_type_kind() as u8) {
+        { lower.codegen_error(lo, "a function type is not a runtime value") }
+        return lower.no_value()
+    }
+    if node.kind == (ast.range_expr_kind() as u8) {
+        { lower.codegen_error(lo, "range expression outside of a for loop") }
+        return lower.no_value()
+    }
+    { lower.codegen_error(lo, "expression has no lowering yet") }
+    return lower.no_value()
+}
+
+// ---------------------------------------------------------------------------
+// Casts, propagation, regions, and comptime values
+// ---------------------------------------------------------------------------
+
+// IR float width behind a semantic float kind: `f16` shares the `f64`
+// representation, so both are 64 bits wide in the IR.
+fn ir_float_bits(kind: u8) -> u16 {
+    if kind == (types.f32_kind() as u8) { return 32 }
+    return 64
+}
+
+// Lower `operand as T` (R52/R52a) to the conversion opcodes. Numeric
+// conversions preserve values, while pointer conversions and equal-width
+// scalar bitcasts preserve their raw slot bits. The source's effective
+// scalar shape is tracked in flat columns: the enum-tag path rewrites it to
+// a signed 64-bit tag without a pool round-trip.
+fn lower_cast(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let target_ty = lower.expr_type(lo, idx)
+    let src_ty = lower.expr_type(lo, node.child0)
+
+    let checker = lower.checker_of(lo)
+    let kind = check_casts.cast_kind(&checker.*, types.type_index(src_ty), types.type_index(target_ty))
+    let kind_id = kind as u8
+    mut value = lower_expr(lo, node.child0)
+    if lo.failed != 0 { return value }
+    mut target_sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, target_ty, &mut target_sem) }
+    let target_ir = lower.ir_type_for_sem(lo, &target_sem)
+
+    mut src_is_int = false
+    mut src_is_float = false
+    mut src_signed: u8 = 0
+    mut src_bits: u16 = 64
+    mut src_float_kind: u8 = 0
+    mut src_ir = lo.i64_ty
+
+    mut src_sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, src_ty, &mut src_sem) }
+    if src_sem.kind == (types.int_kind() as u8) {
+        src_is_int = true
+        src_signed = src_sem.signed
+        src_bits = src_sem.bits
+        src_ir = lower.ir_type_for(lo, src_ty)
+    }
+    if src_sem.kind == (types.float_kind() as u8) {
+        src_is_float = true
+        src_float_kind = src_sem.float_kind
+        src_ir = lower.ir_type_for(lo, src_ty)
+    }
+
+    if kind_id == (check_casts.identity_kind() as u8) { return value }
+    if kind_id == (check_casts.ptr_to_int_kind() as u8) {
+        return lower.b_convert(lo, emit_ir.ptrtoint_opcode(), target_ir, value)
+    }
+    if kind_id == (check_casts.int_to_ptr_kind() as u8) {
+        return lower.b_convert(lo, emit_ir.inttoptr_opcode(), target_ir, value)
+    }
+    if kind_id == (check_casts.bitcast_kind() as u8) {
+        return lower.b_convert(lo, emit_ir.bitcast_opcode(), target_ir, value)
+    }
+    if kind_id == (check_casts.enum_tag_kind() as u8) {
+        // The aggregate's value representation is its block address; the tag
+        // word at offset 0 is the signed 64-bit value being converted.
+        value = lower.b_load(lo, lo.i64_ty, value)
+        src_is_int = true
+        src_is_float = false
+        src_signed = 1
+        src_bits = 64
+        src_ir = lo.i64_ty
+    } else if kind_id == (check_casts.invalid_kind() as u8) {
+        { lower.codegen_error(lo, "invalid cast cannot be lowered") }
+        return value
+    }
+
+    if target_sem.kind == (types.int_kind() as u8) {
+        if src_is_int {
+            if src_bits == target_sem.bits {
+                // Equal widths reinterpret the signedness; the destination's
+                // signedness defines the slot's canonical form, so a
+                // re-signed value is re-extended for it (a register-level
+                // no-op when they match).
+                if src_signed == target_sem.signed { return value }
+                let truncated = lower.b_convert(lo, emit_ir.trunc_opcode(), src_ir, value)
+                if target_sem.signed != 0 {
+                    return lower.b_convert(lo, emit_ir.sext_opcode(), target_ir, truncated)
+                }
+                return lower.b_convert(lo, emit_ir.zext_opcode(), target_ir, truncated)
+            }
+            // Widening reads the source's bits in its own signedness. Scalar
+            // loads use 64-bit storage slots: materialize the declared
+            // source width first so the extension's IR source type matches
+            // the semantic conversion.
+            if target_sem.bits > src_bits {
+                let truncated = lower.b_convert(lo, emit_ir.trunc_opcode(), src_ir, value)
+                if src_signed != 0 {
+                    return lower.b_convert(lo, emit_ir.sext_opcode(), target_ir, truncated)
+                }
+                return lower.b_convert(lo, emit_ir.zext_opcode(), target_ir, truncated)
+            }
+            return lower.b_convert(lo, emit_ir.trunc_opcode(), target_ir, value)
+        }
+        return lower.b_convert(lo, emit_ir.fptosi_opcode(), target_ir, value)
+    }
+    if target_sem.kind == (types.float_kind() as u8) {
+        if src_is_int {
+            return lower.b_convert(lo, emit_ir.sitofp_opcode(), target_ir, value)
+        }
+        if src_is_float {
+            if ir_float_bits(src_float_kind) == ir_float_bits(target_sem.float_kind) { return value }
+            if ir_float_bits(target_sem.float_kind) > ir_float_bits(src_float_kind) {
+                return lower.b_convert(lo, emit_ir.fpext_opcode(), target_ir, value)
+            }
+            return lower.b_convert(lo, emit_ir.fptrunc_opcode(), target_ir, value)
+        }
+    }
+    { lower.codegen_error(lo, "invalid cast cannot be lowered") }
+    return value
+}
+
+// The propagate shape of a two-variant enum: the one-payload success variant
+// and the other (error) variant, declaration order breaking the tie for a
+// Result-shaped enum. There is no hard-coded Result/Option; the shape alone
+// decides.
+fn propagate_shape(lo: &mut lower.Lowerer, enum_decl: u32, out_success: &mut u32, out_success_node: &mut u32, out_error_index: &mut u32, out_error_count: &mut u32) -> bool {
+    let node = lower.node_at(lo, enum_decl)
+    if node.kind != (ast.enum_decl_kind() as u8) { return false }
+    let variants = ast.list1_of(&node)
+    if variants.len != 2 { return false }
+    mut success: usize = 4294967295 as usize
+    mut failure: usize = 4294967295 as usize
+    mut index: usize = 0
+    while index < variants.len {
+        let variant_idx = list.read_at[ast.NodeIdx](variants.data, index)
+        let variant = lower.node_at(lo, variant_idx.value)
+        let fields = ast.list0_of(&variant)
+        if fields.len == 1 && success == 4294967295 as usize {
+            success = index
+        } else if fields.len <= 1 && failure == 4294967295 as usize {
+            failure = index
+        } else {
+            return false
+        }
+        index += 1 as usize
+    }
+    if success == 4294967295 as usize || failure == 4294967295 as usize { return false }
+    out_success.* = success as u32
+    out_success_node.* = list.read_at[ast.NodeIdx](variants.data, success).value
+    out_error_index.* = failure as u32
+    let error_variant = lower.node_at(lo, list.read_at[ast.NodeIdx](variants.data, failure).value)
+    out_error_count.* = ast.list0_of(&error_variant).len as u32
+    return true
+}
+
+// Lower `x?` (R28): load the operand's tag, branch to a propagate block on
+// the error variant and to an ok block otherwise. In an enum-returning
+// function the propagate block rebuilds and returns that enum; in a void
+// function it discards the error and returns unit. Both paths run the
+// cleanup they unwind. The ok block loads the success payload, which is the
+// value of the expression. The propagate path terminates, so no phi is
+// needed.
+fn lower_propagate(lo: &mut lower.Lowerer, idx: u32, inner: u32) -> u32 {
+    let operand = lower_expr(lo, inner)
+    let operand_ty = lower.expr_type(lo, inner)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, operand_ty, &mut sem) }
+    // An applied enum has the layout of the declaration it was instantiated
+    // from (R2a), so the shape comes from that declaration.
+    let is_enum = sem.kind == (types.enum_kind() as u8) || sem.kind == (types.applied_enum_kind() as u8)
+    if !is_enum {
+        { lower.codegen_error(lo, "cannot propagate a non-enum value") }
+        return lower.b_int_const(lo, lo.i64_ty, 0)
+    }
+    mut success_index: u32 = 0
+    mut success_node: u32 = 0
+    mut error_index: u32 = 0
+    mut error_count: u32 = 0
+    let shaped = { propagate_shape(lo, sem.decl, &mut success_index, &mut success_node, &mut error_index, &mut error_count) }
+    if !shaped {
+        { lower.codegen_error(lo, "cannot propagate this enum: no one-payload success variant and error variant") }
+        return lower.b_int_const(lo, lo.i64_ty, 0)
+    }
+
+    let tag = lower.b_load(lo, lo.i64_ty, operand)
+    let err_tag = lower.b_int_const(lo, lo.i64_ty, error_index as i64)
+    let is_err = lower.b_icmp(lo, emit_ir.icmp_eq_opcode(), lo.bool_ty, tag, err_tag)
+
+    let propagate_b = lower.b_append_block(lo)
+    let ok_b = lower.b_append_block(lo)
+    { let _ = lower.b_cond_br(lo, is_err, propagate_b, ok_b) }
+
+    { lower.b_set_block(lo, propagate_b) }
+    let ret_ty = lo.current_ret_ty
+    mut ret_sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ret_ty, &mut ret_sem) }
+    if ret_sem.kind == (types.void_kind() as u8) {
+        // A void function has no error value to return: propagation simply
+        // leaves early after unwinding everything the early exit crosses.
+        { emit_defers_from(lo, 0) }
+        { emit_region_resets_from(lo, 0) }
+        { let _ = lower.b_ret_void(lo) }
+    } else {
+        // The operand and the enclosing function share the enum declaration
+        // (R27a), so the variant's index and payload layout match.
+        let err_value = lower.b_alloca_bytes(lo, lo.ptr_ty, lower.enum_size_for(error_count as u64))
+        let err_tag_value = lower.b_int_const(lo, lo.i64_ty, error_index as i64)
+        { let _ = lower.b_store(lo, lo.i64_ty, err_value, err_tag_value) }
+        if error_count == 1 {
+            let src_offset = lower.b_int_const(lo, lo.i64_ty, lower.enum_payload_offset(0) as i64)
+            let src_addr = lower.b_ptr_add(lo, lo.ptr_ty, operand, src_offset)
+            let payload = lower.b_load(lo, lo.i64_ty, src_addr)
+            let dst_offset = lower.b_int_const(lo, lo.i64_ty, lower.enum_payload_offset(0) as i64)
+            let dst_addr = lower.b_ptr_add(lo, lo.ptr_ty, err_value, dst_offset)
+            { let _ = lower.b_store(lo, lo.i64_ty, dst_addr, payload) }
+        }
+        { emit_defers_from(lo, 0) }
+        { emit_region_resets_from(lo, 0) }
+        { let _ = lower.b_ret(lo, err_value) }
+    }
+    lo.block_terminated = 1
+
+    // Success path: the payload is the value of `x?`.
+    { lower.b_set_block(lo, ok_b) }
+    let ok_payload_offset = lower.b_int_const(lo, lo.i64_ty, lower.enum_payload_offset(0) as i64)
+    let payload_addr = lower.b_ptr_add(lo, lo.ptr_ty, operand, ok_payload_offset)
+    return lower.b_load(lo, lo.i64_ty, payload_addr)
+}
+
+// Activate a runtime arena for the dynamic extent of the body: all runtime
+// allocations, including those in callees, join the arena until its reset.
+// The body's defers run while the arena is still active.
+fn lower_region(lo: &mut lower.Lowerer, node: ast.Node) -> u32 {
+    // Materialize the void stand-in before the body: an early exit must not
+    // leave a non-terminator instruction after its cleanup and return.
+    let result = lower.b_int_const(lo, lo.i64_ty, 0)
+    mut empty_args = list.new[u32]()
+    let handle = lower.b_extern_call(lo, "wfr_std_region_new", lo.u64_ty, empty_args.data, empty_args.len)
+    { lower.push_region_handle(lo, handle) }
+    let defer_marker = lo.pending_defers_len
+
+    { lower_stmt(lo, node.child1) }
+    if lo.pending_defers_len > defer_marker {
+        lo.pending_defers_len = defer_marker
+    }
+    if lo.block_terminated == 0 {
+        mut reset_args = list.new[u32]()
+        { let _ = list.append(&mut reset_args, handle) }
+        { let _ = lower.b_extern_call(lo, "wfr_std_region_reset", lo.void_ty, reset_args.data, reset_args.len) }
+    }
+    { lower.pop_region_handle(lo) }
+    return result
+}
+
+// Materialize an evaluated comptime value with its semantic result type.
+// Aggregate constants use the same address-shaped representation as
+// literals.
+fn lower_comptime_value_as(lo: &mut lower.Lowerer, idx: u32, binding: &comptime_eval.ValueBinding, ty: u32) -> u32 {
+    if binding.kind == 0 { return lower.b_int_const(lo, lo.i64_ty, 0) }
+    if binding.kind == 1 {
+        return lower.b_int_const(lo, lo.bool_ty, if binding.bool_value != 0 { 1 as i64 } else { 0 as i64 })
+    }
+    if binding.kind == 2 {
+        return lower.b_int_const(lo, lower.ir_type_for(lo, ty), binding.int_value)
+    }
+    if binding.kind == 3 {
+        return lower.b_float_const(lo, lower.ir_type_for(lo, ty), binding.float_value)
+    }
+    if binding.kind == 4 {
+        return lower.build_string_literal(lo, mem.raw_slice[u8](binding.data, binding.len))
+    }
+    if binding.kind == 7 { return lower.b_int_const(lo, lo.i64_ty, 0) }
+    if binding.kind == 5 {
+        // A comptime array: one stack block, each element at its offset.
+        let elements = list.List[comptime_eval.Value]{ .data = binding.data, .len = binding.len, .capacity = binding.len }
+        mut sem = types.new_sem_type(types.void_kind())
+        { lower.read_sem(lo, ty, &mut sem) }
+        if sem.kind != (types.array_kind() as u8) || elements.len != sem.size as usize {
+            { lower.codegen_error(lo, "comptime array result does not match its type") }
+            return lower.b_int_const(lo, lo.i64_ty, 0)
+        }
+        let base = lower.alloc_var_slot(lo, ty)
+        let elem_ty = sem.elem
+        let elem_size = lower.aggregate_byte_size(lo, elem_ty)
+        mut index: usize = 0
+        while index < elements.len {
+            let element = list.read_at[comptime_eval.Value](elements.data, index)
+            let value = lower_comptime_element(lo, idx, &element, elem_ty)
+            let offset = lower.b_int_const(lo, lo.i64_ty, (elem_size * (index as u64)) as i64)
+            let addr = lower.b_ptr_add(lo, lo.ptr_ty, base, offset)
+            if lower.is_aggregate_value(lo, elem_ty) {
+                { lower.copy_aggregate(lo, addr, value, elem_ty) }
+            } else {
+                let store_ty = if elem_size < 8 { lower.ir_type_for(lo, elem_ty) } else { lo.i64_ty }
+                { let _ = lower.b_store(lo, store_ty, addr, value) }
+            }
+            index += 1 as usize
+        }
+        return base
+    }
+    if binding.kind == 6 {
+        // A comptime struct: one stack block, fields in declaration order.
+        let elements = list.List[comptime_eval.Value]{ .data = binding.data, .len = binding.len, .capacity = binding.len }
+        mut sem = types.new_sem_type(types.void_kind())
+        { lower.read_sem(lo, ty, &mut sem) }
+        let is_struct = sem.kind == (types.struct_kind() as u8) || sem.kind == (types.applied_struct_kind() as u8)
+        if !is_struct {
+            { lower.codegen_error(lo, "comptime struct result does not match its type") }
+            return lower.b_int_const(lo, lo.i64_ty, 0)
+        }
+        if sem.decl != binding.decl {
+            { lower.codegen_error(lo, "comptime struct result does not match its declaration") }
+            return lower.b_int_const(lo, lo.i64_ty, 0)
+        }
+        let base = lower.alloc_var_slot(lo, ty)
+        let decl = lower.node_at(lo, sem.decl)
+        let fields = ast.list1_of(&decl)
+        let graph = lower.graph_mut(lo)
+        let shared_graph = unsafe { (graph as usize) as &module_graph.ModuleGraph }
+        mut index: usize = 0
+        while index < fields.len {
+            let field_idx = list.read_at[ast.NodeIdx](fields.data, index)
+            let field = lower.node_at(lo, field_idx.value)
+            let field_name = lower.name_of(lo, ast.ref0_of(&field))
+            mut field_ty = types.none_type()
+            let found = { check_expr.field_type(&mut lower.checker_mut(lo).*, shared_graph, types.type_index(ty), field_name, &mut field_ty) }
+            if !found { index += 1 as usize; continue }
+            let element = list.read_at[comptime_eval.Value](elements.data, index)
+            let value = lower_comptime_element(lo, idx, &element, field_ty.value)
+            let offset = lower.b_int_const(lo, lo.i64_ty, (8 * index) as i64)
+            let addr = lower.b_ptr_add(lo, lo.ptr_ty, base, offset)
+            { let _ = lower.b_store(lo, lo.i64_ty, addr, value) }
+            index += 1 as usize
+        }
+        return base
+    }
+    { lower.codegen_error(lo, "comptime value has no lowering yet") }
+    return lower.no_value()
+}
+
+fn lower_comptime_element(lo: &mut lower.Lowerer, idx: u32, value: &comptime_eval.Value, ty: u32) -> u32 {
+    mut binding = comptime_eval.empty_value_binding()
+    binding.kind = value.kind
+    binding.bool_value = value.bool_value
+    binding.int_value = value.int_value
+    binding.float_value = value.float_value
+    binding.type_value = value.type_value
+    binding.decl = value.decl
+    binding.data = value.data
+    binding.len = value.len
+    return lower_comptime_value_as(lo, idx, &binding, ty)
+}
+
+// Lower a comptime builtin call: `@assert` is a compile-time check with no
+// runtime code, `@field` does a field access, `@hasField`/`@sizeOf`/
+// `@alignOf`/`@typeOf` become their comptime values (R23a).
+fn lower_comptime_call(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let name = lower.name_of(lo, ast.ref0_of(&node))
+    let checker = lower.checker_of(lo)
+    mut binding = comptime_eval.empty_value_binding()
+    let cached = { comptime_eval.cached(&checker.*, idx, &mut binding) }
+    if cached && binding.kind != 0 {
+        return lower_comptime_value_as(lo, idx, &binding, lower.expr_type(lo, idx))
+    }
+    if string_eq(name, "assert") { return lower.b_int_const(lo, lo.i64_ty, 0) }
+    if string_eq(name, "field") {
+        let args = ast.list0_of(&node)
+        if args.len == 2 {
+            let field_lit = lower.node_at(lo, list.read_at[ast.NodeIdx](args.data, 1).value)
+            if field_lit.kind == (ast.string_literal_kind() as u8) {
+                let raw = lower.name_of(lo, ast.ref0_of(&field_lit))
+                mut bare = raw
+                if raw.len as usize >= 2 as usize {
+                    let quote: u8 = 34
+                    if raw[0] == quote && raw[(raw.len as usize - 1 as usize)] == quote {
+                        bare = raw[1..(raw.len as usize - 1 as usize)]
+                    }
+                }
+                let obj_ty = lower.stored_type(lo, list.read_at[ast.NodeIdx](args.data, 0).value)
+                mut sem = types.new_sem_type(types.void_kind())
+                { lower.read_sem(lo, obj_ty, &mut sem) }
+                mut decl_node: u32 = 0
+                if sem.kind == (types.struct_kind() as u8) || sem.kind == (types.applied_struct_kind() as u8) {
+                    decl_node = sem.decl
+                } else if sem.kind == (types.pointer_kind() as u8) {
+                    mut pointee = types.new_sem_type(types.void_kind())
+                    { lower.read_sem(lo, sem.elem, &mut pointee) }
+                    if pointee.kind == (types.struct_kind() as u8) || pointee.kind == (types.applied_struct_kind() as u8) {
+                        decl_node = pointee.decl
+                    }
+                }
+                if decl_node != 0 {
+                    mut offset: u64 = 0
+                    let found_offset = { lower_aggregates.struct_field_offset(lo, decl_node, bare, &mut offset) }
+                    if found_offset {
+                        let obj = lower_expr(lo, list.read_at[ast.NodeIdx](args.data, 0).value)
+                        let off_val = lower.b_int_const(lo, lo.i64_ty, offset as i64)
+                        let addr = lower.b_ptr_add(lo, lo.ptr_ty, obj, off_val)
+                        return lower.b_load(lo, lo.i64_ty, addr)
+                    }
+                }
+            }
+        }
+        return lower.b_int_const(lo, lo.i64_ty, 0)
+    }
+    return lower.b_int_const(lo, lo.i64_ty, 0)
+}
+
+// The success variant of `ret_ty` when `body` is a tail `x?` propagating that
+// very enum, else `found = false`. The checker pairs a tail propagate
+// expression with the closure's return type at type time (R27a), so the
+// success payload is re-wrapped into this variant to form the implicit return
+// of an expression-bodied closure.
+fn tail_propagate_variant(lo: &mut lower.Lowerer, body: u32, ret_ty: u32, out: &mut lower.VariantInfo) -> bool {
+    let node = lower.node_at(lo, body)
+    if node.kind != (ast.try_propagate_kind() as u8) { return false }
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ret_ty, &mut sem) }
+    let is_enum = sem.kind == (types.enum_kind() as u8) || sem.kind == (types.applied_enum_kind() as u8)
+    if !is_enum { return false }
+    mut success_index: u32 = 0
+    mut success_node: u32 = 0
+    mut error_index: u32 = 0
+    mut error_count: u32 = 0
+    let shaped = { propagate_shape(lo, sem.decl, &mut success_index, &mut success_node, &mut error_index, &mut error_count) }
+    if !shaped { return false }
+    out.enum_decl = sem.decl
+    out.variant_node = success_node
+    out.index = success_index
+    return true
+}
+
+// ---------------------------------------------------------------------------
+// Lifted bodies
+// ---------------------------------------------------------------------------
+
+// Set up the hidden return slot of a lifted function and return the first
+// visible parameter index. Lifted functions always have env at slot zero.
+fn configure_lifted_return(lo: &mut lower.Lowerer, ret_ty: u32) -> u32 {
+    lo.current_ret_ty = ret_ty
+    if !lower.needs_sret(lo, ret_ty) { return 1 }
+    lo.sret_slot = lower.b_param(lo, 1)
+    lo.sret_ty = ret_ty
+    return 2
+}
+
+// Lower a lifted closure body (§6.2: the uniform env-first ABI). Visible
+// parameters arrive as hidden argument slots 1..n; the env record address is
+// argument 0. Each capture is copied out of the record into a stack slot, so
+// the body sees ordinary locals — a captured `mut` binding is mutable inside
+// its copy and never aliases the outer binding (R8d). A fn-value capture is
+// stored inline as two words, so it is copied back out into a fresh 16-byte
+// record.
+fn lower_lifted_body(lo: &mut lower.Lowerer, closure_idx: u32) {
+    let cl = lower.node_at(lo, closure_idx)
+    // The closure's return type comes from its own function type.
+    let fn_ty = lower.expr_type(lo, closure_idx)
+    mut fn_sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, fn_ty, &mut fn_sem) }
+    let ret_ty = if fn_sem.kind == (types.function_kind() as u8) { fn_sem.return_type } else { lower.void_sem_ty(lo) }
+    let visible_start = configure_lifted_return(lo, ret_ty)
+
+    let params = ast.list0_of(&cl)
+    let env_list = ast.list1_of(&cl)
+    let body = cl.child0
+    let body_node = lower.node_at(lo, body)
+    let body_is_block = body_node.kind == (ast.block_kind() as u8)
+
+    mut cursor = visible_start
+    mut index: usize = 0
+    while index < params.len {
+        let param_idx = list.read_at[ast.NodeIdx](params.data, index)
+        let param = lower.node_at(lo, param_idx.value)
+        let param_ty = lower.stored_type(lo, param_idx.value)
+        let param_value = lower.materialize_param(lo, param_ty, &mut cursor)
+        let param_ref = ast.ref0_of(&param)
+        let param_name = lower.name_of(lo, param_ref)
+        { lower.put_param(lo, param_name, lower.Binding{ .value = param_value, .ty = param_ty, .address = 0, .mat = 0 }) }
+        index += 1 as usize
+    }
+
+    let env_ptr = lower.b_param(lo, 0)
+    mut offset: u64 = 0
+    index = 0
+    while index < env_list.len {
+        let decl = list.read_at[ast.NodeIdx](env_list.data, index)
+        let cap_ty = lower_closures.capture_type(lo, decl.value)
+        let capture_node = lower.node_at(lo, decl.value)
+        let name = lower.name_of(lo, ast.ref0_of(&capture_node))
+        let off = lower.b_int_const(lo, lo.i64_ty, offset as i64)
+        let slot_addr = lower.b_ptr_add(lo, lo.ptr_ty, env_ptr, off)
+        mut cap_sem = types.new_sem_type(types.void_kind())
+        { lower.read_sem(lo, cap_ty, &mut cap_sem) }
+        if cap_sem.kind == (types.function_kind() as u8) {
+            let record = lower.b_alloca_bytes(lo, lo.ptr_ty, emit_ir.fn_value_size_bytes())
+            let word0 = lower.b_load(lo, lo.i64_ty, slot_addr)
+            { let _ = lower.b_store(lo, lo.i64_ty, record, word0) }
+            let lifted_eight0 = lower.b_int_const(lo, lo.i64_ty, 8)
+            let src1 = lower.b_ptr_add(lo, lo.ptr_ty, slot_addr, lifted_eight0)
+            let word1 = lower.b_load(lo, lo.i64_ty, src1)
+            let lifted_eight1 = lower.b_int_const(lo, lo.i64_ty, 8)
+            let dst1 = lower.b_ptr_add(lo, lo.ptr_ty, record, lifted_eight1)
+            { let _ = lower.b_store(lo, lo.i64_ty, dst1, word1) }
+            { bind_local(lo, name, record, cap_ty) }
+        } else {
+            let captured = lower.b_load(lo, lo.i64_ty, slot_addr)
+            let slot = lower.b_alloca_bytes(lo, lo.ptr_ty, 8)
+            { let _ = lower.b_store(lo, lo.i64_ty, slot, captured) }
+            { bind_local(lo, name, slot, cap_ty) }
+        }
+        offset += lower_closures.env_field_size(lo, cap_ty)
+        index += 1 as usize
+    }
+
+    if body_is_block {
+        let val = lower_block_value(lo, body_node)
+        if lo.block_terminated == 0 {
+            { finish_implicit_return(lo, body, ret_ty, val) }
+        }
+    } else {
+        // Expression-body shorthand: the body's value is the return value.
+        let val = lower_expr(lo, body)
+        if lo.block_terminated == 0 {
+            { finish_implicit_return(lo, body, ret_ty, val) }
+        }
+    }
+    if lo.block_terminated == 0 {
+        { default_ret(lo, ret_ty) }
+    }
+}
+
+// The implicit return of a lifted body that fell through: void returns
+// nothing, a tail `x?` re-wraps the success payload (R27a), anything else
+// returns the body's value.
+fn finish_implicit_return(lo: &mut lower.Lowerer, body: u32, ret_ty: u32, val: u32) {
+    mut ret_sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ret_ty, &mut ret_sem) }
+    if ret_sem.kind == (types.void_kind() as u8) {
+        { let _ = lower.b_ret_void(lo) }
+        lo.block_terminated = 1
+        return
+    }
+    mut svi = lower.empty_variant_info()
+    let tails = { tail_propagate_variant(lo, body, ret_ty, &mut svi) }
+    if tails {
+        mut wrapped = list.new[u32]()
+        { let _ = list.append(&mut wrapped, val) }
+        let value = lower_calls.lower_variant_init_values(lo, svi, wrapped)
+        { return_value(lo, value, ret_ty) }
+    } else {
+        { return_value(lo, val, ret_ty) }
+    }
+    lo.block_terminated = 1
+}
+
+// The capture recorded in a lifted-body record column, rebuilt.
+fn body_capture(kind: u8, fidx: u32, fv_ty: u32, ret: u32, ret_ty: u32, param_data: usize, param_len: usize, ir_ty: u32) -> lower.Capture {
+    return lower.raise_of(lower.FlatCapture{
+        .kind = kind,
+        .fidx = fidx,
+        .fv_ty = fv_ty,
+        .ret = ret,
+        .ret_ty = ret_ty,
+        .param_data = param_data,
+        .param_len = param_len,
+        .ir_ty = ir_ty,
+    })
+}
+
+// The body pass entry for a lifted composition: dispatch on the expansion
+// kind recorded with the function.
+fn lower_composition_body(lo: &mut lower.Lowerer, body_index: u32) {
+    let bodies = lower.composition_bodies(lo)
+    let body = list.read_at[lower.CompositionBody](bodies.data, body_index as usize)
+    if body.kind == lower.comp_compose_kind() {
+        { lower_compose_body(lo, body) }
+    } else if body.kind == lower.comp_curry_outer_kind() {
+        { lower_curry_outer_body(lo, body) }
+    } else if body.kind == lower.comp_curry_inner_kind() {
+        { lower_curry_inner_body(lo, body) }
+    } else {
+        { lower_uncurry_body(lo, body) }
+    }
+}
+
+// `compose(f, g)`: `|x| f(g(x))`. The env record holds `f` and `g`.
+fn lower_compose_body(lo: &mut lower.Lowerer, body: lower.CompositionBody) {
+    let f_cap = body_capture(body.f_kind, body.f_fidx, body.f_fv_ty, body.f_ret, body.f_ret_ty, body.f_param_data, body.f_param_len, body.f_ir_ty)
+    let g_cap = body_capture(body.g_kind, body.g_fidx, body.g_fv_ty, body.g_ret, body.g_ret_ty, body.g_param_data, body.g_param_len, body.g_ir_ty)
+    let ret_ty = lower_closures.capture_return_type(lo, f_cap)
+    let visible_start = configure_lifted_return(lo, ret_ty)
+    let env = lower.b_param(lo, 0)
+    mut cursor = visible_start
+    let param_ty = lower.current_param_type_of(lo, 0)
+    let x = lower.materialize_param(lo, param_ty, &mut cursor)
+    let f_size = lower.capture_size(f_cap)
+    mut one_x = list.new[u32]()
+    { let _ = list.append(&mut one_x, x) }
+    let gx = lower_closures.call_capture(lo, g_cap, env, f_size, one_x.data, one_x.len)
+    mut one_g = list.new[u32]()
+    { let _ = list.append(&mut one_g, gx) }
+    let result = lower_closures.call_capture(lo, f_cap, env, 0, one_g.data, one_g.len)
+    { return_value(lo, result, ret_ty) }
+    lo.block_terminated = 1
+}
+
+// `curry(f)`: `|a| |b| f(a, b)`. The env record holds `f`; the applied
+// argument `a` arrives as the parameter and is copied into the inner
+// closure's own env record.
+fn lower_curry_outer_body(lo: &mut lower.Lowerer, body: lower.CompositionBody) {
+    let f_cap = body_capture(body.f_kind, body.f_fidx, body.f_fv_ty, body.f_ret, body.f_ret_ty, body.f_param_data, body.f_param_len, body.f_ir_ty)
+    let a_cap = body_capture(body.a_kind, body.a_fidx, body.a_fv_ty, body.a_ret, body.a_ret_ty, body.a_param_data, body.a_param_len, body.a_ir_ty)
+    let env = lower.b_param(lo, 0)
+    mut cursor: u32 = 1
+    let param_ty = lower.current_param_type_of(lo, 0)
+    let a = lower.materialize_param(lo, param_ty, &mut cursor)
+
+    mut slots = list.new[lower_closures.EnvSlot]()
+    if f_cap.kind == 1 {
+        let record = lower_closures.load_capture(lo, env, 0, f_cap)
+        { let _ = list.append(&mut slots, lower_closures.slot_of(f_cap, record)) }
+    }
+    { let _ = list.append(&mut slots, lower_closures.slot_of(a_cap, a)) }
+
+    let inner_env = lower_closures.build_composition_env(lo, slots.data, slots.len)
+    let fn_addr = lower.b_func_addr(lo, lo.i64_ty, body.inner)
+    let value = lower.b_fn_value(lo, body.inner_fv_ty, fn_addr, inner_env)
+    { let _ = lower.b_ret(lo, value) }
+    lo.block_terminated = 1
+}
+
+// `curry(f)(a)`: `|b| f(a, b)`. The env record holds `f` and `a`.
+fn lower_curry_inner_body(lo: &mut lower.Lowerer, body: lower.CompositionBody) {
+    let f_cap = body_capture(body.f_kind, body.f_fidx, body.f_fv_ty, body.f_ret, body.f_ret_ty, body.f_param_data, body.f_param_len, body.f_ir_ty)
+    let ret_ty = lower_closures.capture_return_type(lo, f_cap)
+    let visible_start = configure_lifted_return(lo, ret_ty)
+    let env = lower.b_param(lo, 0)
+    mut cursor = visible_start
+    let param_ty = lower.current_param_type_of(lo, 0)
+    let b = lower.materialize_param(lo, param_ty, &mut cursor)
+    let f_size = lower.capture_size(f_cap)
+    let a = lower_closures.load_capture(lo, env, f_size, f_cap)
+    mut vals = list.new[u32]()
+    { let _ = list.append(&mut vals, a) }
+    { let _ = list.append(&mut vals, b) }
+    let result = lower_closures.call_capture(lo, f_cap, env, 0, vals.data, vals.len)
+    { return_value(lo, result, ret_ty) }
+    lo.block_terminated = 1
+}
+
+// `uncurry(h)`: `|a, b| h(a)(b)`. The env record holds `h`.
+fn lower_uncurry_body(lo: &mut lower.Lowerer, body: lower.CompositionBody) {
+    let h_cap = body_capture(body.h_kind, body.h_fidx, body.h_fv_ty, body.h_ret, body.h_ret_ty, body.h_param_data, body.h_param_len, body.h_ir_ty)
+    let visible_start = configure_lifted_return(lo, body.ret_ty)
+    let env = lower.b_param(lo, 0)
+    mut cursor = visible_start
+    let a_ty = lower.current_param_type_of(lo, 0)
+    let a = { lower.materialize_param(lo, a_ty, &mut cursor) }
+    let b_ty = lower.current_param_type_of(lo, 1)
+    let b = { lower.materialize_param(lo, b_ty, &mut cursor) }
+    mut one_a = list.new[u32]()
+    { let _ = list.append(&mut one_a, a) }
+    let inner = lower_closures.call_capture(lo, h_cap, env, 0, one_a.data, one_a.len)
+    // `h(a)` is the inner closure; `b` is applied to it through its own
+    // visible signature.
+    let inner_fn_ret = lower_closures.capture_return_type(lo, h_cap)
+    mut inner_fn = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, inner_fn_ret, &mut inner_fn) }
+    mut one_b = list.new[u32]()
+    { let _ = list.append(&mut one_b, b) }
+    let result = lower.build_indirect_call(lo, inner, body.ret_ty, inner_fn.items_data, one_b.data, one_b.len)
+    { return_value(lo, result, body.ret_ty) }
+    lo.block_terminated = 1
+}

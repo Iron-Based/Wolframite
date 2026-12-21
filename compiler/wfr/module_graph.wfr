@@ -702,7 +702,7 @@ fn import_path(graph: &mut ModuleGraph, importer: Module, declaration: ast.Node,
     return true
 }
 
-fn load_module(graph: &mut ModuleGraph, resolver: &mut resolve.Resolver, requested_path: String, importer: u32, import_decl: ast.NodeIdx, out: &mut u32) -> bool {
+fn load_module(graph: &mut ModuleGraph, resolver: &mut resolve.Resolver, requested_path: String, read_root: String, importer: u32, import_decl: ast.NodeIdx, out: &mut u32) -> bool {
     let path = normalize_path(requested_path)
     mut path_sid: u32 = 0
     if !intern_string(graph, path, &mut path_sid) { return false }
@@ -715,7 +715,9 @@ fn load_module(graph: &mut ModuleGraph, resolver: &mut resolve.Resolver, request
     }
 
     mut source: []u8 = mem.raw_slice[u8](0, 0)
-    let read = { fs.slurp_file(path, &mut source) }
+    mut read_path = path
+    if read_root.len != 0 { read_path = read_root + "/" + path }
+    let read = { fs.slurp_file(read_path, &mut source) }
     match read {
         Ok(_) => {},
         Err(error) => {
@@ -775,7 +777,7 @@ fn load_module(graph: &mut ModuleGraph, resolver: &mut resolve.Resolver, request
                 mut child_path: String = ""
                 if import_path(graph, module, declaration, &mut child_path) {
                     mut child: u32 = no_module
-                    let loaded = { load_module(graph, resolver, child_path, module_id, declaration_id, &mut child) }
+                    let loaded = { load_module(graph, resolver, child_path, read_root, module_id, declaration_id, &mut child) }
                     { sync_resolver_inputs(&graph.*, resolver) }
                     { resolve.activate_module(resolver, source, source_id, root.value, module_scope) }
                     if loaded && child != no_module {
@@ -807,6 +809,13 @@ fn load_module(graph: &mut ModuleGraph, resolver: &mut resolve.Resolver, request
 }
 
 fn load(graph: &mut ModuleGraph, requested_entry: String) -> bool {
+    return load_from(graph, "", requested_entry)
+}
+
+// Load with the entry's directory separate from its stored path, mirroring
+// the seed harness's directory-plus-basename invocation: file reads resolve
+// against `directory`, while module records keep the bare relative path.
+fn load_from(graph: &mut ModuleGraph, directory: String, requested_entry: String) -> bool {
     if graph.modules_len != 0 { unreachable }
     mut nodes = list.new[ast.Node]()
     let initialized = { ast.init(&mut nodes) }
@@ -822,7 +831,7 @@ fn load(graph: &mut ModuleGraph, requested_entry: String) -> bool {
     mut resolver = resolve.new()
     { sync_resolver_inputs(&graph.*, &mut resolver) }
     mut entry: u32 = no_module
-    let loaded = { load_module(graph, &mut resolver, normalized, no_module, ast.none(), &mut entry) }
+    let loaded = { load_module(graph, &mut resolver, normalized, directory, no_module, ast.none(), &mut entry) }
     graph.entry_module = entry
     let final_scopes = resolve.scopes_of(&resolver)
     graph.scopes_data = final_scopes.scopes_data

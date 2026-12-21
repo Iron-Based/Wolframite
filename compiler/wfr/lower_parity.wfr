@@ -1,0 +1,205 @@
+// H5 lowering parity: every control-flow/call corpus case is run through the
+// whole Wolframite frontend (load, check, lower, emit) and the canonical
+// `module.wfir` bytes must equal the seed's snapshots on both targets. Each
+// case is lowered twice per target; the double-compile determinism the seed
+// harness locks is asserted here too.
+
+import check_context
+import check_expr
+import comptime_eval
+import emit_ir
+import generics
+import lower
+import lower_aggregates
+import lower_closures
+import lower_fns
+import lib::diagnostics
+import module_graph
+import types
+import lib::fs
+import lib::list
+import lib::mem
+import lib::string_builder
+
+fn split_dir(path: String, out_dir: &mut String, out_base: &mut String) {
+    let total = path.len as usize
+    mut index = total
+    while index > 0 {
+        if path[index - 1 as usize] == '/' {
+            out_dir.* = path[0..(index - 1 as usize)]
+            out_base.* = path[index..total]
+            return
+        }
+        index -= 1
+    }
+    out_dir.* = ""
+    out_base.* = path
+}
+
+fn run_once(dir: String, base: String, target: u8, expected: []u8, label: String) -> bool {
+    mut __probe = list.new[u32]()
+    { let _ = list.append(&mut __probe, 0 as u32) }
+    mut graph = module_graph.new()
+    { let _ = module_graph.load_from(&mut graph, dir, base) }
+    mut load_errors = false
+    {
+        let loaded = module_graph.diagnostics_of(&graph)
+        load_errors = diagnostics.has_errors(&loaded)
+    }
+    if load_errors {
+        print(label + ": graph load reported errors")
+        return false
+    }
+
+    mut pool = types.new()
+    let builtins = { types.init_builtins(&mut pool) }
+    mut generic_cache = generics.new_cache()
+    mut comptime_state = comptime_eval.new()
+    mut ctx = check_context.empty_checker()
+    { let _ = check_expr.build_checker(&mut graph, 1, &mut pool, &builtins, &generic_cache, &comptime_state, &mut ctx) }
+    { check_expr.predeclare_types(&mut graph, &mut ctx) }
+    { check_expr.check_module_decls(&mut graph, &mut ctx, 1) }
+    if ctx.failed != 0 {
+        print(label + ": type checking failed")
+        return false
+    }
+
+    // Copy out the module facts the lowering needs, without holding a borrow.
+    mut module_count: usize = 0
+    mut entry_found = false
+    mut entry_source: u32 = 0
+    mut module_nodes = list.new[u32]()
+    {
+        let modules = module_graph.modules_of(&graph)
+        module_count = modules.len
+        if graph.entry_module as usize < modules.len {
+            let entry_module = list.read_at[module_graph.Module](modules.data, graph.entry_module as usize)
+            entry_source = entry_module.source_id
+            entry_found = true
+        }
+        mut i: usize = 0
+        while i < modules.len {
+            let module = list.read_at[module_graph.Module](modules.data, i)
+            { let _ = list.append(&mut module_nodes, module.node) }
+            i += 1 as usize
+        }
+    }
+    if !entry_found {
+        print(label + ": no entry module")
+        return false
+    }
+
+    mut m = emit_ir.new(target)
+    mut registry = lower.new_registry()
+    let graph_addr = unsafe { (&mut graph) as usize }
+    let ctx_addr = unsafe { (&mut ctx) as usize }
+    let mod_addr = unsafe { (&mut m) as usize }
+    let registry_addr = unsafe { (&mut registry) as usize }
+
+    // One heap-allocated lowerer per module, mutated in place through a raw
+    // address: big-struct list elements copy by value, and the state below
+    // must persist across the two phases.
+    let lowerer_size = lower.size_of_lowerer()
+    mut lowerer_addrs = list.new[usize]()
+    mut i: usize = 0
+    while i < module_count {
+        let block = mem.alloc(lowerer_size)
+        if block == 0 { print(label + ": lowerer allocation failed"); return false }
+        let lo = lower.new(graph_addr, ctx_addr, mod_addr, registry_addr, list.read_at[u32](module_nodes.data, i), i as u32, entry_source)
+        let src = unsafe { (&lo) as usize }
+        if !mem.copy_bytes(block, src, lowerer_size) { return false }
+        { let _ = list.append(&mut lowerer_addrs, block) }
+        i += 1 as usize
+    }
+
+    i = 0
+    while i < lowerer_addrs.len {
+        let lo = unsafe { (list.read_at[usize](lowerer_addrs.data, i)) as &mut lower.Lowerer }
+        { lower_fns.declare_module(lo) }
+        if lo.failed != 0 {
+            print(label + ": module declaration failed")
+            return false
+        }
+        i += 1 as usize
+    }
+
+    i = 0
+    while i < lowerer_addrs.len {
+        let lo = unsafe { (list.read_at[usize](lowerer_addrs.data, i)) as &mut lower.Lowerer }
+        { lower_fns.lower_bodies(lo) }
+        if lo.failed != 0 {
+            print(label + ": body lowering failed")
+            return false
+        }
+        i += 1 as usize
+    }
+
+    mut out_bytes = list.new[u8]()
+    { let _ = emit_ir.write_module(&m, &mut out_bytes) }
+    let text = mem.raw_slice[u8](out_bytes.data, out_bytes.len)
+    if !string_eq(text, expected) {
+        print(label + ": module.wfir mismatch (" + base + ")")
+        { let _ = fs.write_file("tests/parity/lower_expected.txt", expected) }
+        { let _ = fs.write_file("tests/parity/lower_actual.txt", text) }
+        return false
+    }
+    return true
+}
+
+fn check_case(source_path: String, expected_linux_path: String, expected_windows_path: String) -> bool {
+    mut dir = ""
+    mut base = ""
+    { split_dir(source_path, &mut dir, &mut base) }
+
+    mut expected_linux: []u8 = mem.raw_slice[u8](0, 0)
+    let linux_read = { fs.slurp_file(expected_linux_path, &mut expected_linux) }
+    if match linux_read { Ok(_) => false, Err(_) => true } {
+        print("lower parity: cannot read " + expected_linux_path)
+        return false
+    }
+    mut expected_windows: []u8 = mem.raw_slice[u8](0, 0)
+    let windows_read = { fs.slurp_file(expected_windows_path, &mut expected_windows) }
+    if match windows_read { Ok(_) => false, Err(_) => true } {
+        print("lower parity: cannot read " + expected_windows_path)
+        return false
+    }
+
+    if !run_once(dir, base, emit_ir.linux_target(), expected_linux, "lower parity linux") { print("case failed: " + source_path); return false }
+    if !run_once(dir, base, emit_ir.windows_target(), expected_windows, "lower parity windows") { return false }
+    return true
+}
+
+test "lowering parity over the full corpus" {
+    let baseline = mem.allocation_count()
+    region work {
+        mut manifest: []u8 = mem.raw_slice[u8](0, 0)
+        let manifest_read = { fs.slurp_file("compiler/wfr/lower_parity.manifest", &mut manifest) }
+        assert(match manifest_read { Ok(_) => true, Err(_) => false })
+        let manifest_len = manifest.len as usize
+        mut cursor: usize = 0
+        mut count: usize = 0
+        while cursor < manifest_len {
+            let line_start = cursor
+            while cursor < manifest_len && manifest[cursor] != '\n' { cursor += 1 as usize }
+            mut line_end = cursor
+            if line_end > line_start && manifest[line_end - 1 as usize] == '\r' { line_end -= 1 as usize }
+            if cursor < manifest_len { cursor += 1 as usize }
+            if line_end == line_start { continue }
+            mut first = line_start
+            while first < line_end && manifest[first] != '|' { first += 1 as usize }
+            assert(first < line_end)
+            mut second = first + 1 as usize
+            while second < line_end && manifest[second] != '|' { second += 1 as usize }
+            assert(second < line_end)
+            let source_path = manifest[line_start..first]
+            let linux_path = manifest[(first + 1 as usize)..second]
+            let windows_path = manifest[(second + 1 as usize)..line_end]
+            print("case: " + source_path)
+            assert(check_case(source_path, linux_path, windows_path))
+            count += 1 as usize
+        }
+        assert(count == 47)
+        print("lower parity: 47 corpus cases matched on both targets")
+    }
+    assert(mem.allocation_count() == baseline)
+}

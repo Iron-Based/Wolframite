@@ -142,7 +142,7 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 | # | Zig wart today | Cleanup decision | Seed-side target | Status |
 |---|---|---|---|---|
 | 1 | `semantic/typecheck.zig` monolith (8,737 lines) | Four independent passes over a shared checker context: expression typing; call + ABI checking; match/pattern + exhaustiveness; cast matrix. wfc mirrors them as sibling `check_*.wfr` modules | `compiler/semantic/check/` | **closed** — expression, call, shared ABI, match/pattern, and cast modules landed on both implementations; non-exhaustive fallback remains runtime behavior |
-| 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | open |
+| 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | **open** — wfc side landed as `lower.wfr` + `lower_fns.wfr`/`lower_flow.wfr`/`lower_calls.wfr` (aggregates/closures/propagation are the S5.3 remainder); seed side landed `compiler/codegen/lower/{fns,flow,calls}.zig` with the S5.2 family bodies moved unchanged behind thin Lowerer delegates |
 | 3 | `parser/parser.zig` single file (2,834 lines) | Parser split by grammar level — `decls`, `types`, `stmts`, `exprs` beside the one recursive-descent driver; precedence table in exactly one place; one recovery policy | `compiler/parser/` submodules | **closed** |
 | 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open |
 | 5 | Enum-backed handle pools (`@backingInt`/`@fromBackingInt` idioms) | Plain u32-index newtype structs with checked constructors | `types`/symbols on both sides | open |
@@ -641,6 +641,33 @@ the unit tests, and region accounting in **2.07 seconds** wall-clock. The
 recorded reference-host budget is **3.0 seconds**; exceeding it requires
 investigation before the emitter performance gate is considered green.
 
+The lowering's dedicated H5 check is run from the repository root:
+
+```text
+zig build ore -- test compiler/wfr/lower_parity.wfr
+```
+
+`compiler/wfr/lower_parity.manifest` selects the seven control-flow/call
+corpus cases (`functions`, `control_flow`, `variables`, `hello`, `unreachable`,
+`match`, `enums` — 14 snapshots counting both targets). Each case runs the
+whole Wolframite frontend — graph load, full typecheck (definite-init
+included), then `lower` into `emit_ir`'s IR model — and the canonical
+`module.wfir` bytes must equal the seed's snapshots on both targets; a second
+independent lower+write per case re-asserts the harness's double-compile
+determinism. The manifest run verifies that its ambient region releases all
+allocations. Unported lowering surfaces (module globals, struct/array
+operations, closures, composition prelude, `?` propagation, defer bodies,
+regions, casts of aggregates) are explicit lowering errors in the wfc
+modules, so any corpus input that needs them fails loudly instead of
+silently diverging.
+
+The lowering performance smoke is the direct `wfr-bin/lower_parity.exe` run.
+On 2026-12-21, a Windows x86_64 debug run on an AMD Ryzen 5 5625U lowered
+all seven corpus cases (28 full pipelines including both targets and the
+determinism re-runs) in **0.17 seconds** wall-clock — well inside any
+budget that matters at this corpus size; the budget is re-recorded when the
+corpus grows.
+
 ### 4.1.1 Backend findings recorded during the emitter port
 
 The stage-0 seed compiling the wfc tree exposed lowering/codegen pitfalls that
@@ -670,6 +697,21 @@ sources; each is a candidate backend fix, not a language change:
   nested `StringRef`) — the established port convention, now load-bearing.
 - Module-level `let` constants are not visible across imports; shared
   constants get accessor functions (`iconst_opcode()`, `linux_target()`).
+- A **nested call that takes the same `&mut` state as the outer call**
+  mis-lowers (every `b_store(lo, ..., b_int_const(lo, ...))` shape). Results
+  are hoisted to locals before the outer call — generalized from the
+  `write_at` case; the lowering modules enforce it as a style invariant.
+- **`map.get` payloads that are structs** (not scalars) come back corrupted
+  through the `Option[V]` return. Map reads of struct values go through
+  `find_occupied` + a direct `list.read_at[V]` of the slot
+  (`lower.read_binding_slot`); the scope module already used this shape.
+- **A `String` field inside a struct stored in a list** mis-copies (the
+  nested-aggregate case generalizes to slices). List-stored structs keep
+  string payloads in flat `data`/`len` columns
+  (`lower.ShadowEntry`/`LoopTarget`).
+- **`==` on module-level enums** (e.g. `control == lower.break_loop()`)
+  mis-compiles; comparisons cast both sides to `u8` first, matching the
+  `node.kind == ast.x_kind() as u8` convention used everywhere else.
 
 ### 4.2 Explicit baseline divergences
 

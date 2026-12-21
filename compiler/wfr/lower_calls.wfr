@@ -1,0 +1,444 @@
+// Call lowering: direct, indirect, instance, module-field, and prelude IO
+// calls, plus enum variant construction and fn references.
+//
+// Module import graphs are acyclic (docs/syntax.md §4.5), so the recursion
+// between calls and the expression dispatcher passes through the
+// `lower_expr` callback the flow module hands in — the same convention the
+// parser uses for block expressions.
+
+import ast
+import check_context
+import comptime_eval
+import emit_ir
+import generics
+import lower
+import lower_closures
+import module_graph
+import scope
+import types
+import lib::list
+import lib::string_builder
+
+// ---------------------------------------------------------------------------
+// Arguments
+// ---------------------------------------------------------------------------
+
+// Lower an argument list into IR values, threading a piped value through it
+// (R30): `piped` replaces the `_` hole at `hole`, or is prepended as
+// argument 0 when there is no hole.
+fn lower_args(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, args: list.List[ast.NodeIdx]) -> list.List[u32] {
+    return lower_args_piped(lo, lower_expr, args, 0, lower.no_hole())
+}
+
+fn lower_args_piped(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, args: list.List[ast.NodeIdx], piped: u32, hole: usize) -> list.List[u32] {
+    mut vals = list.new[u32]()
+    if piped != 0 {
+        if hole != lower.no_hole() {
+            mut index: usize = 0
+            while index < args.len {
+                let arg = list.read_at[ast.NodeIdx](args.data, index)
+                let chosen = if index == hole { piped } else { arg.value }
+                { let _ = list.append(&mut vals, lower_expr(lo, chosen)) }
+                index += 1 as usize
+            }
+        } else {
+            { let _ = list.append(&mut vals, lower_expr(lo, piped)) }
+            mut index: usize = 0
+            while index < args.len {
+                let arg = list.read_at[ast.NodeIdx](args.data, index)
+                { let _ = list.append(&mut vals, lower_expr(lo, arg.value)) }
+                index += 1 as usize
+            }
+        }
+        return vals
+    }
+    mut index: usize = 0
+    while index < args.len {
+        let arg = list.read_at[ast.NodeIdx](args.data, index)
+        { let _ = list.append(&mut vals, lower_expr(lo, arg.value)) }
+        index += 1 as usize
+    }
+    return vals
+}
+
+// ---------------------------------------------------------------------------
+// Variant construction
+// ---------------------------------------------------------------------------
+
+// Lower an enum variant constructor from already-lowered payload values: a
+// stack block holding the tag word followed by one slot per payload.
+fn lower_variant_init_values(lo: &mut lower.Lowerer, vi: lower.VariantInfo, values: list.List[u32]) -> u32 {
+    let variant = lower.node_at(lo, vi.variant_node)
+    let payload_fields = ast.list0_of(&variant)
+    let block = lower.b_alloca_bytes(lo, lo.ptr_ty, lower.enum_size_for(payload_fields.len as u64))
+    let tag = lower.b_int_const(lo, lo.i64_ty, vi.index as i64)
+    { let _ = lower.b_store(lo, lo.i64_ty, block, tag) }
+    mut index: usize = 0
+    while index < values.len {
+        let val = list.read_at[u32](values.data, index)
+        let offset = lower.b_int_const(lo, lo.i64_ty, lower.enum_payload_offset(index as u64) as i64)
+        let addr = lower.b_ptr_add(lo, lo.ptr_ty, block, offset)
+        { let _ = lower.b_store(lo, lo.i64_ty, addr, val) }
+        index += 1 as usize
+    }
+    return block
+}
+
+// ---------------------------------------------------------------------------
+// Fn values
+// ---------------------------------------------------------------------------
+
+// Lower a bare function name in value position (the resolver rewrote it to
+// `fn_ref`): pair the function's address with a null env into a fn value
+// (R3a — non-capturing callees ignore the env slot, R14). A fn value that
+// escapes every active region allocates its record in the outer storage.
+fn lower_fn_ref(lo: &mut lower.Lowerer, idx: u32) -> u32 {
+    let reference = lower.ref0_of(lo, idx)
+    let name = lower.name_of(lo, reference)
+    mut symbol = scope.empty_symbol()
+    let found_symbol = { lower.root_symbol(lo, name, &mut symbol) }
+    if !found_symbol {
+        { lower.codegen_error(lo, "unknown function '" + name + "'") }
+        return lower.no_value()
+    }
+    if symbol.kind != scope.function_kind() as u8 {
+        { lower.codegen_error(lo, "'" + name + "' is not a function") }
+        return lower.no_value()
+    }
+    mut fidx: u32 = 0
+    let found_fn = { lower.registry_get_fn(lo, symbol.decl_node, &mut fidx) }
+    if !found_fn {
+        { lower.codegen_error(lo, "function '" + name + "' has no lowering") }
+        return lower.no_value()
+    }
+    let fv_ty = lower_closures.fn_value_type_for_decl(lo, symbol.decl_node)
+    let fn_addr = lower.b_func_addr(lo, lo.i64_ty, fidx)
+    let null_env = lower.b_int_const(lo, lo.i64_ty, 0)
+    if lower_closures.is_region_escaping_fn_value(lo, idx) {
+        return lower_closures.build_outer_fn_value(lo, fv_ty, fn_addr, null_env)
+    }
+    return lower.b_fn_value(lo, fv_ty, fn_addr, null_env)
+}
+
+// ---------------------------------------------------------------------------
+// Calls
+// ---------------------------------------------------------------------------
+
+fn lower_call(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32) -> u32 {
+    // A composition chain: the result of a prelude composition call is
+    // applied (`compose(f, g)(x)`, `curry(f)(a)(b)`, `uncurry(h)(a, b)`).
+    // The chain is flattened so a statically known operand lowers to a
+    // direct call (R31b).
+    mut chain_addr: usize = 0
+    let chained = { lower_closures.match_composition_chain(lo, idx, &mut chain_addr) }
+    if chained {
+        return lower_closures.lower_composition_chain(lo, lower_expr, chain_addr)
+    }
+    let node = lower.node_at(lo, idx)
+    let func = node.child0
+    let args = ast.list0_of(&node)
+    return lower_call_piped(lo, lower_expr, idx, func, args, 0, lower.no_hole())
+}
+
+// Lower `lhs |> rhs` (R30): the piped value is the callee's argument 0 (or
+// replaces the single `_` hole). A bare-fn rhs is an ordinary call with one
+// argument, so named fns stay direct calls and fn values go through
+// `call_ptr`.
+fn lower_pipeline(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let lhs = node.child0
+    let rhs_idx = node.child1
+    let rhs = lower.node_at(lo, rhs_idx)
+    if rhs.kind == (ast.call_kind() as u8) {
+        let args = ast.list0_of(&rhs)
+        mut hole: usize = lower.no_hole()
+        mut index: usize = 0
+        while index < args.len {
+            let arg = list.read_at[ast.NodeIdx](args.data, index)
+            if lower_closures.is_hole(lo, arg.value) {
+                hole = index
+                break
+            }
+            index += 1 as usize
+        }
+        return lower_call_piped(lo, lower_expr, idx, rhs.child0, args, lhs, hole)
+    }
+    // Bare callee (named fn, fn value, closure, or enum variant): the piped
+    // value is its single argument.
+    return lower_call_piped(lo, lower_expr, idx, rhs_idx, ast.list0_of(&rhs), lhs, lower.no_hole())
+}
+
+// The callee's module-root symbol when the callee is `module::member` and the
+// object names a module, not a local.
+fn module_field_symbol(lo: &mut lower.Lowerer, func: u32, out: &mut scope.Symbol) -> bool {
+    let fa = lower.node_at(lo, func)
+    let object = lower.node_at(lo, fa.child0)
+    if object.kind != (ast.identifier_kind() as u8) { return false }
+    let module_name = lower.name_of(lo, ast.ref0_of(&object))
+    if lower.has_local(lo, module_name) || lower.has_param(lo, module_name) { return false }
+    mut module_symbol = scope.empty_symbol()
+    let found_module = { lower.root_symbol(lo, module_name, &mut module_symbol) }
+    if !found_module { return false }
+    if module_symbol.kind != scope.module_kind() as u8 { return false }
+    if module_symbol.module_scope == scope.no_scope_id() { return false }
+    let field_name = lower.name_of(lo, ast.ref0_of(&fa))
+    let stack = scope.ScopeStack{
+        .scopes_data = lower.graph_of(lo).scopes_data,
+        .scopes_len = lower.graph_of(lo).scopes_len,
+        .scopes_capacity = lower.graph_of(lo).scopes_capacity,
+    }
+    mut field_sid: u32 = 0
+    let graph_view = lower.graph_mut(lo)
+    if !module_graph.intern_string(graph_view, field_name, &mut field_sid) { return false }
+    return scope.lookup_in_scope(&stack, module_symbol.module_scope, field_sid, out)
+}
+
+// Lower a call to a namespaced module function.
+fn lower_module_field_call(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32, symbol: scope.Symbol, args: list.List[ast.NodeIdx], piped: u32, hole: usize) -> u32 {
+    let f = lower.node_at(lo, symbol.decl_node)
+    let name = lower.name_of(lo, ast.ref0_of(&f))
+    let vals = lower_args_piped(lo, lower_expr, args, piped, hole)
+    let ret_ty = lower.expr_type(lo, idx)
+    if (f.flags & 1) != 0 {
+        let call_ty = lower.ir_type_for(lo, ret_ty)
+        return lower.b_extern_call(lo, name, call_ty, vals.data, vals.len)
+    }
+    mut fidx: u32 = 0
+    let found_fn = { lower.registry_get_fn(lo, symbol.decl_node, &mut fidx) }
+    if !found_fn {
+        { lower.codegen_error(lo, "function '" + name + "' has no lowering") }
+        return lower.no_value()
+    }
+    // R14a: direct named calls pass a null env; `main` is exempt.
+    if lower.is_entry_main(lo, symbol.decl_node) {
+        return lower.build_internal_call(lo, fidx, ret_ty, 0, 0, vals.data, vals.len)
+    }
+    let env = lower.b_int_const(lo, lo.i64_ty, 0)
+    return lower.build_internal_call(lo, fidx, ret_ty, 1, env, vals.data, vals.len)
+}
+
+// Lower a call to a monomorphized instance: a direct call to the instance's
+// function, with a null env in the hidden argument slot (R14a — an instance
+// never captures anything).
+fn lower_instance_call(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, callee: u32, args: list.List[ast.NodeIdx], piped: u32, hole: usize) -> u32 {
+    let checker = lower.checker_of(lo)
+    let instance_index = comptime_eval.instance_for_callee(&checker.*, callee)
+    if instance_index == generics.no_instance_index() {
+        { lower.codegen_error(lo, "call has no monomorphized instance") }
+        return lower.no_value()
+    }
+    let cache = check_context.cache_of(&checker.*)
+    if instance_index as usize >= cache.instances_len {
+        { lower.codegen_error(lo, "call has no monomorphized instance") }
+        return lower.no_value()
+    }
+    let instances = generics.instances_of(&cache)
+    let instance = list.read_at[generics.GenericInstance](instances.data, instance_index as usize)
+    mut fidx: u32 = 0
+    let found_fn = { lower.registry_get_fn(lo, instance.clone, &mut fidx) }
+    if !found_fn {
+        { lower.codegen_error(lo, "instance has no lowering") }
+        return lower.no_value()
+    }
+    let vals = lower_args_piped(lo, lower_expr, args, piped, hole)
+    let null_env = lower.b_int_const(lo, lo.i64_ty, 0)
+    return lower.build_internal_call(lo, fidx, instance.return_type, 1, null_env, vals.data, vals.len)
+}
+
+// Lower a call through a fn value: the callee expression is a `{ fn_ptr,
+// env_ptr }` record and the call goes through `call_ptr`, which marshals the
+// record's env as the callee's hidden argument 0 (R14b/R16c). This covers a
+// local holding a closure, a curried `f(x)(y)`, a fn value in a struct
+// field, and a pipeline into a bare fn value.
+fn lower_call_indirect(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32, func: u32, args: list.List[ast.NodeIdx]) -> u32 {
+    return lower_call_indirect_piped(lo, lower_expr, idx, func, args, 0, lower.no_hole())
+}
+
+fn lower_call_indirect_piped(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32, func: u32, args: list.List[ast.NodeIdx], piped: u32, hole: usize) -> u32 {
+    let callee_ty = lower.expr_type(lo, func)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, callee_ty, &mut sem) }
+    if sem.kind != (types.function_kind() as u8) {
+        { lower.codegen_error(lo, "callee is not a function value") }
+        return lower.no_value()
+    }
+    let callee = lower_expr(lo, func)
+    let vals = lower_args_piped(lo, lower_expr, args, piped, hole)
+    let params = list.List[u32]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+    return lower.build_indirect_call(lo, callee, sem.return_type, params.data, vals.data, vals.len)
+}
+
+// The IO prelude runtime symbols, in roster-slot order (the resolver's
+// prelude_name table). Composition slots arrive with the composition
+// lowering.
+fn prelude_symbol(slot: u8) -> String {
+    return match slot {
+        0 => "wfr_std_print",
+        1 => "wfr_std_assert",
+        2 => "wfr_std_string_len",
+        3 => "wfr_std_string_concat",
+        4 => "wfr_std_string_compare",
+        5 => "wfr_std_string_eq",
+        11 => "wfr_std_itoa",
+        12 => "wfr_std_utoa",
+        _ => "wfr_std_panic",
+    }
+}
+
+fn lower_prelude_io(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32, slot: u8, args: list.List[ast.NodeIdx], piped: u32, hole: usize) -> u32 {
+    if slot >= 6 && slot <= 10 {
+        // A composition entry has no runtime identity (R31c): it is a source
+        // expansion over ordinary functions, so it materializes as direct
+        // calls and env records.
+        let shape = slot - 6
+        mut effective = list.new[ast.NodeIdx]()
+        let ok = { lower_closures.effective_arg_nodes(args, piped, hole, &mut effective) }
+        if !ok {
+            { lower.codegen_error(lo, "too many arguments to prelude function") }
+            return lower.no_value()
+        }
+        let chain = lower.CompositionChain{
+            .shape = shape,
+            .operands_data = effective.data,
+            .operands_len = effective.len,
+            .applied_data = 0,
+            .applied_len = 0,
+            .root = idx,
+        }
+        let chain_addr = lower_closures.store_chain(chain)
+        return lower_closures.lower_composition_chain(lo, lower_expr, chain_addr)
+    }
+    if slot == 1 {
+        // `assert` outside a test goes to the runtime assertion; inside a
+        // test body it marks the test's failure flag.
+        let vals = lower_args_piped(lo, lower_expr, args, piped, hole)
+        let cond = list.read_at[u32](vals.data, 0)
+        let zero = lower.b_int_const(lo, lo.bool_ty, 0)
+        let is_false = lower.b_icmp(lo, emit_ir.icmp_eq_opcode(), lo.bool_ty, cond, zero)
+        if lo.test_failed_ptr != 0 {
+            let store_block = lower.b_append_block(lo)
+            let merge_block = lower.b_append_block(lo)
+            { let _ = lower.b_cond_br(lo, is_false, store_block, merge_block) }
+            { lower.b_set_block(lo, store_block) }
+            let one = lower.b_int_const(lo, lo.i64_ty, 1)
+            { let _ = lower.b_store(lo, lo.i64_ty, lo.test_failed_ptr, one) }
+            { let _ = lower.b_br(lo, merge_block) }
+            lo.block_terminated = 1
+            { lower.b_set_block(lo, merge_block) }
+            return lower.b_int_const(lo, lo.i64_ty, 0)
+        }
+        return lower.b_extern_call(lo, prelude_symbol(slot), lo.void_ty, vals.data, vals.len)
+    }
+    let vals = lower_args_piped(lo, lower_expr, args, piped, hole)
+    if slot == 5 {
+        let equal = lower.b_extern_call(lo, prelude_symbol(slot), lo.i32_ty, vals.data, vals.len)
+        let zero = lower.b_int_const(lo, lo.i32_ty, 0)
+        return lower.b_icmp(lo, emit_ir.icmp_ne_opcode(), lo.bool_ty, equal, zero)
+    }
+    let result_ty = lower.expr_type(lo, idx)
+    let call_ty = lower.ir_type_for(lo, result_ty)
+    return lower.b_extern_call(lo, prelude_symbol(slot), call_ty, vals.data, vals.len)
+}
+
+// Lower a call whose callee is a plain name: locals and parameters hold fn
+// values, module functions resolve through the root scope, prelude entries
+// dispatch on their roster slot, and externs call out by symbol. A local
+// that holds a materialized composition is known statically, so its
+// application lowers to the expansion's own call (R31b).
+fn lower_call_piped(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32, func: u32, args: list.List[ast.NodeIdx], piped: u32, hole: usize) -> u32 {
+    let callee = lower.node_at(lo, func)
+    if callee.kind == (ast.identifier_kind() as u8) {
+        let name = lower.name_of(lo, ast.ref0_of(&callee))
+        mut vi = lower.empty_variant_info()
+        let found_variant = { lower.find_variant(lo, name, &mut vi) }
+        if found_variant {
+            let vals = lower_args_piped(lo, lower_expr, args, piped, hole)
+            return lower_variant_init_values(lo, vi, vals)
+        }
+        mut binding = lower.no_binding()
+        let found_local = { lower.lookup_local(lo, name, &mut binding) }
+        if found_local {
+            if binding.mat != 0 {
+                return lower_closures.lower_materialized_call(lo, lower_expr, idx, binding.mat, args, piped, hole)
+            }
+            return lower_call_indirect_piped(lo, lower_expr, idx, func, args, piped, hole)
+        }
+        let found_param = { lower.lookup_param(lo, name, &mut binding) }
+        if found_param {
+            return lower_call_indirect_piped(lo, lower_expr, idx, func, args, piped, hole)
+        }
+        mut symbol = scope.empty_symbol()
+        let found_symbol = { lower.root_symbol(lo, name, &mut symbol) }
+        if !found_symbol {
+            { lower.codegen_error(lo, "unknown function '" + name + "'") }
+            return lower.no_value()
+        }
+        if symbol.kind == scope.prelude_fn_kind() as u8 {
+            return lower_prelude_io(lo, lower_expr, idx, symbol.prelude, args, piped, hole)
+        }
+        if symbol.kind != scope.function_kind() as u8 {
+            { lower.codegen_error(lo, "'" + name + "' is not a function") }
+            return lower.no_value()
+        }
+        let decl = lower.node_at(lo, symbol.decl_node)
+        if (decl.flags & 1) != 0 {
+            let vals = lower_args_piped(lo, lower_expr, args, piped, hole)
+            let ret_ty = lower.return_type_of(lo, symbol.decl_node)
+            let call_ty = lower.ir_type_for(lo, ret_ty)
+        return lower.b_extern_call(lo, name, call_ty, vals.data, vals.len)
+        }
+        let checker = lower.checker_of(lo)
+        let instance_index = comptime_eval.instance_for_callee(&checker.*, func)
+        if instance_index != generics.no_instance_index() {
+            return lower_instance_call(lo, lower_expr, func, args, piped, hole)
+        }
+        mut fidx: u32 = 0
+        let found_fn = { lower.registry_get_fn(lo, symbol.decl_node, &mut fidx) }
+        if !found_fn {
+            { lower.codegen_error(lo, "function '" + name + "' has no lowering") }
+            return lower.no_value()
+        }
+        let ret_ty = lower.return_type_of(lo, symbol.decl_node)
+        let vals = lower_args_piped(lo, lower_expr, args, piped, hole)
+        // R14a: direct named calls pass a null env; `main` is exempt.
+        if lower.is_entry_main(lo, symbol.decl_node) {
+            return lower.build_internal_call(lo, fidx, ret_ty, 0, 0, vals.data, vals.len)
+        }
+        let env = lower.b_int_const(lo, lo.i64_ty, 0)
+        return lower.build_internal_call(lo, fidx, ret_ty, 1, env, vals.data, vals.len)
+    }
+    if callee.kind == (ast.field_access_kind() as u8) {
+        let checker = lower.checker_of(lo)
+        let instance_index = comptime_eval.instance_for_callee(&checker.*, func)
+        if instance_index != generics.no_instance_index() {
+            return lower_instance_call(lo, lower_expr, func, args, piped, hole)
+        }
+        mut symbol = scope.empty_symbol()
+        let found_field = { module_field_symbol(lo, func, &mut symbol) }
+        if found_field {
+            if symbol.kind != scope.function_kind() as u8 {
+                { lower.codegen_error(lo, "module member is not a function") }
+                return lower.no_value()
+            }
+            return lower_module_field_call(lo, lower_expr, idx, symbol, args, piped, hole)
+        }
+        let callee_ty = lower.expr_type(lo, func)
+        mut sem = types.new_sem_type(types.void_kind())
+        { lower.read_sem(lo, callee_ty, &mut sem) }
+        if sem.kind == (types.function_kind() as u8) {
+            return lower_call_indirect_piped(lo, lower_expr, idx, func, args, piped, hole)
+        }
+        let field_name = lower.name_of(lo, ast.ref0_of(&callee))
+        { lower.codegen_error(lo, "'" + field_name + "' is not callable; call a free function or use a fn value") }
+        return lower.no_value()
+    }
+    if callee.kind == (ast.index_access_kind() as u8) || callee.kind == (ast.generic_app_kind() as u8) {
+        let checker = lower.checker_of(lo)
+        let instance_index = comptime_eval.instance_for_callee(&checker.*, func)
+        if instance_index != generics.no_instance_index() {
+            return lower_instance_call(lo, lower_expr, func, args, piped, hole)
+        }
+        return lower_call_indirect_piped(lo, lower_expr, idx, func, args, piped, hole)
+    }
+    return lower_call_indirect_piped(lo, lower_expr, idx, func, args, piped, hole)
+}

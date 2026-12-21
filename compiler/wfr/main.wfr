@@ -30,6 +30,8 @@ import borrow_check
 import escape_check
 import comptime_eval
 import emit_ir
+import lower_aggregates
+import lower_closures
 import lib::diagnostics
 import lib::fs
 import lib::intern

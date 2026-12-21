@@ -14,6 +14,10 @@ import lib::string_builder
 import lib::text
 
 let prelude_source_id: u32 = 4294967295
+
+// The constant as a callable member: module let bindings are not visible
+// across imports, so cross-module callers route through this.
+fn prelude_source_id_value() -> u32 { return prelude_source_id }
 let option_prelude_source = "enum Option[T] { Some(T), None }"
 let result_prelude_source = "enum Result[T, E] { Ok(T), Err(E) }"
 

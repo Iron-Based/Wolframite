@@ -1,0 +1,1989 @@
+// Lowering core: the lowerer state, shared helpers, and the value/ABI rules
+// every lowering module builds on (docs/semantics.md §3.5). One Lowerer works
+// on one module; the registry below is shared across the whole graph so
+// cross-module calls and globals resolve. The graph, checker, and IR module
+// live in the caller's ambient region and are reached through raw addresses,
+// matching the checker's storage conventions.
+//
+// Value convention: every value occupies one 8-byte slot. A slice (including
+// String) is a pointer to a 16-byte [ptr][len] block; a struct value is a
+// pointer to its stack block; an enum value is a pointer to its
+// tag-plus-payload block; a fn value is a pointer to its 16-byte record.
+
+import ast
+import check_context
+import emit_ir
+import module_graph
+import resolve
+import scope
+import types
+import lib::list
+import lib::map
+import lib::mem
+import lib::string_builder
+
+let no_source: u32 = 4294967295
+let no_index: u32 = 4294967295
+
+// Aggregates up to two slots use direct load/store copies; larger values use
+// the runtime's bulk-memory operations (docs/semantics.md §3.5).
+let inline_aggregate_limit: u64 = 16
+
+let slice_data_offset: u64 = 0
+let slice_len_offset: u64 = 8
+let slice_size: u32 = 16
+
+enum LoopControl { BreakLoop, ContinueLoop }
+
+fn break_loop() -> LoopControl { return BreakLoop }
+fn continue_loop() -> LoopControl { return ContinueLoop }
+
+// The constants as callable members: module let bindings are not visible
+// across imports, so cross-module callers route through these.
+fn no_index_id() -> u32 { return no_index }
+fn slice_data() -> u64 { return slice_data_offset }
+fn slice_len() -> u64 { return slice_len_offset }
+
+struct ProbeSmall {
+    a: u32,
+    b: u32,
+}
+
+// A name binding inside a function body: the SSA value (parameters) or slot
+// pointer (locals), its semantic type, spilled addressable storage for a
+// scalar parameter (0 when none), and the materialized composition it holds
+// (a heap record address, 0 when none — R31b).
+struct Binding {
+    value: u32,
+    ty: u32,
+    address: u32,
+    mat: usize,
+}
+
+fn no_binding() -> Binding {
+    return Binding{ .value = 0, .ty = 0, .address = 0, .mat = 0 }
+}
+
+// A shadowed binding: the name it hides and the binding it restored on scope
+// exit. Persisted structs keep string payloads in flat data/len columns.
+struct ShadowEntry {
+    name_data: usize,
+    name_len: usize,
+    has_prev: u8,
+    prev: Binding,
+}
+
+// Branch targets, optional source label, and defer depth for an active loop.
+struct LoopTarget {
+    label_data: usize,
+    label_len: usize,
+    break_block: u32,
+    continue_block: u32,
+    defer_marker: usize,
+    region_marker: usize,
+}
+
+// What a lowered function's body is. The body pass walks entries in order;
+// closure and composition bodies arrive with the later lowering modules.
+let body_decl: u8 = 0
+let body_test: u8 = 1
+let body_closure: u8 = 2
+let body_composition: u8 = 3
+
+fn body_decl_kind() -> u8 { return body_decl }
+fn body_test_kind() -> u8 { return body_test }
+fn body_closure_kind() -> u8 { return body_closure }
+fn body_composition_kind() -> u8 { return body_composition }
+
+// A name binding inside a function body: the SSA value (parameters) or slot
+// pointer (locals), its semantic type, and spilled addressable storage for a
+// scalar parameter (0 when none).
+// ---------------------------------------------------------------------------
+
+struct FuncEntry {
+    kind: u8,
+    node: u32,
+    fidx: u32,
+    ret_ty: u32,
+}
+
+// The visible semantic parameter types of one lowered function, stored per IR
+// function so call sites can classify aggregate arguments.
+struct ParamTypes {
+    data: usize,
+    len: usize,
+    capacity: usize,
+}
+
+fn empty_param_types() -> ParamTypes {
+    return ParamTypes{ .data = 0, .len = 0, .capacity = 0 }
+}
+
+// ---------------------------------------------------------------------------
+// Composition records (R31)
+// ---------------------------------------------------------------------------
+
+// Prelude composition shapes, in roster order.
+let shape_id: u8 = 0
+let shape_pipe: u8 = 1
+let shape_compose: u8 = 2
+let shape_curry: u8 = 3
+let shape_uncurry: u8 = 4
+
+// Number of applications a shape's expansion takes after its own operands:
+// compose takes one (x), curry/uncurry take two (a, b), id/pipe take none.
+fn shape_applications(shape: u8) -> usize {
+    if shape == shape_id || shape == shape_pipe { return 0 }
+    if shape == shape_compose { return 1 }
+    return 2
+}
+
+// The shape constants as callable members: module let bindings are not
+// visible across imports.
+fn shape_id_kind() -> u8 { return shape_id }
+fn shape_pipe_kind() -> u8 { return shape_pipe }
+fn shape_compose_kind() -> u8 { return shape_compose }
+fn shape_curry_kind() -> u8 { return shape_curry }
+fn shape_uncurry_kind() -> u8 { return shape_uncurry }
+
+// One operand of a composition: the function the expansion applies.
+// kind 0 = a statically known module fn (called directly, R31b);
+// kind 1 = a fn value (called through call_ptr, R16c).
+struct Operand {
+    kind: u8,
+    fidx: u32,
+    value: u32,
+    fv_ty: u32,
+    ret: u32,
+    ret_ty: u32,
+    param_types_data: usize,
+    param_types_len: usize,
+}
+
+fn no_operand() -> Operand {
+    return Operand{ .kind = 1, .fidx = 0, .value = 0, .fv_ty = 0, .ret = 0, .ret_ty = 0, .param_types_data = 0, .param_types_len = 0 }
+}
+
+// One capture of a lifted composition body: how it is read out of the env
+// record. kind 0 = direct fn (no env slot), 1 = fn value (16 bytes inline),
+// 2 = plain value (one 8-byte slot of type ir_ty).
+struct Capture {
+    kind: u8,
+    fidx: u32,
+    fv_ty: u32,
+    ret: u32,
+    ret_ty: u32,
+    param_types_data: usize,
+    param_types_len: usize,
+    ir_ty: u32,
+}
+
+fn no_capture() -> Capture {
+    return Capture{ .kind = 2, .fidx = 0, .fv_ty = 0, .ret = 0, .ret_ty = 0, .param_types_data = 0, .param_types_len = 0, .ir_ty = 0 }
+}
+
+fn capture_size(cap: Capture) -> u64 {
+    if cap.kind == 0 { return 0 }
+    if cap.kind == 1 { return emit_ir.fn_value_size_bytes() as u64 }
+    return 8
+}
+
+// A composition chain in the AST: a prelude composition call together with
+// the arguments its result is applied to. Region-allocated; shared by
+// address.
+struct CompositionChain {
+    shape: u8,
+    operands_data: usize,
+    operands_len: usize,
+    applied_data: usize,
+    applied_len: usize,
+    root: u32,
+}
+
+// A composition a local holds, known statically (R31b): its application
+// lowers to the expansion's own call instead of a call through the fn value.
+// Flat columns for the operand, per the record convention. Heap-stored by
+// raw byte copy; read back through a raw address.
+// kind 1 = curry_outer (awaits a; f + chain valid),
+// kind 2 = curry_inner (awaits b; direct call to fidx with env).
+struct Materialized {
+    kind: u8,
+    f_kind: u8,
+    f_fidx: u32,
+    f_value: u32,
+    f_fv_ty: u32,
+    f_ret: u32,
+    f_ret_ty: u32,
+    f_param_data: usize,
+    f_param_len: usize,
+    chain: usize,
+    fidx: u32,
+    ret: u32,
+    ret_ty: u32,
+    env: u32,
+}
+
+// Store a materialized composition in the region and return its address.
+fn new_materialized(m: Materialized) -> usize {
+    let block = mem.alloc(@sizeOf(Materialized))
+    if block == 0 { return 0 }
+    let src = unsafe { (&m) as usize }
+    if !mem.copy_bytes(block, src, @sizeOf(Materialized)) { return 0 }
+    return block
+}
+
+// The body of a lifted composition (R31): the source expansion the lifted
+// function stands for, with the capture layout its env record uses. The
+// captures are kept in flat scalar columns — the port convention for
+// list-stored records. kind 1 = compose (f, g), 2 = curry_outer (f, a,
+// inner, inner_fv_ty), 3 = curry_inner (f, a), 4 = uncurry (h, ret, ret_ty).
+struct CompositionBody {
+    kind: u8,
+    f_kind: u8,
+    f_fidx: u32,
+    f_fv_ty: u32,
+    f_ret: u32,
+    f_ret_ty: u32,
+    f_param_data: usize,
+    f_param_len: usize,
+    f_ir_ty: u32,
+    g_kind: u8,
+    g_fidx: u32,
+    g_fv_ty: u32,
+    g_ret: u32,
+    g_ret_ty: u32,
+    g_param_data: usize,
+    g_param_len: usize,
+    g_ir_ty: u32,
+    a_kind: u8,
+    a_fidx: u32,
+    a_fv_ty: u32,
+    a_ret: u32,
+    a_ret_ty: u32,
+    a_param_data: usize,
+    a_param_len: usize,
+    a_ir_ty: u32,
+    h_kind: u8,
+    h_fidx: u32,
+    h_fv_ty: u32,
+    h_ret: u32,
+    h_ret_ty: u32,
+    h_param_data: usize,
+    h_param_len: usize,
+    h_ir_ty: u32,
+    inner: u32,
+    inner_fv_ty: u32,
+    ret: u32,
+    ret_ty: u32,
+}
+
+// One capture of a lifted composition body as flat columns, for storage in
+// list-backed records.
+struct FlatCapture {
+    kind: u8,
+    fidx: u32,
+    fv_ty: u32,
+    ret: u32,
+    ret_ty: u32,
+    param_data: usize,
+    param_len: usize,
+    ir_ty: u32,
+}
+
+fn flat_of(cap: Capture) -> FlatCapture {
+    return FlatCapture{
+        .kind = cap.kind,
+        .fidx = cap.fidx,
+        .fv_ty = cap.fv_ty,
+        .ret = cap.ret,
+        .ret_ty = cap.ret_ty,
+        .param_data = cap.param_types_data,
+        .param_len = cap.param_types_len,
+        .ir_ty = cap.ir_ty,
+    }
+}
+
+fn raise_of(flat: FlatCapture) -> Capture {
+    return Capture{
+        .kind = flat.kind,
+        .fidx = flat.fidx,
+        .fv_ty = flat.fv_ty,
+        .ret = flat.ret,
+        .ret_ty = flat.ret_ty,
+        .param_types_data = flat.param_data,
+        .param_types_len = flat.param_len,
+        .ir_ty = flat.ir_ty,
+    }
+}
+
+fn comp_compose_kind() -> u8 { return 1 }
+fn comp_curry_outer_kind() -> u8 { return 2 }
+fn comp_curry_inner_kind() -> u8 { return 3 }
+fn comp_uncurry_kind() -> u8 { return 4 }
+
+// Byte sizes of the region-allocated records, for cross-module storage.
+fn size_of_chain() -> usize {
+    return @sizeOf(CompositionChain)
+}
+
+fn size_of_materialized() -> usize {
+    return @sizeOf(Materialized)
+}
+
+// The graph-wide lowering registry: lowered function, global, and signature
+// records shared by every module's lowerer.
+struct Registry {
+    fn_by_node_states: usize,
+    fn_by_node_keys: usize,
+    fn_by_node_values: usize,
+    fn_by_node_capacity: usize,
+    fn_by_node_count: usize,
+    fn_by_node_tombstones: usize,
+    global_by_node_states: usize,
+    global_by_node_keys: usize,
+    global_by_node_values: usize,
+    global_by_node_capacity: usize,
+    global_by_node_count: usize,
+    global_by_node_tombstones: usize,
+    param_types_states: usize,
+    param_types_keys: usize,
+    param_types_values: usize,
+    param_types_capacity: usize,
+    param_types_count: usize,
+    param_types_tombstones: usize,
+}
+
+fn new_registry() -> Registry {
+    return Registry{
+        .fn_by_node_states = 0, .fn_by_node_keys = 0, .fn_by_node_values = 0, .fn_by_node_capacity = 0, .fn_by_node_count = 0, .fn_by_node_tombstones = 0,
+        .global_by_node_states = 0, .global_by_node_keys = 0, .global_by_node_values = 0, .global_by_node_capacity = 0, .global_by_node_count = 0, .global_by_node_tombstones = 0,
+        .param_types_states = 0, .param_types_keys = 0, .param_types_values = 0, .param_types_capacity = 0, .param_types_count = 0, .param_types_tombstones = 0,
+    }
+}
+
+fn hash_node(key: u32) -> u64 {
+    return map.hash_u64(key as u64)
+}
+
+fn eq_node(a: u32, b: u32) -> bool {
+    return a == b
+}
+
+fn hash_text(key: String) -> u64 {
+    return map.hash_string(key)
+}
+
+fn eq_text(a: String, b: String) -> bool {
+    return string_eq(a, b)
+}
+
+// The per-module lowerer. Lists and maps are flat region-owned columns;
+// graph, checker, IR module, and registry are raw addresses.
+struct Lowerer {
+    graph_data: usize,
+    checker_data: usize,
+    mod_data: usize,
+    registry_data: usize,
+    module_node: u32,
+    module_path_sid: u32,
+    module_id: u32,
+    entry_source_id: u32,
+
+    void_ty: u32,
+    bool_ty: u32,
+    i8_ty: u32,
+    i16_ty: u32,
+    i32_ty: u32,
+    i64_ty: u32,
+    u8_ty: u32,
+    u16_ty: u32,
+    u32_ty: u32,
+    u64_ty: u32,
+    f32_ty: u32,
+    f64_ty: u32,
+    ptr_ty: u32,
+
+    fn_by_node_states: usize,
+    fn_by_node_keys: usize,
+    fn_by_node_values: usize,
+    fn_by_node_capacity: usize,
+    fn_by_node_count: usize,
+    fn_by_node_tombstones: usize,
+    global_by_node_states: usize,
+    global_by_node_keys: usize,
+    global_by_node_values: usize,
+    global_by_node_capacity: usize,
+    global_by_node_count: usize,
+    global_by_node_tombstones: usize,
+    param_types_states: usize,
+    param_types_keys: usize,
+    param_types_values: usize,
+    param_types_capacity: usize,
+    param_types_count: usize,
+    param_types_tombstones: usize,
+
+    all_functions_data: usize,
+    all_functions_len: usize,
+    all_functions_capacity: usize,
+
+    composition_bodies_data: usize,
+    composition_bodies_len: usize,
+    composition_bodies_capacity: usize,
+
+    params_states: usize,
+    params_keys: usize,
+    params_values: usize,
+    params_capacity: usize,
+    params_count: usize,
+    params_tombstones: usize,
+    locals_states: usize,
+    locals_keys: usize,
+    locals_values: usize,
+    locals_capacity: usize,
+    locals_count: usize,
+    locals_tombstones: usize,
+    shadows_data: usize,
+    shadows_len: usize,
+    shadows_capacity: usize,
+    pending_defers_data: usize,
+    pending_defers_len: usize,
+    pending_defers_capacity: usize,
+    active_regions_data: usize,
+    active_regions_len: usize,
+    active_regions_capacity: usize,
+    loop_targets_data: usize,
+    loop_targets_len: usize,
+    loop_targets_capacity: usize,
+
+    literal_ids_states: usize,
+    literal_ids_keys: usize,
+    literal_ids_values: usize,
+    literal_ids_capacity: usize,
+    literal_ids_count: usize,
+    literal_ids_tombstones: usize,
+
+    implicit_data: usize,
+    implicit_len: usize,
+    implicit_capacity: usize,
+    implicit_scanned: u8,
+
+    test_failed_ptr: u32,
+    current_fn: u32,
+    current_block: u32,
+    block_terminated: u8,
+    sret_slot: u32,
+    sret_ty: u32,
+    current_ret_ty: u32,
+    // Source-order counters for unique lifted function names.
+    closure_counter: u32,
+    composition_counter: u32,
+    // The composition the expression being lowered materialized, if any
+    // (R31b): a heap Materialized record address, 0 when none. The binding
+    // that holds the value picks it up.
+    pending_mat: usize,
+    failed: u8,
+}
+
+fn graph_of(lo: &mut Lowerer) -> &module_graph.ModuleGraph {
+    return unsafe { (lo.graph_data) as &module_graph.ModuleGraph }
+}
+
+fn graph_mut(lo: &mut Lowerer) -> &mut module_graph.ModuleGraph {
+    return unsafe { (lo.graph_data) as &mut module_graph.ModuleGraph }
+}
+
+fn checker_of(lo: &mut Lowerer) -> &check_context.Checker {
+    return unsafe { (lo.checker_data) as &check_context.Checker }
+}
+
+fn checker_mut(lo: &mut Lowerer) -> &mut check_context.Checker {
+    return unsafe { (lo.checker_data) as &mut check_context.Checker }
+}
+
+fn ir_of(lo: &mut Lowerer) -> &mut emit_ir.IrModule {
+    return unsafe { (lo.mod_data) as &mut emit_ir.IrModule }
+}
+
+fn registry_of(lo: &mut Lowerer) -> &mut Registry {
+    return unsafe { (lo.registry_data) as &mut Registry }
+}
+
+fn no_value() -> u32 {
+    return 0
+}
+
+// Sentinel for "no `_` hole in a piped argument list" (R30).
+fn no_hole() -> usize {
+    return 4294967295
+}
+
+// Byte size of the lowerer, for callers that store one behind a raw address.
+fn size_of_lowerer() -> usize {
+    return @sizeOf(Lowerer)
+}
+
+fn value_id(v: u32) -> emit_ir.ValueId {
+    return emit_ir.ValueId{ .value = v }
+}
+
+fn type_id(t: u32) -> emit_ir.TypeIdx {
+    return emit_ir.TypeIdx{ .value = t }
+}
+
+// ---------------------------------------------------------------------------
+// Construction
+// ---------------------------------------------------------------------------
+
+fn dup_string(text: String) -> String {
+    let address = mem.alloc(text.len as usize)
+    if address == 0 { return "" }
+    let descriptor = unsafe { (&text) as usize }
+    let data = unsafe { (descriptor as &u64).* } as usize
+    if !mem.copy_bytes(address, data, text.len as usize) { return "" }
+    return mem.raw_slice[u8](address, text.len as usize)
+}
+
+fn signed_to_string(value: i64) -> String {
+    mut buf = string_builder.new()
+    { let _ = string_builder.append_i64(&mut buf, value) }
+    return mem.raw_slice[u8](buf.data, buf.len)
+}
+
+// The module-qualified symbol for a source-level name; the entry module's
+// `main` keeps its bare name (R15).
+fn module_symbol(lo: &mut Lowerer, name: []u8) -> []u8 {
+    if lo.module_id == no_index {
+        return dup_string(name)
+    }
+    let qualified = "__wfr_m" + signed_to_string(lo.module_id as i64) + "_" + name
+    return dup_string(qualified)
+}
+
+// Create an internal function and record its visible signature. Small
+// aggregates occupy one parameter per eight-byte class; larger aggregates
+// occupy one pointer parameter. Hidden env and return slots precede them.
+fn add_internal_function(lo: &mut Lowerer, name: []u8, ret_ir: u32, param_types: list.List[u32], env_hole: u32, sret: bool, preserve_name: bool) -> u32 {
+    mut param_count: u32 = env_hole
+    if sret { param_count += 1 as u32 }
+    mut index: usize = 0
+    while index < param_types.len {
+        let param_ty = list.read_at[u32](param_types.data, index)
+        param_count += abi_param_count(lo, param_ty)
+        index += 1 as usize
+    }
+    let symbol_name = if preserve_name { dup_string(name) } else { module_symbol(lo, name) }
+    let fidx = b_add_function(lo, symbol_name, ret_ir, param_count)
+    { registry_put_param_types(lo, fidx, param_types) }
+    return fidx
+}
+
+fn new(
+    graph_addr: usize,
+    checker_addr: usize,
+    mod_addr: usize,
+    registry_addr: usize,
+    module_node: u32,
+    module_id: u32,
+    entry_source_id: u32,
+) -> Lowerer {
+    let graph = unsafe { (graph_addr) as &module_graph.ModuleGraph }
+    let modules = module_graph.modules_of(graph)
+    let module = list.read_at[module_graph.Module](modules.data, module_id as usize)
+    mut lo = Lowerer{
+        .graph_data = graph_addr,
+        .checker_data = checker_addr,
+        .mod_data = mod_addr,
+        .registry_data = registry_addr,
+        .module_node = module_node,
+        .module_path_sid = module.path,
+        .module_id = module_id,
+        .entry_source_id = entry_source_id,
+        .void_ty = 0,
+        .bool_ty = 0,
+        .i8_ty = 0,
+        .i16_ty = 0,
+        .i32_ty = 0,
+        .i64_ty = 0,
+        .u8_ty = 0,
+        .u16_ty = 0,
+        .u32_ty = 0,
+        .u64_ty = 0,
+        .f32_ty = 0,
+        .f64_ty = 0,
+        .ptr_ty = 0,
+        .fn_by_node_states = 0,
+        .fn_by_node_keys = 0,
+        .fn_by_node_values = 0,
+        .fn_by_node_capacity = 0,
+        .fn_by_node_count = 0,
+        .fn_by_node_tombstones = 0,
+        .global_by_node_states = 0,
+        .global_by_node_keys = 0,
+        .global_by_node_values = 0,
+        .global_by_node_capacity = 0,
+        .global_by_node_count = 0,
+        .global_by_node_tombstones = 0,
+        .param_types_states = 0,
+        .param_types_keys = 0,
+        .param_types_values = 0,
+        .param_types_capacity = 0,
+        .param_types_count = 0,
+        .param_types_tombstones = 0,
+        .all_functions_data = 0,
+        .all_functions_len = 0,
+        .all_functions_capacity = 0,
+        .composition_bodies_data = 0,
+        .composition_bodies_len = 0,
+        .composition_bodies_capacity = 0,
+        .params_states = 0,
+        .params_keys = 0,
+        .params_values = 0,
+        .params_capacity = 0,
+        .params_count = 0,
+        .params_tombstones = 0,
+        .locals_states = 0,
+        .locals_keys = 0,
+        .locals_values = 0,
+        .locals_capacity = 0,
+        .locals_count = 0,
+        .locals_tombstones = 0,
+        .shadows_data = 0,
+        .shadows_len = 0,
+        .shadows_capacity = 0,
+        .pending_defers_data = 0,
+        .pending_defers_len = 0,
+        .pending_defers_capacity = 0,
+        .active_regions_data = 0,
+        .active_regions_len = 0,
+        .active_regions_capacity = 0,
+        .loop_targets_data = 0,
+        .loop_targets_len = 0,
+        .loop_targets_capacity = 0,
+        .literal_ids_states = 0,
+        .literal_ids_keys = 0,
+        .literal_ids_values = 0,
+        .literal_ids_capacity = 0,
+        .literal_ids_count = 0,
+        .literal_ids_tombstones = 0,
+        .implicit_data = 0,
+        .implicit_len = 0,
+        .implicit_capacity = 0,
+        .implicit_scanned = 0,
+        .test_failed_ptr = 0,
+        .current_fn = 0,
+        .current_block = 0,
+        .block_terminated = 0,
+        .sret_slot = 0,
+        .sret_ty = 0,
+        .current_ret_ty = 0,
+        .closure_counter = 0,
+        .composition_counter = 0,
+        .pending_mat = 0,
+        .failed = 0,
+    }
+    let m = unsafe { (mod_addr) as &mut emit_ir.IrModule }
+    // Every module's lowerer adds its own base type block (void, bool, the
+    // eight integers, both floats, ptr-to-i64), exactly as the seed builder
+    // does — the type table never deduplicates, and the per-lowerer indexes
+    // are then fixed.
+    let block_base: u32 = m.types_len as u32
+    {
+        let base: u32 = block_base
+        mut t: emit_ir.TypeIdx = emit_ir.TypeIdx{ .value = 0 }
+        { let _ = emit_ir.add_void_type(m, &mut t) }
+        { let _ = emit_ir.add_bool_type(m, &mut t) }
+        { let _ = emit_ir.add_int_type(m, true, 8, &mut t) }
+        { let _ = emit_ir.add_int_type(m, true, 16, &mut t) }
+        { let _ = emit_ir.add_int_type(m, true, 32, &mut t) }
+        { let _ = emit_ir.add_int_type(m, true, 64, &mut t) }
+        { let _ = emit_ir.add_int_type(m, false, 8, &mut t) }
+        { let _ = emit_ir.add_int_type(m, false, 16, &mut t) }
+        { let _ = emit_ir.add_int_type(m, false, 32, &mut t) }
+        { let _ = emit_ir.add_int_type(m, false, 64, &mut t) }
+        { let _ = emit_ir.add_float_type(m, 32, &mut t) }
+        { let _ = emit_ir.add_float_type(m, 64, &mut t) }
+        { let _ = emit_ir.add_pointer_type(m, emit_ir.TypeIdx{ .value = base + 5 }, &mut t) }
+    }
+    // The lowerer's base type indexes: its own block starts where the type
+    // table ended when it was created.
+    let base: u32 = block_base
+    lo.void_ty = base
+    lo.bool_ty = base + 1
+    lo.i8_ty = base + 2
+    lo.i16_ty = base + 3
+    lo.i32_ty = base + 4
+    lo.i64_ty = base + 5
+    lo.u8_ty = base + 6
+    lo.u16_ty = base + 7
+    lo.u32_ty = base + 8
+    lo.u64_ty = base + 9
+    lo.f32_ty = base + 10
+    lo.f64_ty = base + 11
+    lo.ptr_ty = base + 12
+    return lo
+}
+
+// ---------------------------------------------------------------------------
+// Builder facade over the IR module
+// ---------------------------------------------------------------------------
+
+fn b_int_const(lo: &mut Lowerer, ty: u32, value: i64) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_int_const(m, type_id(ty), value, &mut out) }
+    return out.value
+}
+
+fn b_float_const(lo: &mut Lowerer, ty: u32, value: f64) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_float_const(m, type_id(ty), value, &mut out) }
+    return out.value
+}
+
+fn b_binop(lo: &mut Lowerer, opcode: u8, ty: u32, lhs: u32, rhs: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_binop(m, opcode, type_id(ty), value_id(lhs), value_id(rhs), &mut out) }
+    return out.value
+}
+
+fn b_icmp(lo: &mut Lowerer, predicate: u8, ty: u32, lhs: u32, rhs: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_icmp(m, predicate, type_id(ty), value_id(lhs), value_id(rhs), &mut out) }
+    return out.value
+}
+
+fn b_fcmp(lo: &mut Lowerer, predicate: u8, ty: u32, lhs: u32, rhs: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_fcmp(m, predicate, type_id(ty), value_id(lhs), value_id(rhs), &mut out) }
+    return out.value
+}
+
+fn b_convert(lo: &mut Lowerer, opcode: u8, ty: u32, value: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_convert(m, opcode, type_id(ty), value_id(value), &mut out) }
+    return out.value
+}
+
+fn b_br(lo: &mut Lowerer, target: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_br(m, emit_ir.BlockId{ .value = target }, &mut out) }
+    return out.value
+}
+
+fn b_cond_br(lo: &mut Lowerer, cond: u32, true_block: u32, false_block: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_cond_br(m, value_id(cond), emit_ir.BlockId{ .value = true_block }, emit_ir.BlockId{ .value = false_block }, &mut out) }
+    return out.value
+}
+
+fn b_table_switch(lo: &mut Lowerer, scrutinee: u32, first_value: i64, targets_addr: usize, targets_count: usize) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_table_switch(m, value_id(scrutinee), first_value, targets_addr, targets_count, &mut out) }
+    return out.value
+}
+
+fn b_ret(lo: &mut Lowerer, value: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_ret(m, value_id(value), &mut out) }
+    return out.value
+}
+
+fn b_ret_void(lo: &mut Lowerer) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_ret_void(m, &mut out) }
+    return out.value
+}
+
+fn b_trap(lo: &mut Lowerer) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_trap(m, &mut out) }
+    return out.value
+}
+
+fn b_call(lo: &mut Lowerer, callee: u32, ty: u32, args_addr: usize, args_count: usize) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_call(m, emit_ir.FuncId{ .value = callee }, type_id(ty), args_addr, args_count, &mut out) }
+    return out.value
+}
+
+fn b_call_ptr(lo: &mut Lowerer, ty: u32, callee: u32, args_addr: usize, args_count: usize) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_call_ptr(m, type_id(ty), value_id(callee), args_addr, args_count, &mut out) }
+    return out.value
+}
+
+fn b_extern_call(lo: &mut Lowerer, name: []u8, ty: u32, args_addr: usize, args_count: usize) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_extern_call(m, name, type_id(ty), args_addr, args_count, &mut out) }
+    return out.value
+}
+
+fn b_alloca_bytes(lo: &mut Lowerer, ty: u32, size_bytes: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_alloca_bytes(m, type_id(ty), size_bytes, &mut out) }
+    return out.value
+}
+
+fn b_load(lo: &mut Lowerer, ty: u32, ptr: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_load(m, type_id(ty), value_id(ptr), &mut out) }
+    return out.value
+}
+
+fn b_store(lo: &mut Lowerer, ty: u32, ptr: u32, value: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_store(m, type_id(ty), value_id(ptr), value_id(value), &mut out) }
+    return out.value
+}
+
+fn b_ptr_add(lo: &mut Lowerer, ty: u32, ptr: u32, offset: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_ptr_add(m, type_id(ty), value_id(ptr), value_id(offset), &mut out) }
+    return out.value
+}
+
+fn b_global_addr(lo: &mut Lowerer, ty: u32, global: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_global_addr(m, type_id(ty), emit_ir.GlobalId{ .value = global }, &mut out) }
+    return out.value
+}
+
+fn b_func_addr(lo: &mut Lowerer, ty: u32, callee: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_func_addr(m, type_id(ty), emit_ir.FuncId{ .value = callee }, &mut out) }
+    return out.value
+}
+
+fn b_phi(lo: &mut Lowerer, ty: u32, incoming_addr: usize, incoming_count: usize) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_phi(m, type_id(ty), incoming_addr, incoming_count, &mut out) }
+    return out.value
+}
+
+fn b_fn_value(lo: &mut Lowerer, ty: u32, fn_ptr: u32, env_ptr: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_fn_value(m, type_id(ty), value_id(fn_ptr), value_id(env_ptr), &mut out) }
+    return out.value
+}
+
+fn b_param(lo: &mut Lowerer, index: u32) -> u32 {
+    return emit_ir.param_value(index).value
+}
+
+fn b_append_block(lo: &mut Lowerer) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.BlockId{ .value = 0 }
+    { let _ = emit_ir.append_block(m, &mut out) }
+    return out.value
+}
+
+fn b_set_block(lo: &mut Lowerer, block: u32) {
+    let m = ir_of(lo)
+    { emit_ir.set_current_block(m, emit_ir.BlockId{ .value = block }) }
+    lo.current_block = block
+    lo.block_terminated = 0
+}
+
+fn b_set_function(lo: &mut Lowerer, fidx: u32) {
+    let m = ir_of(lo)
+    { emit_ir.set_current_function(m, emit_ir.FuncId{ .value = fidx }) }
+}
+
+fn b_add_function(lo: &mut Lowerer, name: []u8, return_type: u32, param_count: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.FuncId{ .value = 0 }
+    { let _ = emit_ir.add_function(m, name, type_id(return_type), param_count, &mut out) }
+    return out.value
+}
+
+fn b_function_type(lo: &mut Lowerer, ret: u32, params_addr: usize, params_count: usize) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.TypeIdx{ .value = 0 }
+    { let _ = emit_ir.add_function_type(m, type_id(ret), params_addr, params_count, &mut out) }
+    return out.value
+}
+
+fn b_fn_value_type(lo: &mut Lowerer, signature: u32) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.TypeIdx{ .value = 0 }
+    { let _ = emit_ir.add_fn_value_type(m, type_id(signature), &mut out) }
+    return out.value
+}
+
+fn b_literal_global(lo: &mut Lowerer, bytes: []u8) -> u32 {
+    let m = ir_of(lo)
+    mut ids = map.Map[String, u32]{
+        .states = lo.literal_ids_states,
+        .keys = lo.literal_ids_keys,
+        .values = lo.literal_ids_values,
+        .capacity = lo.literal_ids_capacity,
+        .count = lo.literal_ids_count,
+        .tombstones = lo.literal_ids_tombstones,
+    }
+    mut out = emit_ir.GlobalId{ .value = 0 }
+    { let _ = emit_ir.literal_global(m, &mut ids, lo.module_id, bytes, &mut out) }
+    lo.literal_ids_states = ids.states
+    lo.literal_ids_keys = ids.keys
+    lo.literal_ids_values = ids.values
+    lo.literal_ids_capacity = ids.capacity
+    lo.literal_ids_count = ids.count
+    lo.literal_ids_tombstones = ids.tombstones
+    return out.value
+}
+
+// ---------------------------------------------------------------------------
+// Names, nodes, and types
+// ---------------------------------------------------------------------------
+
+fn node_at(lo: &mut Lowerer, idx: u32) -> ast.Node {
+    return check_context.node_at(graph_of(lo), idx)
+}
+
+fn name_of(lo: &mut Lowerer, reference: ast.StringRef) -> String {
+    return check_context.name_of(checker_of(lo), reference)
+}
+
+fn ref0_of(lo: &mut Lowerer, idx: u32) -> ast.StringRef {
+    return check_context.ref0_value(node_at(lo, idx))
+}
+
+fn list0_of(lo: &mut Lowerer, idx: u32) -> list.List[ast.NodeIdx] {
+    return check_context.list0_value(node_at(lo, idx))
+}
+
+fn list1_of(lo: &mut Lowerer, idx: u32) -> list.List[ast.NodeIdx] {
+    return check_context.list1_value(node_at(lo, idx))
+}
+
+fn stored_type(lo: &mut Lowerer, idx: u32) -> u32 {
+    return check_context.stored_type(checker_of(lo), idx).value
+}
+
+// The return type of a declared function: the type of its return-type node
+// (the checker keeps the signature on the declaration itself).
+fn return_type_of(lo: &mut Lowerer, decl: u32) -> u32 {
+    let f = node_at(lo, decl)
+    if f.kind != (ast.fn_decl_kind() as u8) { return stored_type(lo, decl) }
+    if f.child0 == 0 { return void_sem_ty(lo) }
+    let declared = stored_type(lo, f.child0)
+    if declared != 0 { return declared }
+    return void_sem_ty(lo)
+}
+
+fn void_sem_ty(lo: &mut Lowerer) -> u32 {
+    return check_context.builtins_of(checker_of(lo)).void_ty
+}
+
+fn read_sem(lo: &mut Lowerer, ty: u32, out: &mut types.SemType) {
+    if ty == 0 {
+        // A node the checker never typed: the lowering cannot proceed.
+        let trace = lo.current_fn
+        mut trace_buf = string_builder.new()
+        { let _ = string_builder.append_u64(&mut trace_buf, trace as u64) }
+        let trace_text = string_builder.to_string(&trace_buf)
+        { print("lowering: untyped node in fn " + trace_text) }
+        out.* = types.new_sem_type(types.void_kind())
+        lo.failed = 1
+        return
+    }
+    let checker = checker_of(lo)
+    let pool = check_context.pool_of(checker)
+    if ty as usize >= pool.types_len {
+        lo.failed = 1
+        out.* = types.new_sem_type(types.void_kind())
+        return
+    }
+    { types.read_type(&pool, types.type_index(ty), out) }
+}
+
+fn expr_type(lo: &mut Lowerer, idx: u32) -> u32 {
+    let node = node_at(lo, idx)
+    if node.kind == (ast.identifier_kind() as u8) {
+        let name = name_of(lo, ast.ref0_of(&node))
+        let binding_ty = binding_type(lo, name)
+        if binding_ty != 0 { return binding_ty }
+    }
+    return stored_type(lo, idx)
+}
+
+// Type of a local/param/global binding by name, when the checker did not
+// cache it on the use node directly.
+fn binding_type(lo: &mut Lowerer, name: String) -> u32 {
+    mut binding = no_binding()
+    let found_param = { lookup_param(lo, name, &mut binding) }
+    if found_param { return binding.ty }
+    let found_local = { lookup_local(lo, name, &mut binding) }
+    if found_local { return binding.ty }
+    let decl = global_decl(lo, name)
+    if decl != 0 { return stored_type(lo, decl) }
+    return 0
+}
+
+// The module root scope symbol named `name`, if any.
+fn root_symbol(lo: &mut Lowerer, name: String, out: &mut scope.Symbol) -> bool {
+    let graph = graph_of(lo)
+    let modules = module_graph.modules_of(graph)
+    if lo.module_id as usize >= modules.len { return false }
+    let module = list.read_at[module_graph.Module](modules.data, lo.module_id as usize)
+    let stack = scope.ScopeStack{
+        .scopes_data = graph.scopes_data,
+        .scopes_len = graph.scopes_len,
+        .scopes_capacity = graph.scopes_capacity,
+    }
+    mut sid: u32 = 0
+    let graph_mut_view = graph_mut(lo)
+    if !module_graph.intern_string(graph_mut_view, name, &mut sid) { return false }
+    return scope.lookup_in_scope(&stack, module.scope, sid, out)
+}
+
+// The declaration node of the module-level global named `name`.
+fn global_decl(lo: &mut Lowerer, name: String) -> u32 {
+    mut symbol = scope.empty_symbol()
+    let found = { root_symbol(lo, name, &mut symbol) }
+    if !found { return 0 }
+    if symbol.kind == scope.global_kind() as u8 { return symbol.decl_node }
+    return 0
+}
+
+// Semantic type of a function parameter, from the type the checker recorded
+// on the parameter node (reference mutability included).
+fn param_type_of(lo: &mut Lowerer, param_node: u32) -> u32 {
+    return stored_type(lo, param_node)
+}
+
+fn ir_type_for_sem(lo: &mut Lowerer, sem: &types.SemType) -> u32 {
+    if sem.kind == (types.void_kind() as u8) { return lo.void_ty }
+    if sem.kind == (types.bool_kind() as u8) { return lo.bool_ty }
+    if sem.kind == (types.int_kind() as u8) {
+        if sem.signed != 0 {
+            if sem.bits == 8 { return lo.i8_ty }
+            if sem.bits == 16 { return lo.i16_ty }
+            if sem.bits == 32 { return lo.i32_ty }
+            return lo.i64_ty
+        }
+        if sem.bits == 8 { return lo.u8_ty }
+        if sem.bits == 16 { return lo.u16_ty }
+        if sem.bits == 32 { return lo.u32_ty }
+        return lo.u64_ty
+    }
+    if sem.kind == (types.float_kind() as u8) {
+        if sem.float_kind == (types.f32_kind() as u8) { return lo.f32_ty }
+        return lo.f64_ty
+    }
+    // Pointers, strings, structs, enums, and fn values all live in one slot.
+    return lo.ptr_ty
+}
+
+fn ir_type_for(lo: &mut Lowerer, ty: u32) -> u32 {
+    mut sem = types.new_sem_type(types.void_kind())
+    { read_sem(lo, ty, &mut sem) }
+    return ir_type_for_sem(lo, &sem)
+}
+
+// ---------------------------------------------------------------------------
+// Aggregate ABI (docs/semantics.md §3.5; shared with semantic/check)
+// ---------------------------------------------------------------------------
+
+fn is_aggregate_value(lo: &mut Lowerer, ty: u32) -> bool {
+    mut sem = types.new_sem_type(types.void_kind())
+    { read_sem(lo, ty, &mut sem) }
+    let struct_hit = sem.kind == (types.struct_kind() as u8)
+    let applied_struct_hit = sem.kind == (types.applied_struct_kind() as u8)
+    let enum_hit = sem.kind == (types.enum_kind() as u8)
+    let applied_enum_hit = sem.kind == (types.applied_enum_kind() as u8)
+    let fn_hit = sem.kind == (types.function_kind() as u8)
+    let array_hit = sem.kind == (types.array_kind() as u8)
+    let slice_hit = sem.kind == (types.slice_kind() as u8)
+    return struct_hit || applied_struct_hit || enum_hit || applied_enum_hit || fn_hit || array_hit || slice_hit
+}
+
+fn struct_byte_size(lo: &mut Lowerer, decl: u32) -> u64 {
+    let node = node_at(lo, decl)
+    if node.kind != (ast.struct_decl_kind() as u8) { return 0 }
+    let fields = ast.list1_of(&node)
+    return fields.len as u64 * 8
+}
+
+// Byte size of an aggregate type, or eight bytes for scalar values.
+fn aggregate_byte_size(lo: &mut Lowerer, ty: u32) -> u64 {
+    mut sem = types.new_sem_type(types.void_kind())
+    { read_sem(lo, ty, &mut sem) }
+    if sem.kind == (types.struct_kind() as u8) { return struct_byte_size(lo, sem.decl) }
+    if sem.kind == (types.applied_struct_kind() as u8) { return struct_byte_size(lo, sem.decl) }
+    if sem.kind == (types.slice_kind() as u8) { return 16 }
+    if sem.kind == (types.function_kind() as u8) { return emit_ir.fn_value_size_bytes() as u64 }
+    if sem.kind == (types.enum_kind() as u8) || sem.kind == (types.applied_enum_kind() as u8) { return 16 }
+    if sem.kind == (types.array_kind() as u8) {
+        mut elem = 8 as u64
+        mut elem_sem = types.new_sem_type(types.void_kind())
+        { read_sem(lo, sem.elem, &mut elem_sem) }
+        if elem_sem.kind == (types.int_kind() as u8) && elem_sem.bits == 8 {
+            elem = 1
+        } else {
+            elem = aggregate_byte_size(lo, sem.elem)
+        }
+        return sem.size * elem
+    }
+    if sem.kind == (types.int_kind() as u8) && sem.bits == 8 { return 1 }
+    return 8
+}
+
+// Large aggregates are returned through caller-owned hidden storage.
+fn needs_sret(lo: &mut Lowerer, ty: u32) -> bool {
+    return is_aggregate_value(lo, ty) && aggregate_byte_size(lo, ty) > inline_aggregate_limit
+}
+
+// Number of machine argument slots used by one visible parameter. Aggregates
+// through 16 bytes split into eight-byte classes; larger values pass by
+// pointer.
+fn abi_param_count(lo: &mut Lowerer, ty: u32) -> u32 {
+    if !is_aggregate_value(lo, ty) { return 1 }
+    let size = aggregate_byte_size(lo, ty)
+    if size > inline_aggregate_limit { return 1 }
+    mut words = (size + 7) / 8
+    if words < 1 { words = 1 }
+    return words as u32
+}
+
+// Storage size of one stack slot for a value of type `ty`.
+fn var_slot_size(lo: &mut Lowerer, ty: u32) -> u32 {
+    mut sem = types.new_sem_type(types.void_kind())
+    { read_sem(lo, ty, &mut sem) }
+    if sem.kind == (types.struct_kind() as u8) { return struct_byte_size(lo, sem.decl) as u32 }
+    if sem.kind == (types.applied_struct_kind() as u8) { return struct_byte_size(lo, sem.decl) as u32 }
+    if sem.kind == (types.enum_kind() as u8) || sem.kind == (types.applied_enum_kind() as u8) { return 16 }
+    if sem.kind == (types.slice_kind() as u8) { return 16 }
+    if sem.kind == (types.function_kind() as u8) { return emit_ir.fn_value_size_bytes() }
+    if sem.kind == (types.applied_fn_kind() as u8) { return emit_ir.fn_value_size_bytes() }
+    if sem.kind == (types.array_kind() as u8) {
+        let bytes = aggregate_byte_size(lo, ty)
+        if bytes < 8 { return 8 }
+        return bytes as u32
+    }
+    return 8
+}
+
+fn alloc_var_slot(lo: &mut Lowerer, ty: u32) -> u32 {
+    let size = var_slot_size(lo, ty)
+    return b_alloca_bytes(lo, lo.ptr_ty, size)
+}
+
+// Copy an aggregate into independent destination storage. Two-slot and
+// smaller values stay on the direct slot path; larger values make one
+// external runtime call with the full byte length.
+fn copy_aggregate(lo: &mut Lowerer, dst: u32, src: u32, ty: u32) {
+    let size = aggregate_byte_size(lo, ty)
+    if size > inline_aggregate_limit {
+        let len = b_int_const(lo, lo.i64_ty, size as i64)
+        mut args = list.new[u32]()
+        { let _ = list.append(&mut args, dst) }
+        { let _ = list.append(&mut args, src) }
+        { let _ = list.append(&mut args, len) }
+        { let _ = b_extern_call(lo, "wfr_std_memcpy", lo.i64_ty, args.data, args.len) }
+        return
+    }
+    mut offset: u64 = 0
+    while offset < size {
+        let src_offset = b_int_const(lo, lo.i64_ty, offset as i64)
+        let src_addr = b_ptr_add(lo, lo.ptr_ty, src, src_offset)
+        let loaded = b_load(lo, lo.i64_ty, src_addr)
+        let dst_offset = b_int_const(lo, lo.i64_ty, offset as i64)
+        let dst_addr = b_ptr_add(lo, lo.ptr_ty, dst, dst_offset)
+        { let _ = b_store(lo, lo.i64_ty, dst_addr, loaded) }
+        offset += 8
+    }
+}
+
+// Zero all storage for an aggregate, using the same inline/bulk boundary as
+// aggregate copies.
+fn zero_aggregate(lo: &mut Lowerer, dst: u32, ty: u32) {
+    let size = aggregate_byte_size(lo, ty)
+    if size > inline_aggregate_limit {
+        let zero = b_int_const(lo, lo.i64_ty, 0)
+        let len = b_int_const(lo, lo.i64_ty, size as i64)
+        mut args = list.new[u32]()
+        { let _ = list.append(&mut args, dst) }
+        { let _ = list.append(&mut args, zero) }
+        { let _ = list.append(&mut args, len) }
+        { let _ = b_extern_call(lo, "wfr_std_memset", lo.i64_ty, args.data, args.len) }
+        return
+    }
+    mut offset: u64 = 0
+    while offset < size {
+        let offset_value = b_int_const(lo, lo.i64_ty, offset as i64)
+        let dst_addr = b_ptr_add(lo, lo.ptr_ty, dst, offset_value)
+        let zero = b_int_const(lo, lo.i64_ty, 0)
+        { let _ = b_store(lo, lo.i64_ty, dst_addr, zero) }
+        offset += 8
+    }
+}
+
+// Give every aggregate call result storage owned by the caller. Large results
+// already occupy the hidden slot; small results arrive as a pointer into the
+// callee's frame and must be copied before another call can reuse that frame.
+fn own_call_result(lo: &mut Lowerer, value: u32, ret_ty: u32) -> u32 {
+    if !is_aggregate_value(lo, ret_ty) || needs_sret(lo, ret_ty) { return value }
+    let owned = alloc_var_slot(lo, ret_ty)
+    { copy_aggregate(lo, owned, value, ret_ty) }
+    return owned
+}
+
+// Append visible arguments in the internal register-class ABI. Small
+// aggregates contribute their words directly. A large aggregate is copied
+// before its address crosses the call boundary, so callee mutation cannot
+// alias the caller's value.
+fn append_abi_args(lo: &mut Lowerer, vals: &mut list.List[u32], args_addr: usize, args_count: usize, param_types_addr: usize) {
+    mut i: usize = 0
+    while i < args_count {
+        let arg = list.read_at[u32](args_addr, i)
+        let param_ty = list.read_at[u32](param_types_addr, i)
+        if !is_aggregate_value(lo, param_ty) {
+            { let _ = list.append(vals, arg) }
+            i += 1 as usize
+            continue
+        }
+        let size = aggregate_byte_size(lo, param_ty)
+        if size > inline_aggregate_limit {
+            let copy = alloc_var_slot(lo, param_ty)
+            { copy_aggregate(lo, copy, arg, param_ty) }
+            { let _ = list.append(vals, copy) }
+            i += 1 as usize
+            continue
+        }
+        let count = abi_param_count(lo, param_ty)
+        mut word: u32 = 0
+        while word < count {
+            if word == 0 {
+                let loaded = b_load(lo, lo.i64_ty, arg)
+                { let _ = list.append(vals, loaded) }
+            } else {
+                let offset = b_int_const(lo, lo.i64_ty, (word as i64) * 8)
+                let address = b_ptr_add(lo, lo.ptr_ty, arg, offset)
+                let loaded = b_load(lo, lo.i64_ty, address)
+                { let _ = list.append(vals, loaded) }
+            }
+            word += 1 as u32
+        }
+        i += 1 as usize
+    }
+}
+
+// Call an internal function with its explicit env argument, if it has one.
+// The hidden return slot follows env and precedes all visible arguments.
+fn build_internal_call(lo: &mut Lowerer, fidx: u32, ret_ty: u32, has_env: u8, env: u32, args_addr: usize, args_count: usize) -> u32 {
+    mut vals = list.new[u32]()
+    if has_env != 0 {
+        { let _ = list.append(&mut vals, env) }
+    }
+    if needs_sret(lo, ret_ty) {
+        { let _ = list.append(&mut vals, alloc_var_slot(lo, ret_ty)) }
+    }
+    let param_types = param_types_of(lo, fidx)
+    { append_abi_args(lo, &mut vals, args_addr, args_count, param_types.data) }
+    let call_ty = ir_type_for(lo, ret_ty)
+    let result = b_call(lo, fidx, call_ty, vals.data, vals.len)
+    return own_call_result(lo, result, ret_ty)
+}
+
+// Call a fn value. `call_ptr` supplies env as argument zero, so its first
+// explicit argument is the hidden return slot when one is required.
+fn build_indirect_call(lo: &mut Lowerer, callee: u32, ret_ty: u32, param_types_addr: usize, args_addr: usize, args_count: usize) -> u32 {
+    mut vals = list.new[u32]()
+    if needs_sret(lo, ret_ty) {
+        { let _ = list.append(&mut vals, alloc_var_slot(lo, ret_ty)) }
+    }
+    { append_abi_args(lo, &mut vals, args_addr, args_count, param_types_addr) }
+    let call_ty = ir_type_for(lo, ret_ty)
+    let result = b_call_ptr(lo, call_ty, callee, vals.data, vals.len)
+    return own_call_result(lo, result, ret_ty)
+}
+
+// Reconstruct a by-value parameter in callee-owned storage. Small aggregates
+// arrive as individual words; large ones already name the caller's
+// independent argument copy and need no second copy here.
+fn materialize_param(lo: &mut Lowerer, ty: u32, cursor: &mut u32) -> u32 {
+    let count = abi_param_count(lo, ty)
+    let base = cursor.*
+    cursor.* = base + count
+    if !is_aggregate_value(lo, ty) || aggregate_byte_size(lo, ty) > inline_aggregate_limit {
+        return b_param(lo, base)
+    }
+    let slot = alloc_var_slot(lo, ty)
+    mut word: u32 = 0
+    while word < count {
+        let value = b_param(lo, base + word)
+        if word == 0 {
+            { let _ = b_store(lo, lo.i64_ty, slot, value) }
+        } else {
+            let offset = b_int_const(lo, lo.i64_ty, (word as i64) * 8)
+            let address = b_ptr_add(lo, lo.ptr_ty, slot, offset)
+            { let _ = b_store(lo, lo.i64_ty, address, value) }
+        }
+        word += 1 as u32
+    }
+    return slot
+}
+
+// ---------------------------------------------------------------------------
+// Registry and binding storage
+// ---------------------------------------------------------------------------
+
+fn registry_put_fn(lo: &mut Lowerer, node: u32, fidx: u32) {
+    let registry = registry_of(lo)
+    mut m = map.Map[u32, u32]{
+        .states = registry.fn_by_node_states,
+        .keys = registry.fn_by_node_keys,
+        .values = registry.fn_by_node_values,
+        .capacity = registry.fn_by_node_capacity,
+        .count = registry.fn_by_node_count,
+        .tombstones = registry.fn_by_node_tombstones,
+    }
+    { let _ = map.set(&mut m, node, fidx, hash_node, eq_node) }
+    registry.fn_by_node_states = m.states
+    registry.fn_by_node_keys = m.keys
+    registry.fn_by_node_values = m.values
+    registry.fn_by_node_capacity = m.capacity
+    registry.fn_by_node_count = m.count
+    registry.fn_by_node_tombstones = m.tombstones
+}
+
+fn registry_get_fn(lo: &mut Lowerer, node: u32, out: &mut u32) -> bool {
+    let registry = registry_of(lo)
+    let m = map.Map[u32, u32]{
+        .states = registry.fn_by_node_states,
+        .keys = registry.fn_by_node_keys,
+        .values = registry.fn_by_node_values,
+        .capacity = registry.fn_by_node_capacity,
+        .count = registry.fn_by_node_count,
+        .tombstones = registry.fn_by_node_tombstones,
+    }
+    let slot = { map.find_occupied(&m, node, hash_node, eq_node) }
+    return match slot {
+        Some(index) => {
+            let idx: usize = index
+            out.* = list.read_at[u32](m.values, idx)
+            true
+        },
+        None => {
+            out.* = 0
+            false
+        },
+    }
+}
+
+fn registry_put_global(lo: &mut Lowerer, node: u32, global: u32) {
+    let registry = registry_of(lo)
+    mut m = map.Map[u32, u32]{
+        .states = registry.global_by_node_states,
+        .keys = registry.global_by_node_keys,
+        .values = registry.global_by_node_values,
+        .capacity = registry.global_by_node_capacity,
+        .count = registry.global_by_node_count,
+        .tombstones = registry.global_by_node_tombstones,
+    }
+    { let _ = map.set(&mut m, node, global, hash_node, eq_node) }
+    registry.global_by_node_states = m.states
+    registry.global_by_node_keys = m.keys
+    registry.global_by_node_values = m.values
+    registry.global_by_node_capacity = m.capacity
+    registry.global_by_node_count = m.count
+    registry.global_by_node_tombstones = m.tombstones
+}
+
+fn registry_get_global(lo: &mut Lowerer, node: u32, out: &mut u32) -> bool {
+    let registry = registry_of(lo)
+    let m = map.Map[u32, u32]{
+        .states = registry.global_by_node_states,
+        .keys = registry.global_by_node_keys,
+        .values = registry.global_by_node_values,
+        .capacity = registry.global_by_node_capacity,
+        .count = registry.global_by_node_count,
+        .tombstones = registry.global_by_node_tombstones,
+    }
+    let slot = { map.find_occupied(&m, node, hash_node, eq_node) }
+    return match slot {
+        Some(index) => {
+            let idx: usize = index
+            out.* = list.read_at[u32](m.values, idx)
+            true
+        },
+        None => {
+            out.* = 0
+            false
+        },
+    }
+}
+
+fn registry_put_param_types(lo: &mut Lowerer, fidx: u32, items: list.List[u32]) {
+    let registry = registry_of(lo)
+    mut m = map.Map[u32, ParamTypes]{
+        .states = registry.param_types_states,
+        .keys = registry.param_types_keys,
+        .values = registry.param_types_values,
+        .capacity = registry.param_types_capacity,
+        .count = registry.param_types_count,
+        .tombstones = registry.param_types_tombstones,
+    }
+    let record = ParamTypes{ .data = items.data, .len = items.len, .capacity = items.capacity }
+    { let _ = map.set(&mut m, fidx, record, hash_node, eq_node) }
+    registry.param_types_states = m.states
+    registry.param_types_keys = m.keys
+    registry.param_types_values = m.values
+    registry.param_types_capacity = m.capacity
+    registry.param_types_count = m.count
+    registry.param_types_tombstones = m.tombstones
+}
+
+fn param_types_of(lo: &mut Lowerer, fidx: u32) -> ParamTypes {
+    let registry = registry_of(lo)
+    let m = map.Map[u32, ParamTypes]{
+        .states = registry.param_types_states,
+        .keys = registry.param_types_keys,
+        .values = registry.param_types_values,
+        .capacity = registry.param_types_capacity,
+        .count = registry.param_types_count,
+        .tombstones = registry.param_types_tombstones,
+    }
+    let slot = { map.find_occupied(&m, fidx, hash_node, eq_node) }
+    return match slot {
+        Some(index) => {
+            let idx: usize = index
+            list.read_at[ParamTypes](m.values, idx)
+        },
+        None => empty_param_types(),
+    }
+}
+
+fn params_map(lo: &mut Lowerer) -> map.Map[String, Binding] {
+    return map.Map[String, Binding]{
+        .states = lo.params_states,
+        .keys = lo.params_keys,
+        .values = lo.params_values,
+        .capacity = lo.params_capacity,
+        .count = lo.params_count,
+        .tombstones = lo.params_tombstones,
+    }
+}
+
+fn store_params_map(lo: &mut Lowerer, m: map.Map[String, Binding]) {
+    lo.params_states = m.states
+    lo.params_keys = m.keys
+    lo.params_values = m.values
+    lo.params_capacity = m.capacity
+    lo.params_count = m.count
+    lo.params_tombstones = m.tombstones
+}
+
+fn locals_map(lo: &mut Lowerer) -> map.Map[String, Binding] {
+    return map.Map[String, Binding]{
+        .states = lo.locals_states,
+        .keys = lo.locals_keys,
+        .values = lo.locals_values,
+        .capacity = lo.locals_capacity,
+        .count = lo.locals_count,
+        .tombstones = lo.locals_tombstones,
+    }
+}
+
+fn store_locals_map(lo: &mut Lowerer, m: map.Map[String, Binding]) {
+    lo.locals_states = m.states
+    lo.locals_keys = m.keys
+    lo.locals_values = m.values
+    lo.locals_capacity = m.capacity
+    lo.locals_count = m.count
+    lo.locals_tombstones = m.tombstones
+}
+
+fn lookup_param(lo: &mut Lowerer, name: String, out: &mut Binding) -> bool {
+    let m = params_map(lo)
+    return read_binding_slot(&m, name, out)
+}
+
+fn lookup_local(lo: &mut Lowerer, name: String, out: &mut Binding) -> bool {
+    let m = locals_map(lo)
+    return read_binding_slot(&m, name, out)
+}
+
+// Struct-valued map reads go through the occupied slot directly: the value is
+// copied out of the values storage rather than through an Option payload.
+fn read_binding_slot(m: &map.Map[String, Binding], name: String, out: &mut Binding) -> bool {
+    let slot = { map.find_occupied(m, name, hash_text, eq_text) }
+    return match slot {
+        Some(index) => {
+            let idx: usize = index
+            out.* = list.read_at[Binding](m.values, idx)
+            true
+        },
+        None => {
+            out.* = no_binding()
+            false
+        },
+    }
+}
+
+fn has_local(lo: &mut Lowerer, name: String) -> bool {
+    let m = locals_map(lo)
+    mut found_binding = no_binding()
+    return read_binding_slot(&m, name, &mut found_binding)
+}
+
+fn has_param(lo: &mut Lowerer, name: String) -> bool {
+    let m = params_map(lo)
+    mut found_binding = no_binding()
+    return read_binding_slot(&m, name, &mut found_binding)
+}
+
+// Bind a parameter or local, shadowing any outer binding of the same name.
+fn bind_binding(lo: &mut Lowerer, params: u8, name: String, binding: Binding) {
+    let name_descriptor = unsafe { (&name) as usize }
+    let name_data = unsafe { (name_descriptor as &u64).* } as usize
+    mut shadow = ShadowEntry{ .name_data = name_data, .name_len = name.len as usize, .has_prev = 0, .prev = no_binding() }
+    if params != 0 {
+        let m = params_map(lo)
+        mut prev = no_binding()
+        let had_prev = { read_binding_slot(&m, name, &mut prev) }
+        if had_prev {
+            shadow.has_prev = 1
+            shadow.prev = prev
+        }
+        mut updated = m
+        { let _ = map.set(&mut updated, name, binding, hash_text, eq_text) }
+        { store_params_map(lo, updated) }
+    } else {
+        let m = locals_map(lo)
+        mut prev = no_binding()
+        let had_prev = { read_binding_slot(&m, name, &mut prev) }
+        if had_prev {
+            shadow.has_prev = 1
+            shadow.prev = prev
+        }
+        mut updated = m
+        { let _ = map.set(&mut updated, name, binding, hash_text, eq_text) }
+        { store_locals_map(lo, updated) }
+    }
+    mut shadows = list.List[ShadowEntry]{ .data = lo.shadows_data, .len = lo.shadows_len, .capacity = lo.shadows_capacity }
+    { let _ = list.append(&mut shadows, shadow) }
+    lo.shadows_data = shadows.data
+    lo.shadows_len = shadows.len
+    lo.shadows_capacity = shadows.capacity
+}
+
+// Restore every binding shadowed inside the current scope.
+fn pop_local_scope(lo: &mut Lowerer, marker: usize) {
+    mut shadows = list.List[ShadowEntry]{ .data = lo.shadows_data, .len = lo.shadows_len, .capacity = lo.shadows_capacity }
+    while shadows.len > marker {
+        let entry = list.read_at[ShadowEntry](shadows.data, shadows.len - 1 as usize)
+        let name = mem.raw_slice[u8](entry.name_data, entry.name_len)
+        if entry.has_prev != 0 {
+            let m = locals_map(lo)
+            mut updated = m
+            { let _ = map.set(&mut updated, name, entry.prev, hash_text, eq_text) }
+            { store_locals_map(lo, updated) }
+        } else {
+            let m = locals_map(lo)
+            mut updated = m
+            { let _ = map.remove(&mut updated, name, hash_text, eq_text) }
+            { store_locals_map(lo, updated) }
+        }
+        shadows.len -= 1 as usize
+    }
+    lo.shadows_data = shadows.data
+    lo.shadows_len = shadows.len
+    lo.shadows_capacity = shadows.capacity
+}
+
+// Bind a function parameter directly: parameters never shadow and are never
+// recorded on the shadow stack.
+fn put_param(lo: &mut Lowerer, name: String, binding: Binding) {
+    let m = params_map(lo)
+    mut updated = m
+    { let _ = map.set(&mut updated, name, binding, hash_text, eq_text) }
+    { store_params_map(lo, updated) }
+}
+
+// Spill a scalar parameter on its first address-of: later references alias
+// the same slot.
+fn update_param_address(lo: &mut Lowerer, name: String, address: u32) {
+    mut binding = no_binding()
+    let m = params_map(lo)
+    let found = { read_binding_slot(&m, name, &mut binding) }
+    if !found { return }
+    binding.address = address
+    put_param(lo, name, binding)
+}
+
+// The visible semantic parameter type at hidden-slot reconstruction position
+// `index`, for the function whose body is being lowered.
+fn current_param_type_of(lo: &mut Lowerer, index: usize) -> u32 {
+    let fidx = lo.current_fn
+    let signatures = param_types_of(lo, fidx)
+    return list.read_at[u32](signatures.data, index)
+}
+
+// Push a runtime region handle for the dynamic extent of a `region` body.
+fn push_region_handle(lo: &mut Lowerer, handle: u32) {
+    mut items = active_regions_list(lo)
+    { let _ = list.append(&mut items, handle) }
+    { store_active_regions(lo, items) }
+}
+
+fn pop_region_handle(lo: &mut Lowerer) {
+    mut items = active_regions_list(lo)
+    if items.len > 0 { items.len -= 1 as usize }
+    { store_active_regions(lo, items) }
+}
+
+// The outermost syntax node of a constant position, unwrapping parentheses
+// and comptime wrappers.
+fn constant_syntax_node(lo: &mut Lowerer, idx: u32) -> ast.Node {
+    mut current = idx
+    while true {
+        let node = node_at(lo, current)
+        if node.kind == (ast.paren_expr_kind() as u8) || node.kind == (ast.comptime_expr_kind() as u8) {
+            current = node.child0
+            continue
+        }
+        return node
+    }
+}
+
+// Clear all per-function bindings.
+fn clear_bindings(lo: &mut Lowerer) {
+    { store_params_map(lo, map.new[String, Binding]()) }
+    { store_locals_map(lo, map.new[String, Binding]()) }
+    lo.shadows_data = 0
+    lo.shadows_len = 0
+    lo.shadows_capacity = 0
+    lo.pending_defers_data = 0
+    lo.pending_defers_len = 0
+    lo.pending_defers_capacity = 0
+}
+
+fn all_functions(lo: &mut Lowerer) -> list.List[FuncEntry] {
+    return list.List[FuncEntry]{ .data = lo.all_functions_data, .len = lo.all_functions_len, .capacity = lo.all_functions_capacity }
+}
+
+fn store_all_functions(lo: &mut Lowerer, items: list.List[FuncEntry]) {
+    lo.all_functions_data = items.data
+    lo.all_functions_len = items.len
+    lo.all_functions_capacity = items.capacity
+}
+
+fn push_function_entry(lo: &mut Lowerer, kind: u8, node: u32, fidx: u32, ret_ty: u32) {
+    mut items = all_functions(lo)
+    { let _ = list.append(&mut items, FuncEntry{ .kind = kind, .node = node, .fidx = fidx, .ret_ty = ret_ty }) }
+    { store_all_functions(lo, items) }
+}
+
+// ---------------------------------------------------------------------------
+// Lifted composition bodies
+// ---------------------------------------------------------------------------
+
+fn composition_bodies(lo: &mut Lowerer) -> list.List[CompositionBody] {
+    return list.List[CompositionBody]{ .data = lo.composition_bodies_data, .len = lo.composition_bodies_len, .capacity = lo.composition_bodies_capacity }
+}
+
+// Record a lifted composition body; its function entry carries the body's
+// index in `node` (kind body_composition).
+fn push_composition_body(lo: &mut Lowerer, body: CompositionBody, fidx: u32, ret_ty: u32) {
+    mut items = composition_bodies(lo)
+    mut index: u32 = items.len as u32
+    { let _ = list.append(&mut items, body) }
+    lo.composition_bodies_data = items.data
+    lo.composition_bodies_len = items.len
+    lo.composition_bodies_capacity = items.capacity
+    { push_function_entry(lo, body_composition_kind(), index, fidx, ret_ty) }
+}
+
+fn loop_targets_list(lo: &mut Lowerer) -> list.List[LoopTarget] {
+    return list.List[LoopTarget]{ .data = lo.loop_targets_data, .len = lo.loop_targets_len, .capacity = lo.loop_targets_capacity }
+}
+
+fn store_loop_targets(lo: &mut Lowerer, items: list.List[LoopTarget]) {
+    lo.loop_targets_data = items.data
+    lo.loop_targets_len = items.len
+    lo.loop_targets_capacity = items.capacity
+}
+
+fn active_regions_list(lo: &mut Lowerer) -> list.List[u32] {
+    return list.List[u32]{ .data = lo.active_regions_data, .len = lo.active_regions_len, .capacity = lo.active_regions_capacity }
+}
+
+fn store_active_regions(lo: &mut Lowerer, items: list.List[u32]) {
+    lo.active_regions_data = items.data
+    lo.active_regions_len = items.len
+    lo.active_regions_capacity = items.capacity
+}
+
+// The inline-aggregate boundary as a callable member: module let bindings
+// are not visible across imports.
+fn inline_limit() -> u64 {
+    return inline_aggregate_limit
+}
+
+// Address of the current value of one global (a data slot in the module's
+// static storage).
+fn global_address(lo: &mut Lowerer, decl: u32, use_idx: u32) -> u32 {
+    mut global: u32 = 0
+    let found = { registry_get_global(lo, decl, &mut global) }
+    if !found {
+        codegen_error(lo, "global has no static-data lowering")
+        return no_value()
+    }
+    return b_global_addr(lo, lo.ptr_ty, global)
+}
+
+// ---------------------------------------------------------------------------
+// String literals
+// ---------------------------------------------------------------------------
+
+// Decode a string token body (raw source between the quotes) into literal
+// bytes.
+fn unescape(raw: String) -> String {
+    mut out = string_builder.new()
+    let total = raw.len as usize
+    mut i: usize = 0
+    while i < total {
+        let ch = raw[i]
+        if ch != '\\' || i + 1 as usize >= total {
+            { let _ = string_builder.append_byte(&mut out, ch) }
+            i += 1 as usize
+            continue
+        }
+        let esc = raw[i + 1 as usize]
+        if esc == 'n' {
+            { let _ = string_builder.append_byte(&mut out, '\n') }
+        } else if esc == 'r' {
+            { let _ = string_builder.append_byte(&mut out, '\r') }
+        } else if esc == 't' {
+            { let _ = string_builder.append_byte(&mut out, '\t') }
+        } else if esc == '0' {
+            { let _ = string_builder.append_byte(&mut out, 0) }
+        } else if esc == '\\' {
+            { let _ = string_builder.append_byte(&mut out, '\\') }
+        } else if esc == '"' {
+            { let _ = string_builder.append_byte(&mut out, '"') }
+        } else if esc == '\'' {
+            { let _ = string_builder.append_byte(&mut out, '\'') }
+        } else {
+            // Unknown escape: keep both characters verbatim.
+            { let _ = string_builder.append_byte(&mut out, '\\') }
+            { let _ = string_builder.append_byte(&mut out, esc) }
+        }
+        i += 2 as usize
+    }
+    return mem.raw_slice[u8](out.data, out.len)
+}
+
+// Build (or reuse) the string-literal global for `bytes` and return the
+// address of a fresh 16-byte slice descriptor for it.
+fn build_string_literal(lo: &mut Lowerer, bytes: []u8) -> u32 {
+    let global = b_literal_global(lo, bytes)
+    let repr = b_alloca_bytes(lo, lo.ptr_ty, slice_size)
+    let data = b_global_addr(lo, lo.ptr_ty, global)
+    let data_offset = b_int_const(lo, lo.i64_ty, slice_data_offset as i64)
+    let data_addr = b_ptr_add(lo, lo.ptr_ty, repr, data_offset)
+    { let _ = b_store(lo, lo.ptr_ty, data_addr, data) }
+    let len_offset = b_int_const(lo, lo.i64_ty, slice_len_offset as i64)
+    let len_addr = b_ptr_add(lo, lo.ptr_ty, repr, len_offset)
+    let length = b_int_const(lo, lo.i64_ty, bytes.len as i64)
+    { let _ = b_store(lo, lo.i64_ty, len_addr, length) }
+    return repr
+}
+
+// ---------------------------------------------------------------------------
+// Slices
+// ---------------------------------------------------------------------------
+
+// A fresh 16-byte slice descriptor over `data` and `len`, in the current
+// frame.
+fn build_slice_repr(lo: &mut Lowerer, data: u32, len: u32) -> u32 {
+    let repr = b_alloca_bytes(lo, lo.ptr_ty, slice_size)
+    let data_offset = b_int_const(lo, lo.i64_ty, slice_data_offset as i64)
+    let data_addr = b_ptr_add(lo, lo.ptr_ty, repr, data_offset)
+    { let _ = b_store(lo, lo.ptr_ty, data_addr, data) }
+    let len_offset = b_int_const(lo, lo.i64_ty, slice_len_offset as i64)
+    let len_addr = b_ptr_add(lo, lo.ptr_ty, repr, len_offset)
+    { let _ = b_store(lo, lo.i64_ty, len_addr, len) }
+    return repr
+}
+
+fn load_slice_data(lo: &mut Lowerer, slice: u32) -> u32 {
+    let offset = b_int_const(lo, lo.i64_ty, slice_data_offset as i64)
+    let addr = b_ptr_add(lo, lo.ptr_ty, slice, offset)
+    return b_load(lo, lo.ptr_ty, addr)
+}
+
+fn load_slice_len(lo: &mut Lowerer, slice: u32) -> u32 {
+    let offset = b_int_const(lo, lo.i64_ty, slice_len_offset as i64)
+    let addr = b_ptr_add(lo, lo.ptr_ty, slice, offset)
+    return b_load(lo, lo.i64_ty, addr)
+}
+
+// ---------------------------------------------------------------------------
+// Enum variants
+// ---------------------------------------------------------------------------
+
+// The compiler-provided Option/Result declarations, scanned once from the
+// shared node pool (they carry the prelude source id).
+fn implicit_decls(lo: &mut Lowerer) -> list.List[ast.NodeIdx] {
+    return list.List[ast.NodeIdx]{ .data = lo.implicit_data, .len = lo.implicit_len, .capacity = lo.implicit_capacity }
+}
+
+fn scan_implicit_decls(lo: &mut Lowerer) {
+    if lo.implicit_scanned != 0 { return }
+    let graph = graph_of(lo)
+    let nodes = module_graph.nodes_of(graph)
+    mut found = list.new[ast.NodeIdx]()
+    mut index: usize = 0
+    while index < nodes.len {
+        let node = list.read_at[ast.Node](nodes.data, index)
+        if node.kind == (ast.enum_decl_kind() as u8) && node.ref0_source == resolve.prelude_source_id_value() {
+            { let _ = list.append(&mut found, ast.index(index as u32)) }
+        }
+        index += 1 as usize
+    }
+    lo.implicit_data = found.data
+    lo.implicit_len = found.len
+    lo.implicit_capacity = found.capacity
+    lo.implicit_scanned = 1
+}
+
+struct VariantInfo {
+    enum_decl: u32,
+    variant_node: u32,
+    index: u32,
+}
+
+fn empty_variant_info() -> VariantInfo {
+    return VariantInfo{ .enum_decl = 0, .variant_node = 0, .index = 0 }
+}
+
+fn find_variant_in(lo: &mut Lowerer, declarations: list.List[ast.NodeIdx], name: String, out: &mut VariantInfo) -> bool {
+    mut decl_index: usize = 0
+    while decl_index < declarations.len {
+        let decl_id = list.read_at[ast.NodeIdx](declarations.data, decl_index)
+        let declaration = node_at(lo, decl_id.value)
+        if declaration.kind == (ast.enum_decl_kind() as u8) {
+            let variants = ast.list1_of(&declaration)
+            mut variant_index: usize = 0
+            while variant_index < variants.len {
+                let variant_id = list.read_at[ast.NodeIdx](variants.data, variant_index)
+                let variant = node_at(lo, variant_id.value)
+                if string_eq(name_of(lo, ast.ref0_of(&variant)), name) {
+                    out.enum_decl = decl_id.value
+                    out.variant_node = variant_id.value
+                    out.index = variant_index as u32
+                    return true
+                }
+                variant_index += 1 as usize
+            }
+        }
+        decl_index += 1 as usize
+    }
+    return false
+}
+
+// Resolve a bare variant name to its declaration: the module's own enums
+// first, then the compiler-provided Option/Result declarations.
+fn find_variant(lo: &mut Lowerer, name: String, out: &mut VariantInfo) -> bool {
+    { scan_implicit_decls(lo) }
+    let module_node = node_at(lo, lo.module_node)
+    if find_variant_in(lo, ast.list0_of(&module_node), name, out) { return true }
+    return find_variant_in(lo, implicit_decls(lo), name, out)
+}
+
+// Byte offset of enum payload slot `index`, after the 8-byte tag.
+fn enum_payload_offset(index: u64) -> u64 {
+    return 8 * (index + 1)
+}
+
+// Total byte size of an enum block holding `payload_count` payload slots.
+fn enum_size_for(payload_count: u64) -> u32 {
+    return (8 * (payload_count + 1)) as u32
+}
+
+// Whether `decl` is the entry module's `main`: the one function without the
+// hidden env parameter and with its bare symbol name (R14/R15).
+fn is_entry_main(lo: &mut Lowerer, decl: u32) -> bool {
+    let node = node_at(lo, decl)
+    if node.kind != (ast.fn_decl_kind() as u8) { return false }
+    let name = name_of(lo, ast.ref0_of(&node))
+    if !string_eq(name, "main") { return false }
+    if lo.module_id == no_index { return true }
+    return lo.entry_source_id != no_source && ast.ref0_of(&node).source_id == lo.entry_source_id
+}
+
+// ---------------------------------------------------------------------------
+// Materialized-composition state (R31b)
+// ---------------------------------------------------------------------------
+
+// Record the composition the expression being lowered produced; the next
+// `let` binding picks it up.
+fn set_pending_materialized(lo: &mut Lowerer, m: Materialized) {
+    lo.pending_mat = new_materialized(m)
+}
+
+// Take the pending materialized composition, if any.
+fn take_pending_materialized(lo: &mut Lowerer, out: &mut usize) -> bool {
+    out.* = lo.pending_mat
+    let had = lo.pending_mat != 0
+    lo.pending_mat = 0
+    return had
+}
+
+fn clear_pending_materialized(lo: &mut Lowerer) {
+    lo.pending_mat = 0
+}
+
+// Read a materialized record through its address.
+fn mat_of(address: usize) -> Materialized {
+    return unsafe { (address as &Materialized).* }
+}
+
+// ---------------------------------------------------------------------------
+// Env records
+// ---------------------------------------------------------------------------
+
+// Build a closure env record in the current frame from (type, value) pairs.
+// An empty capture set produces no record; the caller pairs the fn value
+// with a null env then (R8b).
+fn b_env_record(lo: &mut Lowerer, fields_addr: usize, fields_count: usize) -> u32 {
+    let m = ir_of(lo)
+    mut out = emit_ir.no_value()
+    { let _ = emit_ir.build_env_record(m, fields_addr, fields_count, &mut out) }
+    return out.value
+}
+
+// ---------------------------------------------------------------------------
+// Diagnostics
+// ---------------------------------------------------------------------------
+
+// Lowering cannot proceed past this node. The failure flag stops the run; the
+// driver reports the diagnostic (message wording is free, decisions are not).
+fn codegen_error(lo: &mut Lowerer, message: String) {
+    print("lowering error: " + message)
+    lo.failed = 1
+}

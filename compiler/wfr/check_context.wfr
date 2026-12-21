@@ -54,6 +54,45 @@ struct SourceLocation {
     col: u32,
 }
 
+fn empty_checker() -> Checker {
+    return Checker{
+        .pool_data = 0,
+        .pool_len = 0,
+        .pool_capacity = 0,
+        .node_types_data = 0,
+        .node_types_len = 0,
+        .node_types_capacity = 0,
+        .checked_data = 0,
+        .checked_len = 0,
+        .checked_capacity = 0,
+        .sources_data = 0,
+        .sources_len = 0,
+        .sources_capacity = 0,
+        .computed_data = 0,
+        .computed_len = 0,
+        .computed_capacity = 0,
+        .escaping_data = 0,
+        .escaping_len = 0,
+        .escaping_capacity = 0,
+        .origins_data = 0,
+        .origins_len = 0,
+        .origins_capacity = 0,
+        .builtins_data = 0,
+        .generics_data = 0,
+        .comptime_data = 0,
+        .active_instance = 0,
+        .current_source_id = 0,
+        .return_type = 0,
+        .inferred_ty = 0,
+        .unsafe_depth = 0,
+        .comptime_block_depth = 0,
+        .in_comptime = 0,
+        .in_function = 0,
+        .memory_safety = 0,
+        .failed = 0,
+    }
+}
+
 fn pool_of(ctx: &Checker) -> types.TypePool {
     return types.TypePool{ .types_data = ctx.pool_data, .types_len = ctx.pool_len, .types_capacity = ctx.pool_capacity }
 }

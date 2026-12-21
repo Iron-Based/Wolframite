@@ -1,0 +1,354 @@
+// Aggregate lowering: struct initializers and field addressing, array
+// literals, indexing and slicing with their bounds traps, and the lvalue
+// paths assignment and address-of share (docs/semantics.md §3.5).
+//
+// Module import graphs are acyclic (docs/syntax.md §4.5), so the recursion
+// into expressions passes through the `lower_expr` callback the flow module
+// hands in — the same convention the call module uses.
+
+import ast
+import emit_ir
+import lower
+import types
+import lib::list
+
+// ---------------------------------------------------------------------------
+// Struct layout
+// ---------------------------------------------------------------------------
+
+// Byte offset of a named field inside a struct: fields occupy one slot each
+// in declaration order. Reports `found = false` when the struct has no such
+// field.
+fn struct_field_offset(lo: &mut lower.Lowerer, decl: u32, field_name: String, out: &mut u64) -> bool {
+    let node = lower.node_at(lo, decl)
+    if node.kind != (ast.struct_decl_kind() as u8) { return false }
+    let fields = ast.list1_of(&node)
+    mut index: usize = 0
+    while index < fields.len {
+        let field_idx = list.read_at[ast.NodeIdx](fields.data, index)
+        let field = lower.node_at(lo, field_idx.value)
+        if string_eq(lower.name_of(lo, ast.ref0_of(&field)), field_name) {
+            out.* = 8 * (index as u64)
+            return true
+        }
+        index += 1 as usize
+    }
+    return false
+}
+
+// ---------------------------------------------------------------------------
+// Bounds traps
+// ---------------------------------------------------------------------------
+
+// Branch to a trap block unless `condition` holds; the valid path continues
+// in a fresh block.
+fn emit_trap_unless(lo: &mut lower.Lowerer, condition: u32) {
+    let valid_block = lower.b_append_block(lo)
+    let trap_block = lower.b_append_block(lo)
+    { let _ = lower.b_cond_br(lo, condition, valid_block, trap_block) }
+    { lower.b_set_block(lo, trap_block) }
+    { let _ = lower.b_trap(lo) }
+    lo.block_terminated = 1
+    { lower.b_set_block(lo, valid_block) }
+}
+
+// ---------------------------------------------------------------------------
+// Indexing and slicing
+// ---------------------------------------------------------------------------
+
+// Address of one element: `obj[index]` on an array or slice, bounds-checked.
+fn lower_index_addr(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32, out: &mut u32) -> bool {
+    let node = lower.node_at(lo, idx)
+    let obj = lower_expr(lo, node.child0)
+    let index = lower_expr(lo, node.child1)
+    let obj_ty = lower.expr_type(lo, node.child0)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, obj_ty, &mut sem) }
+    if sem.kind == (types.pointer_kind() as u8) {
+        { lower.read_sem(lo, sem.elem, &mut sem) }
+    }
+    if sem.kind == (types.array_kind() as u8) {
+        let len = lower.b_int_const(lo, lo.i64_ty, sem.size as i64)
+        let in_bounds = lower.b_icmp(lo, emit_ir.icmp_ult_opcode(), lo.bool_ty, index, len)
+        { emit_trap_unless(lo, in_bounds) }
+        let elem_size = lower.aggregate_byte_size(lo, sem.elem)
+        let stride = lower.b_int_const(lo, lo.i64_ty, elem_size as i64)
+        let offset = lower.b_binop(lo, emit_ir.mul_opcode(), lo.i64_ty, index, stride)
+        out.* = lower.b_ptr_add(lo, lo.ptr_ty, obj, offset)
+        return true
+    }
+    if sem.kind == (types.slice_kind() as u8) {
+        let len = lower.load_slice_len(lo, obj)
+        let in_bounds = lower.b_icmp(lo, emit_ir.icmp_ult_opcode(), lo.bool_ty, index, len)
+        { emit_trap_unless(lo, in_bounds) }
+        let data = lower.load_slice_data(lo, obj)
+        let stride = lower.b_int_const(lo, lo.i64_ty, lower.aggregate_byte_size(lo, sem.elem) as i64)
+        let offset = lower.b_binop(lo, emit_ir.mul_opcode(), lo.i64_ty, index, stride)
+        out.* = lower.b_ptr_add(lo, lo.ptr_ty, data, offset)
+        return true
+    }
+    { lower.codegen_error(lo, "index access is only lowered for String, array and slice values") }
+    return false
+}
+
+// `obj[index]` reads one element: aggregates keep their address shape,
+// scalars load.
+fn lower_index_access(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let index_node = lower.node_at(lo, node.child1)
+    if index_node.kind == (ast.range_expr_kind() as u8) {
+        return lower_slice(lo, lower_expr, idx)
+    }
+    mut elem_ptr: u32 = 0
+    let found = { lower_index_addr(lo, lower_expr, idx, &mut elem_ptr) }
+    if !found { return lower.no_value() }
+    let elem_ty = lower.expr_type(lo, idx)
+    if lower.is_aggregate_value(lo, elem_ty) { return elem_ptr }
+    return lower.b_load(lo, lower.ir_type_for(lo, elem_ty), elem_ptr)
+}
+
+// `obj[a..b]` creates a slice view over the same storage, bounds-checked as
+// one unit so no half-computed view can escape.
+fn lower_slice(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let range = lower.node_at(lo, node.child1)
+    let obj = lower_expr(lo, node.child0)
+    let obj_ty = lower.expr_type(lo, node.child0)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, obj_ty, &mut sem) }
+    if sem.kind == (types.pointer_kind() as u8) {
+        { lower.read_sem(lo, sem.elem, &mut sem) }
+    }
+    let start = if node_has_child(&range, 0) { lower_expr(lo, range.child0) } else { lower.b_int_const(lo, lo.i64_ty, 0) }
+
+    let data: u32
+    let len: u32
+    let elem_ty: u32
+    if sem.kind == (types.array_kind() as u8) {
+        data = obj
+        len = lower.b_int_const(lo, lo.i64_ty, sem.size as i64)
+        elem_ty = sem.elem
+    } else if sem.kind == (types.slice_kind() as u8) {
+        data = lower.load_slice_data(lo, obj)
+        len = lower.load_slice_len(lo, obj)
+        elem_ty = sem.elem
+    } else {
+        { lower.codegen_error(lo, "slicing requires an array or slice") }
+        return lower.no_value()
+    }
+    let end = if node_has_child(&range, 1) { lower_expr(lo, range.child1) } else { len }
+
+    // Unsigned checks reject negative bounds as well as start > end and
+    // end > len, before either the data pointer or new length is computed.
+    let ordered = lower.b_icmp(lo, emit_ir.icmp_ule_opcode(), lo.bool_ty, start, end)
+    let in_bounds = lower.b_icmp(lo, emit_ir.icmp_ule_opcode(), lo.bool_ty, end, len)
+    let valid = lower.b_binop(lo, emit_ir.and_opcode(), lo.bool_ty, ordered, in_bounds)
+    { emit_trap_unless(lo, valid) }
+
+    let stride = lower.b_int_const(lo, lo.i64_ty, lower.aggregate_byte_size(lo, elem_ty) as i64)
+    let offset = lower.b_binop(lo, emit_ir.mul_opcode(), lo.i64_ty, start, stride)
+    let sliced_data = lower.b_ptr_add(lo, lo.ptr_ty, data, offset)
+    let sliced_len = lower.b_binop(lo, emit_ir.sub_opcode(), lo.i64_ty, end, start)
+    return lower.build_slice_repr(lo, sliced_data, sliced_len)
+}
+
+fn node_has_child(node: &ast.Node, slot: usize) -> bool {
+    if slot == 0 { return node.child0 != 0 }
+    if slot == 1 { return node.child1 != 0 }
+    return node.child2 != 0
+}
+
+// ---------------------------------------------------------------------------
+// Aggregates
+// ---------------------------------------------------------------------------
+
+// An array literal: one stack block, each element stored at its byte offset.
+fn lower_array_literal(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let elements = ast.list0_of(&node)
+    let array_ty = lower.expr_type(lo, idx)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, array_ty, &mut sem) }
+    if sem.kind != (types.array_kind() as u8) {
+        { lower.codegen_error(lo, "array literal has no fixed array type") }
+        return lower.no_value()
+    }
+
+    let base = lower.alloc_var_slot(lo, array_ty)
+    let elem_ty = sem.elem
+    let elem_size = lower.aggregate_byte_size(lo, elem_ty)
+    mut index: usize = 0
+    while index < elements.len {
+        let element = list.read_at[ast.NodeIdx](elements.data, index)
+        let value = lower_expr(lo, element.value)
+        let byte_offset = elem_size * (index as u64)
+        let offset = lower.b_int_const(lo, lo.i64_ty, byte_offset as i64)
+        let addr = lower.b_ptr_add(lo, lo.ptr_ty, base, offset)
+        if lower.is_aggregate_value(lo, elem_ty) {
+            { lower.copy_aggregate(lo, addr, value, elem_ty) }
+        } else {
+            let store_ty = if elem_size < 8 { lower.ir_type_for(lo, elem_ty) } else { lo.i64_ty }
+            { let _ = lower.b_store(lo, store_ty, addr, value) }
+        }
+        index += 1 as usize
+    }
+    return base
+}
+
+// A struct initializer: one stack block laid out by the declaration. Each
+// field slot gets its initializer, or zero when omitted; a large initializer
+// with omitted fields clears the object in one runtime call.
+fn lower_struct_init(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32) -> u32 {
+    let node = lower.node_at(lo, idx)
+    let ty = lower.stored_type(lo, node.child0)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, ty, &mut sem) }
+    let is_struct = sem.kind == (types.struct_kind() as u8)
+    let is_applied = sem.kind == (types.applied_struct_kind() as u8)
+    if !is_struct && !is_applied {
+        { lower.codegen_error(lo, "struct init on a non-struct type") }
+        return lower.no_value()
+    }
+    // An applied struct has the layout of the declaration it was
+    // instantiated from, with the type arguments substituted into the field
+    // types (R20c, R25).
+    let decl_node = sem.decl
+
+    let base = lower.b_alloca_bytes(lo, lo.ptr_ty, lower.struct_byte_size(lo, decl_node) as u32)
+
+    let decl = lower.node_at(lo, decl_node)
+    let fields = ast.list1_of(&decl)
+    let inits = ast.list0_of(&node)
+
+    let bulk_zero = (inits.len as u64) < (fields.len as u64) && lower.aggregate_byte_size(lo, ty) > lower.inline_limit()
+    if bulk_zero {
+        { lower.zero_aggregate(lo, base, ty) }
+    }
+
+    mut index: usize = 0
+    while index < fields.len {
+        let field_idx = list.read_at[ast.NodeIdx](fields.data, index)
+        let field = lower.node_at(lo, field_idx.value)
+        let field_name = lower.name_of(lo, ast.ref0_of(&field))
+        mut init_val: u32 = 0
+        mut found_init = false
+        mut init_index: usize = 0
+        while init_index < inits.len {
+            let init_idx = list.read_at[ast.NodeIdx](inits.data, init_index)
+            let init_field = lower.node_at(lo, init_idx.value)
+            let init_name_ref = ast.ref0_of(&init_field)
+            let init_name = lower.name_of(lo, init_name_ref)
+            if string_eq(init_name, field_name) {
+                init_val = lower_expr(lo, init_field.child0)
+                found_init = true
+                break
+            }
+            init_index += 1 as usize
+        }
+        let offset = lower.b_int_const(lo, lo.i64_ty, (8 * index) as i64)
+        let addr = lower.b_ptr_add(lo, lo.ptr_ty, base, offset)
+        if found_init {
+            { let _ = lower.b_store(lo, lo.i64_ty, addr, init_val) }
+        } else if !bulk_zero {
+            let zero = lower.b_int_const(lo, lo.i64_ty, 0)
+            { let _ = lower.b_store(lo, lo.i64_ty, addr, zero) }
+        }
+        index += 1 as usize
+    }
+    return base
+}
+
+// Address of a field: `obj.field` on a struct or through a reference, and
+// the `.len` field of a slice. The object's value is the address of its
+// block, so the field address is a byte offset from it.
+fn lower_field_addr(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32, out: &mut u32) -> bool {
+    let node = lower.node_at(lo, idx)
+    let obj = lower_expr(lo, node.child0)
+    let obj_ty = lower.expr_type(lo, node.child0)
+    mut sem = types.new_sem_type(types.void_kind())
+    { lower.read_sem(lo, obj_ty, &mut sem) }
+    let field_name = lower.name_of(lo, ast.ref0_of(&node))
+
+    if string_eq(field_name, "len") {
+        mut len_sem = sem
+        if len_sem.kind == (types.pointer_kind() as u8) {
+            { lower.read_sem(lo, len_sem.elem, &mut len_sem) }
+        }
+        if len_sem.kind == (types.slice_kind() as u8) {
+            let off = lower.b_int_const(lo, lo.i64_ty, lower.slice_len() as i64)
+            out.* = lower.b_ptr_add(lo, lo.ptr_ty, obj, off)
+            return true
+        }
+    }
+
+    if sem.kind == (types.struct_kind() as u8) || sem.kind == (types.applied_struct_kind() as u8) {
+        mut offset: u64 = 0
+        let found_offset = { struct_field_offset(lo, sem.decl, field_name, &mut offset) }
+        if !found_offset {
+            { lower.codegen_error(lo, "no such field '" + field_name + "'") }
+            return false
+        }
+        let off = lower.b_int_const(lo, lo.i64_ty, offset as i64)
+        out.* = lower.b_ptr_add(lo, lo.ptr_ty, obj, off)
+        return true
+    }
+    if sem.kind == (types.pointer_kind() as u8) {
+        mut pointee = types.new_sem_type(types.void_kind())
+        { lower.read_sem(lo, sem.elem, &mut pointee) }
+        if pointee.kind == (types.struct_kind() as u8) || pointee.kind == (types.applied_struct_kind() as u8) {
+            mut offset: u64 = 0
+            let found_offset = { struct_field_offset(lo, pointee.decl, field_name, &mut offset) }
+            if !found_offset {
+                { lower.codegen_error(lo, "no such field '" + field_name + "'") }
+                return false
+            }
+            let off = lower.b_int_const(lo, lo.i64_ty, offset as i64)
+            out.* = lower.b_ptr_add(lo, lo.ptr_ty, obj, off)
+            return true
+        }
+    }
+    { lower.codegen_error(lo, "field access on a non-struct type") }
+    return false
+}
+
+// The storage an assignment or address-of writes through: a local slot, a
+// field or element address, a dereferenced reference, or a global.
+fn lower_lvalue(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u32) -> u32, idx: u32, out: &mut u32) -> bool {
+    let node = lower.node_at(lo, idx)
+    let kind = node.kind
+    if kind == (ast.identifier_kind() as u8) {
+        let name = lower.name_of(lo, ast.ref0_of(&node))
+        mut binding = lower.no_binding()
+        let found_local = { lower.lookup_local(lo, name, &mut binding) }
+        if found_local {
+            out.* = binding.value
+            return true
+        }
+        let found_param = { lower.lookup_param(lo, name, &mut binding) }
+        if found_param {
+            { lower.codegen_error(lo, "cannot assign to parameter '" + name + "'") }
+            return false
+        }
+        let decl = lower.global_decl(lo, name)
+        if decl != 0 {
+            out.* = lower.global_address(lo, decl, idx)
+            return lo.failed == 0
+        }
+        { lower.codegen_error(lo, "unknown identifier '" + name + "'") }
+        return false
+    }
+    if kind == (ast.field_access_kind() as u8) {
+        return lower_field_addr(lo, lower_expr, idx, out)
+    }
+    if kind == (ast.index_access_kind() as u8) {
+        return lower_index_addr(lo, lower_expr, idx, out)
+    }
+    if kind == (ast.deref_kind() as u8) {
+        out.* = lower_expr(lo, node.child0)
+        return true
+    }
+    if kind == (ast.paren_expr_kind() as u8) {
+        return lower_lvalue(lo, lower_expr, node.child0, out)
+    }
+    return false
+}
