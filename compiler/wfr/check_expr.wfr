@@ -753,11 +753,11 @@ fn instance_for(
     while index < templates.len {
         let template = list.read_at[types.TypeIdx](templates.data, index)
         let concrete = check_context.substitute_type(ctx, template, owned_args)
-        // The substituted type lands through a scalar column write: appending
-        // a call-result struct mis-copies through the current backend (the
-        // port convention).
+        // The append is rewritten through the typed accessor: a call-result
+        // append mis-copies, and a u32 write strides 4 bytes against 8-byte
+        // TypeIdx slots.
         { let _ = list.append(&mut params, concrete) }
-        { list.write_at[u32](params.data, index, concrete.value) }
+        { list.write_at[types.TypeIdx](params.data, index, concrete) }
         index += 1 as usize
     }
     let return_type = check_context.substitute_type(ctx, types.type_index(info.template_return), owned_args)
@@ -999,7 +999,7 @@ fn infer_generic_call(
     }
     let declaration = check_context.node_at(&graph.*, decl)
     let name = check_context.name_of(&ctx.*, check_context.ref0_value(declaration))
-    let arg_types = infer_args(ctx, graph, args, list.new[types.TypeIdx](), false)
+    mut arg_types = list.new[types.TypeIdx]()
     mut concrete = explicit_args
     if has_explicit {
         if explicit_args.len != info.param_nodes_len {
@@ -1009,10 +1009,14 @@ fn infer_generic_call(
             { let _ = check_context.append_text(&mut message, " type argument(s), got ") }
             { let _ = check_context.append_number(&mut message, explicit_args.len as u64) }
             { check_context.error_at(ctx, graph, idx, "GenericArgumentArity", string_builder.to_string(&message)) }
+            { let _ = infer_args(ctx, graph, args, list.new[types.TypeIdx](), false) }
             return finish(ctx, idx, types.type_index(check_context.builtins_of(&ctx.*).void_ty))
         }
-    } else if !infer_generic_args(ctx, graph, idx, info, arg_types, &mut concrete) {
-        return finish(ctx, idx, types.type_index(check_context.builtins_of(&ctx.*).void_ty))
+    } else {
+        arg_types = infer_args(ctx, graph, args, list.new[types.TypeIdx](), false)
+        if !infer_generic_args(ctx, graph, idx, info, arg_types, &mut concrete) {
+            return finish(ctx, idx, types.type_index(check_context.builtins_of(&ctx.*).void_ty))
+        }
     }
 
     mut instance_index = generics.no_instance_index()
@@ -1028,7 +1032,14 @@ fn infer_generic_call(
     mut result = types.type_index(instance.return_type)
     if signature_parts(&ctx.*, types.type_index(instance.sig), &mut params, &mut result) {
         { check_calls.check_arity(ctx, graph, idx, params.len, args.len) }
-        { check_calls.check_arguments(ctx, graph, idx, params, arg_types) }
+        // An explicit call types its arguments for the first time here,
+        // against the instance's parameters, so a literal adopts the
+        // parameter's type; an inferred call already typed them bare.
+        mut checked = arg_types
+        if has_explicit {
+            checked = { infer_args(ctx, graph, args, params, true) }
+        }
+        { check_calls.check_arguments(ctx, graph, idx, params, checked) }
     }
     return finish(ctx, idx, result)
 }

@@ -264,7 +264,7 @@ fn lower_call_indirect_piped(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.L
     }
     let callee = lower_expr(lo, func)
     let vals = lower_args_piped(lo, lower_expr, args, piped, hole)
-    let params = list.List[u32]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+    let params = lower.param_types_of_items(lo, sem.items_data, sem.items_len)
     return lower.build_indirect_call(lo, callee, sem.return_type, params.data, vals.data, vals.len)
 }
 

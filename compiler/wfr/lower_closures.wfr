@@ -28,7 +28,7 @@ import lib::mem
 
 // IR `function_value` type for a semantic `function` type.
 fn fn_value_type_for_fn(lo: &mut lower.Lowerer, sem: &types.SemType) -> u32 {
-    let params = list.List[u32]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+    let params = lower.param_types_of_items(lo, sem.items_data, sem.items_len)
     mut ir_params = list.new[u32]()
     mut index: usize = 0
     while index < params.len {
@@ -229,7 +229,7 @@ fn lower_closure(lo: &mut lower.Lowerer, idx: u32) -> u32 {
     // current body (the function list is walked by index).
     let name = "closure_" + lower.signed_to_string(lo.closure_counter as i64)
     lo.closure_counter += 1 as u32
-    let params = list.List[u32]{ .data = fn_sem.items_data, .len = fn_sem.items_len, .capacity = fn_sem.items_capacity }
+    let params = lower.param_types_of_items(lo, fn_sem.items_data, fn_sem.items_len)
     let fidx = lower.add_internal_function(lo, lower.dup_string(name), ret_ir, params, 1, lower.needs_sret(lo, ret_ty), false)
     { lower.push_function_entry(lo, lower.body_closure_kind(), idx, fidx, ret_ty) }
 
@@ -450,6 +450,7 @@ fn classify_callee(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u3
         return lower.Operand{ .kind = 1, .fidx = 0, .value = zero, .fv_ty = lo.i64_ty, .ret = lo.i64_ty, .ret_ty = lower.void_sem_ty(lo), .param_types_data = 0, .param_types_len = 0 }
     }
     let value = lower_expr(lo, idx)
+    let mat = lower.param_types_of_items(lo, sem.items_data, sem.items_len)
     return lower.Operand{
         .kind = 1,
         .fidx = 0,
@@ -457,8 +458,8 @@ fn classify_callee(lo: &mut lower.Lowerer, lower_expr: fn(&mut lower.Lowerer, u3
         .fv_ty = fn_value_type_for_fn(lo, &sem),
         .ret = lower.ir_type_for(lo, sem.return_type),
         .ret_ty = sem.return_type,
-        .param_types_data = sem.items_data,
-        .param_types_len = sem.items_len,
+        .param_types_data = mat.data,
+        .param_types_len = mat.len,
     }
 }
 
@@ -514,14 +515,15 @@ fn argument_capture(lo: &mut lower.Lowerer, sem_ty: u32) -> lower.Capture {
     mut sem = types.new_sem_type(types.void_kind())
     { lower.read_sem(lo, sem_ty, &mut sem) }
     if sem.kind == (types.function_kind() as u8) {
+        let mat = lower.param_types_of_items(lo, sem.items_data, sem.items_len)
         return lower.Capture{
             .kind = 1,
             .fidx = 0,
             .fv_ty = fn_value_type_for_fn(lo, &sem),
             .ret = lower.ir_type_for(lo, sem.return_type),
             .ret_ty = sem.return_type,
-            .param_types_data = sem.items_data,
-            .param_types_len = sem.items_len,
+            .param_types_data = mat.data,
+            .param_types_len = mat.len,
             .ir_ty = 0,
         }
     }
@@ -552,7 +554,7 @@ fn curry_arg_type(lo: &mut lower.Lowerer, chain: &lower.CompositionChain) -> u32
     mut sem = types.new_sem_type(types.void_kind())
     { lower.read_sem(lo, ty, &mut sem) }
     if sem.kind != (types.function_kind() as u8) || sem.items_len == 0 { return lower.void_sem_ty(lo) }
-    return list.read_at[u32](sem.items_data, 0)
+    return list.read_at[types.TypeIdx](sem.items_data, 0).value
 }
 
 // The `fn(B) -> R` type of `curry`'s inner closure.
@@ -627,7 +629,8 @@ fn apply_fn_value(lo: &mut lower.Lowerer, callee: u32, vals_addr: usize, vals_co
         { lower.codegen_error(lo, "a composition result is not a function") }
         return lower.b_int_const(lo, lo.i64_ty, 0)
     }
-    return lower.build_indirect_call(lo, callee, sem.return_type, sem.items_data, vals_addr, vals_count)
+    let mat = lower.param_types_of_items(lo, sem.items_data, sem.items_len)
+    return lower.build_indirect_call(lo, callee, sem.return_type, mat.data, vals_addr, vals_count)
 }
 
 // Lower an argument list into IR values.
@@ -844,7 +847,7 @@ fn materialize_compose(lo: &mut lower.Lowerer, f: &lower.Operand, g: &lower.Oper
     let ret = lower.ir_type_for(lo, ret_ty)
 
     let name = composition_name(lo, "compose")
-    let params = list.List[u32]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+    let params = lower.param_types_of_items(lo, sem.items_data, sem.items_len)
     let fidx = lower.add_internal_function(lo, name, ret, params, 1, lower.needs_sret(lo, ret_ty), false)
 
     { lower.push_composition_body(lo, compose_body_of(f_capture, g_capture), fidx, ret_ty) }
@@ -879,7 +882,7 @@ fn materialize_curry_outer(lo: &mut lower.Lowerer, f: &lower.Operand, chain_addr
 
     // The inner closure `|b| f(a, b)`.
     let inner_name = composition_name(lo, "curry_inner")
-    let inner_params = list.List[u32]{ .data = inner_sem.items_data, .len = inner_sem.items_len, .capacity = inner_sem.items_capacity }
+    let inner_params = lower.param_types_of_items(lo, inner_sem.items_data, inner_sem.items_len)
     let inner_fidx = lower.add_internal_function(lo, inner_name, inner_ret, inner_params, 1, lower.needs_sret(lo, inner_ret_ty), false)
     { lower.push_composition_body(lo, curry_inner_body_of(f_capture, a_capture), inner_fidx, inner_ret_ty) }
 
@@ -888,7 +891,7 @@ fn materialize_curry_outer(lo: &mut lower.Lowerer, f: &lower.Operand, chain_addr
     let outer_ty = chain_type(lo, &chain)
     mut outer_sem = types.new_sem_type(types.void_kind())
     { lower.read_sem(lo, outer_ty, &mut outer_sem) }
-    let outer_params = list.List[u32]{ .data = outer_sem.items_data, .len = outer_sem.items_len, .capacity = outer_sem.items_capacity }
+    let outer_params = lower.param_types_of_items(lo, outer_sem.items_data, outer_sem.items_len)
     let outer_fidx = lower.add_internal_function(lo, outer_name, inner_fv_ty, outer_params, 1, false, false)
     { lower.push_composition_body(lo, curry_outer_body_of(f_capture, a_capture, inner_fidx, inner_fv_ty), outer_fidx, outer_ret_ty_of(&chain)) }
 
@@ -929,7 +932,7 @@ fn materialize_curry_inner(lo: &mut lower.Lowerer, f: &lower.Operand, a: u32, ch
     let inner_ret = lower.ir_type_for(lo, inner_ret_ty)
 
     let name = composition_name(lo, "curry_inner")
-    let params = list.List[u32]{ .data = inner_sem.items_data, .len = inner_sem.items_len, .capacity = inner_sem.items_capacity }
+    let params = lower.param_types_of_items(lo, inner_sem.items_data, inner_sem.items_len)
     let fidx = lower.add_internal_function(lo, name, inner_ret, params, 1, lower.needs_sret(lo, inner_ret_ty), false)
 
     { lower.push_composition_body(lo, curry_inner_body_of(f_capture, a_capture), fidx, inner_ret_ty) }
@@ -961,7 +964,7 @@ fn materialize_uncurry(lo: &mut lower.Lowerer, h: &lower.Operand, chain_addr: us
     let ret = lower.ir_type_for(lo, ret_ty)
 
     let name = composition_name(lo, "uncurry")
-    let params = list.List[u32]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
+    let params = lower.param_types_of_items(lo, sem.items_data, sem.items_len)
     let fidx = lower.add_internal_function(lo, name, ret, params, 1, lower.needs_sret(lo, ret_ty), false)
 
     { lower.push_composition_body(lo, uncurry_body_of(h_capture, ret, ret_ty), fidx, ret_ty) }

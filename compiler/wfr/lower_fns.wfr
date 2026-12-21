@@ -80,13 +80,7 @@ fn param_signature_types(lo: &mut lower.Lowerer, sig: u32) -> list.List[u32] {
     mut sem = types.new_sem_type(types.void_kind())
     { lower.read_sem(lo, sig, &mut sem) }
     if sem.kind != (types.function_kind() as u8) { return out }
-    let params = list.List[u32]{ .data = sem.items_data, .len = sem.items_len, .capacity = sem.items_capacity }
-    mut index: usize = 0
-    while index < params.len {
-        { let _ = list.append(&mut out, list.read_at[u32](params.data, index)) }
-        index += 1 as usize
-    }
-    return out
+    return lower.param_types_of_items(lo, sem.items_data, sem.items_len)
 }
 
 // ---------------------------------------------------------------------------

@@ -2331,7 +2331,8 @@ fn lower_uncurry_body(lo: &mut lower.Lowerer, body: lower.CompositionBody) {
     { lower.read_sem(lo, inner_fn_ret, &mut inner_fn) }
     mut one_b = list.new[u32]()
     { let _ = list.append(&mut one_b, b) }
-    let result = lower.build_indirect_call(lo, inner, body.ret_ty, inner_fn.items_data, one_b.data, one_b.len)
+    let inner_params = lower.param_types_of_items(lo, inner_fn.items_data, inner_fn.items_len)
+    let result = lower.build_indirect_call(lo, inner, body.ret_ty, inner_params.data, one_b.data, one_b.len)
     { return_value(lo, result, body.ret_ty) }
     lo.block_terminated = 1
 }

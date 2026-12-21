@@ -1249,6 +1249,20 @@ fn own_call_result(lo: &mut Lowerer, value: u32, ret_ty: u32) -> u32 {
     return owned
 }
 
+// The visible parameter types of a semantic function type as a genuine u32
+// list: the type's items are TypeIdx slots (8-byte stride), while call
+// marshaling and function registration read u32s (4-byte stride).
+fn param_types_of_items(lo: &mut Lowerer, items_data: usize, items_len: usize) -> list.List[u32] {
+    mut out = list.new[u32]()
+    mut index: usize = 0
+    while index < items_len {
+        let ty = list.read_at[types.TypeIdx](items_data, index)
+        { let _ = list.append(&mut out, ty.value) }
+        index += 1 as usize
+    }
+    return out
+}
+
 // Append visible arguments in the internal register-class ABI. Small
 // aggregates contribute their words directly. A large aggregate is copied
 // before its address crosses the call boundary, so callee mutation cannot
