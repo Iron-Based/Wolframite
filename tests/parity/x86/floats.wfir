@@ -1,0 +1,40 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = f64
+type %t1 = f32
+
+fn @float64_arith() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = fconst 0x3ff0000000000000 : %t0
+    %1 = fconst 0x4000000000000000 : %t0
+    %2 = fadd %0, %1 : %t0
+    %3 = fsub %2, %1 : %t0
+    %4 = fmul %3, %1 : %t0
+    %5 = fdiv %4, %1 : %t0
+    %6 = fcmp oeq %5, %0 : %t0
+    %7 = fcmp one %5, %0 : %t0
+    %8 = fcmp olt %5, %0 : %t0
+    %9 = fcmp ole %5, %0 : %t0
+    %10 = fcmp ogt %5, %0 : %t0
+    %11 = fcmp oge %5, %0 : %t0
+    ret %5
+}
+
+fn @float32_arith() {
+  .return-type %t1
+  .param-count 0
+  bb0:
+    %0 = fconst 0x3f80000000000000 : %t1
+    %1 = fconst 0x4000000000000000 : %t1
+    %2 = fadd %0, %1 : %t1
+    %3 = fsub %2, %1 : %t1
+    %4 = fmul %3, %1 : %t1
+    %5 = fdiv %4, %1 : %t1
+    %6 = fcmp oeq %5, %0 : %t1
+    %7 = fcmp olt %5, %0 : %t1
+    ret %5
+}
+

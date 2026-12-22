@@ -1,0 +1,35 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = i64
+type %t1 = ptr %t0
+
+fn @fill() {
+  .return-type %t0
+  .param-count 8
+  bb0:
+    store %0, %1 : %t0
+    %9 = ptr_add %0, %7 : %t1
+    store %9, %2 : %t0
+    %11 = load %9 : %t0
+    ret %11
+}
+
+fn @main() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = alloca 64 : %t1
+    %1 = iconst 1 : %t0
+    %2 = iconst 2 : %t0
+    %3 = iconst 3 : %t0
+    %4 = iconst 4 : %t0
+    %5 = iconst 5 : %t0
+    %6 = iconst 6 : %t0
+    %7 = iconst 7 : %t0
+    %8 = call @fn0(%0, %1, %2, %3, %4, %5, %6, %7) : %t0
+    %9 = load %0 : %t0
+    %10 = add %8, %9 : %t0
+    ret %10
+}
+

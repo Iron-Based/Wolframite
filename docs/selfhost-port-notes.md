@@ -1141,33 +1141,44 @@ deliberate limit loop).
 
 ### 5.17 x86-64 emission inputs (backend codegen)
 
-`libs/backend/src/wfr/x86_parity.manifest` maps 151 inputs to seed-generated
-`wfr-x86 1` records under `tests/parity/x86/expected/`: 10 focused fixtures,
+`libs/backend/src/wfr/x86_parity.manifest` maps 177 inputs to seed-generated
+`wfr-x86 1` records under `tests/parity/x86/expected/`: 14 focused fixtures,
 the checked-in minimal/documented `wfr_abi` fixtures and the Linux hello
-module, plus the 138 corpus modules (both targets) whose lowered IR stays
-inside the core instruction set. Each record pins the object-level emission product:
-`.text` and `.data` bytes as lowercase hex, then the symbol table (name,
-section, value, size, function flag) and the relocation list (section, offset,
-symbol, kind, addend), in emission order. The seed producer is
-`zig build parity -- x86 <input> <output-file>` (two runs, byte-equal before
-writing); the manifest check is
+module, plus all 160 corpus modules (both targets, every snapshot). Each record
+pins the object-level emission product: `.text` and `.data` bytes as lowercase
+hex, then the symbol table (name, section, value, size, function flag) and the
+relocation list (section, offset, symbol, kind, addend), in emission order. The
+seed producer is `zig build parity -- x86 <input> <output-file>` (two runs,
+byte-equal before writing); the manifest check is
 `zig build ore -- test libs/backend/src/wfr/x86_parity.wfr`, which also
 verifies ambient-region release.
 
-The inputs are the integer/control slice of the emitter: signed and unsigned
-ALU, shifts, and all ten `icmp` predicates; division and remainder; sized and
-unsized `alloca`, `ptr_add`, and 8/16/32/64-bit loads and stores; branches,
-`cond_br`, loop back edges, phi resolution, `ret`/`ret_void`, and `trap`;
-direct, extern, and indirect calls with register and stack arguments on both
-targets, `malloc`, and narrow/float extern results; SysV and Win64 frames
+The inputs cover the whole emitter: signed and unsigned ALU, shifts, and all
+ten `icmp` predicates; division and remainder; sized and unsized `alloca`,
+`ptr_add`, and 8/16/32/64-bit loads and stores; branches, `cond_br`, loop back
+edges, phi resolution, `ret`/`ret_void`, and `trap`; direct, extern, and
+indirect calls with register and stack arguments on both targets, including
+`sret`-shaped calls that pass an aggregate destination pointer as the first
+argument; `malloc`, and narrow/float extern results; SysV and Win64 frames
 including stack-passed parameters and the Windows guard-page probes; string,
-data, and `fn_array` globals with `global_addr`/`func_addr` relocations.
+data, and `fn_array` globals with `global_addr`/`func_addr` relocations; all
+ten conversion opcodes (`sext`/`zext`/`trunc`/`fptosi`/`sitofp`/`fptrunc`/
+`fpext`/`inttoptr`/`ptrtoint`/`bitcast`), including parameter sources whose
+type is unknown; `fconst`, the four scalar float binops and all six `fcmp`
+predicates at f32 and f64; and `table_switch` dispatch, stubs, phi resolution
+and jump-table data (the corpus `examples/table_switch` module has 64 cases).
 
 The port mirrors the seed's register assignment exactly: every parameter and
 value-producing instruction owns one 8-byte frame slot (plus one data area per
 `alloca`), assigned downward from `rbp`; `rax`/`rdx`/`xmm0` are the only
 scratch registers; the frame is 32 bytes plus the slots, rounded to 16 and
 offset by 8 so calls see a 16-aligned `rsp`. Branch displacements are patched
-after all block offsets are known. The remaining x86 instruction families
-(conversions, scalar floats, table switch) and emit selection for separate
-objects are deferred and rejected with an explicit status until then.
+after all block offsets are known; jump tables are emitted after the function
+symbol (each with its own `__wfr_switch_` symbol) and the stub jumps resolve
+through the same patch list. Emit selection for separate objects remains
+deferred.
+
+The record is exactly the disassembler's input (`.text` bytes, symbols,
+relocations), so record equality entails disasm dump equality; the readable
+dump is the seed's `ore disasm` over either byte stream. A standalone
+`disasm.wfr` comparison lands with `wfc disasm` in Phase 8.

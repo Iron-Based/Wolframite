@@ -470,6 +470,7 @@ fn runCompilerForArtifact(
 ) !u8 {
     _ = target_given;
     const request_text = try buildRequestText(gpa, source_path, output_key, artifact_path, target);
+    defer gpa.free(request_text);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = wfc_request_file, .data = request_text });
     defer std.Io.Dir.cwd().deleteFile(io, wfc_request_file) catch {};
 

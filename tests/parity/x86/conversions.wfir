@@ -1,0 +1,69 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = i64
+type %t1 = i32
+type %t2 = i16
+type %t3 = i8
+type %t4 = u64
+type %t5 = u32
+type %t6 = u16
+type %t7 = u8
+type %t8 = f64
+type %t9 = f32
+type %t10 = ptr %t0
+
+fn @int_conversions() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = iconst 300 : %t1
+    %1 = sext %0 : %t0
+    %2 = zext %0 : %t4
+    %3 = trunc %1 : %t3
+    %4 = sext %3 : %t0
+    %5 = trunc %1 : %t7
+    %6 = zext %5 : %t0
+    %7 = trunc %1 : %t2
+    %8 = sext %7 : %t0
+    %9 = trunc %1 : %t5
+    %10 = zext %9 : %t0
+    %11 = trunc %1 : %t6
+    %12 = zext %11 : %t0
+    %13 = sext %1 : %t0
+    %14 = zext %2 : %t4
+    ret %14
+}
+
+fn @float_conversions() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = fconst 0x3ff0000000000000 : %t8
+    %1 = fconst 0x3f80000000000000 : %t9
+    %2 = fptosi %0 : %t0
+    %3 = fptosi %1 : %t1
+    %4 = sitofp %2 : %t8
+    %5 = sitofp %3 : %t9
+    %6 = fptrunc %4 : %t9
+    %7 = fpext %6 : %t8
+    %8 = fptrunc %7 : %t9
+    ret %2
+}
+
+fn @slot_reinterpret() {
+  .return-type %t0
+  .param-count 1
+  bb0:
+    %1 = inttoptr %0 : %t10
+    %2 = ptrtoint %1 : %t0
+    %3 = bitcast %2 : %t8
+    %4 = bitcast %3 : %t0
+    %5 = sext %0 : %t0
+    %6 = zext %0 : %t4
+    %7 = trunc %0 : %t1
+    %8 = fptosi %0 : %t0
+    %9 = sitofp %0 : %t8
+    ret %4
+}
+

@@ -1,0 +1,40 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = i64
+
+fn @pick_negative() {
+  .return-type %t0
+  .param-count 1
+  bb0:
+    table_switch %0, -1, [bb1, bb2, bb3]
+  bb1:
+    %2 = iconst 10 : %t0
+    br bb4
+  bb2:
+    %4 = iconst 20 : %t0
+    br bb4
+  bb3:
+    %6 = iconst 30 : %t0
+    br bb4
+  bb4:
+    %8 = phi [ %2, bb1 ], [ %4, bb2 ], [ %6, bb3 ] : %t0
+    ret %8
+}
+
+fn @pick_zero() {
+  .return-type %t0
+  .param-count 1
+  bb0:
+    table_switch %0, 0, [bb1, bb2]
+  bb1:
+    %2 = iconst 1 : %t0
+    br bb3
+  bb2:
+    %4 = iconst 2 : %t0
+    br bb3
+  bb3:
+    %6 = phi [ %2, bb1 ], [ %4, bb2 ] : %t0
+    ret %6
+}
+
