@@ -36,8 +36,7 @@ parallel port tree.
     `parser_exprs.wfr`),
     `module_graph.wfr`, `types.wfr`, `resolve.wfr`, `scope.wfr`,
     `check_*.wfr`, `generics.wfr`, `definite_init.wfr`, `move_check.wfr`,
-    `comptime_eval.wfr`, `lower*.wfr`, `emit_ir.wfr`, and the backend/linker
-    modules `be_*.wfr`.
+    `comptime_eval.wfr`, `lower*.wfr`, `emit_ir.wfr`.
   - `lib/` — the shared core: containers, text utilities, filesystem wrappers,
     and the one diagnostic model.
 - `libs/std/wfr/` — the **wfr_std port**: `std.wfr` (entry), `abi.wfr`,
@@ -100,20 +99,22 @@ map. Rows marked *seed-only* stay in Zig by decision.
 
 Seed-side target folders: `ir/` (ir, reader, verify_ir), `sim/`, `x86/`
 (codegen, disasm, check_codegen), `obj/` (obj_elf, obj_pe), `ferro/` (ferro*);
-`api.zig`/`root.zig` stay at `src/` root.
+`api.zig`/`root.zig` stay at `src/` root. The port lives in its own program root
+at `libs/backend/src/wfr/` (inside the Tungsten repo) with flat modules and its
+own `lib/`; the wfc program root keeps only the frontend.
 
-| Zig module | wfc module | Notes |
+| Zig module | port module (`libs/backend/src/wfr/`) | Notes |
 |---|---|---|
-| `ir.zig` | `be_ir.wfr` | IR model |
-| `reader.zig` | `be_reader.wfr` | `wfr_abi` text → IR, line:col diagnostics |
-| `verify_ir.zig` | `be_verify.wfr` | verifier |
-| `sim.zig` | `be_sim.wfr` | instruction semantics, memory model, trap |
-| `codegen.zig` | `be_x86.wfr` | x86-64 instruction encoder |
-| `disasm.zig` | `be_disasm.wfr` | disassembler for `wfc disasm` byte-parity |
-| `obj_elf.zig`, `obj_pe.zig` | `be_obj_elf.wfr`, `be_obj_pe.wfr` | relocatable object emission |
-| `ferro_reader.zig`, `ferro_types.zig` | `be_ferro_reader.wfr`, `be_ferro_types.wfr` | relocatable ELF/COFF reading |
-| `ferro.zig`, `ferro_resolver.zig`, `ferro_reloc.zig` | `be_ferro_link.wfr`, `be_ferro_resolver.wfr` | symbol resolution, section merging/layout, `wfr_std_*` runtime symbol resolution |
-| `ferro_elf.zig`, `ferro_pe.zig` | `be_ferro_elf.wfr`, `be_ferro_pe.wfr` | ELF/PE executable emission |
+| `ir.zig` | `ir.wfr` | IR model + canonical printer |
+| `reader.zig` | `reader.wfr` | `wfr_abi` text → IR, line:col diagnostics |
+| `verify_ir.zig` | `verify.wfr` | verifier |
+| `sim.zig` | `sim.wfr` | instruction semantics, memory model, trap |
+| `codegen.zig` | `x86.wfr` | x86-64 instruction encoder |
+| `disasm.zig` | `disasm.wfr` | disassembler for `wfc disasm` byte-parity |
+| `obj_elf.zig`, `obj_pe.zig` | `obj_elf.wfr`, `obj_pe.wfr` | relocatable object emission |
+| `ferro_reader.zig`, `ferro_types.zig` | `ferro_reader.wfr`, `ferro_types.wfr` | relocatable ELF/COFF reading |
+| `ferro.zig`, `ferro_resolver.zig`, `ferro_reloc.zig` | `ferro_link.wfr`, `ferro_resolver.wfr` | symbol resolution, section merging/layout, `wfr_std_*` runtime symbol resolution |
+| `ferro_elf.zig`, `ferro_pe.zig` | `ferro_elf.wfr`, `ferro_pe.wfr` | ELF/PE executable emission |
 | `api.zig`, `root.zig`, `main.zig` | — (seed-only / host shim) | the in-process Zig API is replaced by the `wfr_abi` text boundary (ledger row 9); the host entry-point shim lives upstream in Tungsten |
 | `check_codegen.zig`, `closure_tests.zig`, `coverage.zig` | — (seed-only) | checker/test scaffolding; stay in the Zig seed |
 
@@ -145,13 +146,13 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 | 1 | `semantic/typecheck.zig` monolith (8,737 lines) | Four independent passes over a shared checker context: expression typing; call + ABI checking; match/pattern + exhaustiveness; cast matrix. wfc mirrors them as sibling `check_*.wfr` modules | `compiler/semantic/check/` | **closed** — expression, call, shared ABI, match/pattern, and cast modules landed on both implementations; non-exhaustive fallback remains runtime behavior |
 | 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | **open** — wfc side complete: `lower.wfr` (shared state, ABI classes, records) + `lower_fns`/`lower_flow`/`lower_calls`/`lower_aggregates`/`lower_closures`, with `?`/defer/region flush in `lower_flow`; seed side landed `compiler/codegen/lower/{fns,flow,calls}.zig`; the aggregates/closures/propagation bodies are the remaining Zig-side move (the retirement sweep closes the rest) |
 | 3 | `parser/parser.zig` single file (2,834 lines) | Parser split by grammar level — `decls`, `types`, `stmts`, `exprs` beside the one recursive-descent driver; precedence table in exactly one place; one recovery policy | `compiler/parser/` submodules | **closed** |
-| 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open |
+| 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open — the `ir/` layer landed (`ir/ir.zig`, `ir/reader.zig`, `ir/verify_ir.zig`); the remaining layers land with their port modules |
 | 5 | Enum-backed handle pools (`@backingInt`/`@fromBackingInt` idioms) | Plain u32-index newtype structs with checked constructors | `types`/symbols on both sides | open |
 | 6 | Anonymous struct namespaces for helper fns | Module-level free functions or closures | throughout | open |
 | 7 | Alias shims: `fmt.zig`, `smelt` alias, dual exports in `root.zig` | One formatter module, explicit names, no re-export chains | at retirement | open |
 | 8 | Stock scaffold `src/main.zig` / `src/root.zig` | Deleted at retirement | `src/` | open |
 | 9 | Frontend ↔ Tungsten coupled by the in-process Zig `api.zig` | Only `wfr_abi` text crosses the boundary, in both the host-shim and post-port configurations | host shim + backend swap | open |
-| 10 | IR builder (`api.zig`) and printer as separate canonicalization paths | One spellings/canonicalization table shared by emitter, printer, and reader; round-trip tests keep them honest | emitter + `be_reader.wfr` | open — emitter half landed: the spellings table, canonical writer, and 160-snapshot round-trip live in `emit_ir.wfr`; the reader and backend printer complete the row with the backend port |
+| 10 | IR builder (`api.zig`) and printer as separate canonicalization paths | One spellings/canonicalization table shared by emitter, printer, and reader; round-trip tests keep them honest | emitter + `reader.wfr` | **closed (re-decided)** — the port trees cannot import across their roots, so each component owns a copy of the table: the frontend's in `compiler/wfr/emit_ir.wfr` (spellings, canonical writer, 160-snapshot round-trip) and the backend's in `libs/backend/src/wfr/ir.wfr` (printer) + `reader.wfr` (inverse spellings). Both copies are pinned byte-identical to the seed printer by the same corpus: the emitter manifest round-trip and the backend reader round-trip (`print∘parse` over all 160 snapshots). |
 | 11 | Ferro's seven files layered by accident of growth | Explicit layering inside `ferro/`: object reader → resolution → layout → executable emission | `libs/backend/src/ferro/` | open |
 | 12 | Diagnostics constructed ad hoc per pass | One `Diagnostic` model (code, span, message, notes) shared frontend-wide from the first ported pass | `lib/diagnostics.wfr` | **closed** |
 | 13 | Zig package imports (`@import("Tungsten")`, `"compiler"`) as module glue | The wfc program rooted at `compiler/wfr/` as a relative-file module graph; ore builds the entry | `compiler/wfr/main.wfr` | **closed** — the driver's build command runs the wfc program from the request file; ore delegates to it (`--compiler`) |
@@ -611,6 +612,10 @@ accounting. The reference-host budget for the complete suite is **45.0 seconds**
 exceeding it requires investigation before the semantic performance gate is
 considered green.
 
+The backend reader's malformed-IR corpus is produced one record at a time with
+`zig build parity -- reader <input> <output-file>`; each `wfr-reader 1` record
+pins accept/reject with the diagnostic kind and one-based line/column (§5.15).
+
 The `wfr_abi` emitter's dedicated H5 check is run from the repository root:
 
 ```text
@@ -627,7 +632,7 @@ output). The parser is test scaffolding shaped by `docs/wfr_abi.md` and the
 seed reader's block-range reconstruction (anchored first_inst from explicit
 result slots, unanchored blocks first-fit into gaps, physical replay through
 the builder); the productized reader with diagnostics and verification lands
-with the backend port (`be_reader.wfr`). Focused tests cover type spellings, the seed
+with the backend port (`libs/backend/src/wfr/reader.wfr`). Focused tests cover type spellings, the seed
 printer's golden module (byte-for-byte against `libs/backend/src/api.zig`'s
 golden), canonical string/float/signed-constant spellings, every remaining
 instruction form, malformed-value rejection (symbol grammar, empty jump
@@ -1062,3 +1067,25 @@ separate entry. The generic manifest covers the same 162-entry union and stores
 its mangle and diagnostic records under `tests/parity/generics/expected/`.
 Snapshot text uses LF on every host, enforced by scoped `.gitattributes` rules in
 both expected directories.
+
+### 5.15 `.wfir` reader inputs (backend IR core)
+
+`libs/backend/src/wfr/reader_parity.manifest` maps 45 focused inputs to
+seed-generated `wfr-reader 1` records under `tests/parity/wfir/expected/`. Each
+record pins the accept/reject outcome and, for rejections, the diagnostic kind
+(syntax or verification) and its one-based line/column; message text is free and
+deliberately excluded. The seed producer is
+`zig build parity -- reader <input> <output-file>` (two runs, byte-equal before
+writing). Four accepted inputs exercise canonical round-trips (minimal, the
+documented example, a full module covering every instruction family, and an
+unanchored block layout); the rest cover one reader or verifier rule each:
+header/version/target rejection, type-table and reference checks, duplicate
+externs, global kinds and data-byte ranges, relocation resolution, string
+escapes, opcode and predicate names, fconst hex width, integer ranges, result
+slot anchoring, block layout reconstruction, out-of-range function/global/block
+references, and the verifier's conversion, phi-predecessor, and terminator rules.
+The same inputs are checked by `zig build ore -- test
+libs/backend/src/wfr/reader_parity.wfr`, which also round-trips all 160
+seed-generated `module.wfir` snapshots through the Wolframite reader and printer
+byte-for-byte, twice per snapshot. Corpus text uses LF, enforced by a scoped
+`.gitattributes` rule.

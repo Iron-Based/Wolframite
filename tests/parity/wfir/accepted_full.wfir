@@ -1,0 +1,56 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = void
+type %t1 = bool
+type %t2 = i32
+type %t3 = u64
+type %t4 = f64
+type %t5 = ptr %t2
+type %t6 = fn(%t2, %t5) -> %t2
+type %t7 = fn_value %t6
+
+extern write
+
+global @greeting = string "hello\n\x00\xff"
+global @descriptor = const data [0, 0, 0, 0, 0, 0, 0, 0] reloc [0:@greeting]
+global @counter = mut data [1, 2, 3, 4]
+global @helpers = fn_array [@fn0]
+
+fn @helper() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    ret_void
+}
+
+fn @main() {
+  .return-type %t2
+  .param-count 2
+  bb0:
+    %2 = iconst -42 : %t2
+    %3 = fconst 0x3ff8000000000000 : %t4
+    %4 = add %2, %0 : %t2
+    %5 = icmp slt %4, %0 : %t1
+    cond_br %5, bb1, bb2
+  bb1:
+    %7 = trunc %4 : %t2
+    %8 = zext %7 : %t3
+    %9 = sitofp %8 : %t4
+    %10 = fptosi %9 : %t2
+    %11 = global_addr @greeting : %t5
+    %12 = ptr_add %11, %10 : %t5
+    br bb2
+  bb2:
+    %14 = phi [ %4, bb0 ], [ %12, bb1 ] : %t5
+    %15 = load %14 : %t2
+    store %14, %15 : %t2
+    %17 = alloca 16 : %t5
+    %18 = malloc %0 : %t5
+    %19 = func_addr @fn0 : %t7
+    %20 = call_ptr %19(%15) : %t2
+    %21 = call @fn0() : %t0
+    %22 = extern_call write(%14, %15) : %t2
+    ret %15
+}
+

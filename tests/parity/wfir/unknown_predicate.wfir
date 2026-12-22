@@ -1,0 +1,13 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = void
+type %t1 = i32
+
+fn @main() {
+  .return-type %t0
+  .param-count 2
+  bb0:
+    %2 = icmp xx %0, %1 : %t1
+}
+

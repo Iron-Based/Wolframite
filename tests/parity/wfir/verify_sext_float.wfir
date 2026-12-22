@@ -1,0 +1,15 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = void
+type %t1 = i32
+type %t2 = f64
+
+fn @main() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = fconst 0x3ff8000000000000 : %t2
+    %1 = sext %0 : %t1
+}
+

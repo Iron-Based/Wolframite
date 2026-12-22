@@ -1,0 +1,6 @@
+wfr_abi 1
+target linux_x86_64
+
+extern write
+extern write
+

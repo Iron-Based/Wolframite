@@ -1,0 +1,2 @@
+wfr-reader 1
+reject syntax 5 1

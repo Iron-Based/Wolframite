@@ -1,0 +1,2 @@
+wfr-reader 1
+reject verification 15 1

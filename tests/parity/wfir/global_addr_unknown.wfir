@@ -1,0 +1,14 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = void
+type %t1 = i32
+type %t2 = ptr %t1
+
+fn @main() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = global_addr @missing : %t2
+}
+

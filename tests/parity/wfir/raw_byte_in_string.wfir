@@ -1,0 +1,5 @@
+wfr_abi 1
+target linux_x86_64
+
+global @s = string "a'@ + [char]1 + @'""
+

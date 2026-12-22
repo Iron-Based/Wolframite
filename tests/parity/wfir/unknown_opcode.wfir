@@ -1,0 +1,13 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = void
+type %t1 = i32
+
+fn @main() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = frobnicate 1 : %t1
+}
+

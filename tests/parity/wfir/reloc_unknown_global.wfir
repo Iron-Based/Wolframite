@@ -1,0 +1,5 @@
+wfr_abi 1
+target linux_x86_64
+
+global @g = const data [0, 0, 0, 0, 0, 0, 0, 0] reloc [0:@missing]
+

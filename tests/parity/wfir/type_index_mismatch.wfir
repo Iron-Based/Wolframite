@@ -1,0 +1,5 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t1 = void
+
