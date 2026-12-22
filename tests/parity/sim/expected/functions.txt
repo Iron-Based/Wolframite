@@ -1,0 +1,5 @@
+wfr-sim 1
+status ok
+exit 17
+instructions 30
+memory 3

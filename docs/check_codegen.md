@@ -102,10 +102,10 @@ test-backend`:
 
 ## Related tools
 
-`ore check-codegen` is the second-highest-leverage debug tool after the IR simulator (`sim.zig`), and it complements:
+`ore check-codegen` is the second-highest-leverage debug tool after the IR simulator (`sim/sim.zig`), and it complements:
 
 - `ore disasm` (Tool 1) — Tungsten-aware disassembler (not yet implemented).
 - `ore trace` (Tool 2) — execution tracer (not yet implemented).
-- IR simulator / `sim.zig` (Tool 4) — executes Tungsten IR directly (implemented).
+- IR simulator / `sim/sim.zig` (Tool 4) — executes Tungsten IR directly (implemented).
 - `ore emit-annotated` (Tool 5), slot/phi verifier (Tool 6), Ferro
   `--dump-image` (Tool 7) — not yet implemented.

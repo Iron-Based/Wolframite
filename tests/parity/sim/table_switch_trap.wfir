@@ -1,0 +1,15 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = i64
+
+fn @main() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = iconst 5 : %t0
+    table_switch %0, 0, [bb1]
+  bb1:
+    ret %0
+}
+

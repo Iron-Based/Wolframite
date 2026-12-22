@@ -1,0 +1,81 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = i64
+type %t1 = u64
+type %t2 = bool
+type %t3 = f64
+
+fn @main() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = iconst 100 : %t0
+    %1 = iconst 7 : %t0
+    %2 = iconst -7 : %t0
+    %3 = fconst 0x4014000000000000 : %t3
+    %4 = fconst 0x4000000000000000 : %t3
+    %5 = udiv %0, %1 : %t1
+    %6 = urem %0, %1 : %t1
+    %7 = or %5, %6 : %t1
+    %8 = shl %7, %1 : %t1
+    %9 = shr %8, %1 : %t1
+    %10 = fmul %3, %4 : %t3
+    %11 = fdiv %10, %4 : %t3
+    %12 = icmp eq %0, %0 : %t2
+    %13 = icmp ne %0, %1 : %t2
+    %14 = icmp slt %2, %0 : %t2
+    %15 = icmp sle %2, %0 : %t2
+    %16 = icmp sgt %0, %2 : %t2
+    %17 = icmp sge %0, %2 : %t2
+    %18 = icmp ult %1, %0 : %t2
+    %19 = icmp ule %1, %0 : %t2
+    %20 = icmp ugt %0, %1 : %t2
+    %21 = icmp uge %0, %1 : %t2
+    %22 = fcmp oeq %3, %3 : %t2
+    %23 = fcmp one %3, %4 : %t2
+    %24 = fcmp olt %4, %3 : %t2
+    %25 = fcmp ole %4, %3 : %t2
+    %26 = fcmp ogt %3, %4 : %t2
+    %27 = fcmp oge %3, %4 : %t2
+    %28 = fptosi %11 : %t0
+    %29 = add %9, %28 : %t0
+    br bb1
+  bb1:
+    cond_br %12, bb2, bb18
+  bb2:
+    cond_br %13, bb3, bb18
+  bb3:
+    cond_br %14, bb4, bb18
+  bb4:
+    cond_br %15, bb5, bb18
+  bb5:
+    cond_br %16, bb6, bb18
+  bb6:
+    cond_br %17, bb7, bb18
+  bb7:
+    cond_br %18, bb8, bb18
+  bb8:
+    cond_br %19, bb9, bb18
+  bb9:
+    cond_br %20, bb10, bb18
+  bb10:
+    cond_br %21, bb11, bb18
+  bb11:
+    cond_br %22, bb12, bb18
+  bb12:
+    cond_br %23, bb13, bb18
+  bb13:
+    cond_br %24, bb14, bb18
+  bb14:
+    cond_br %25, bb15, bb18
+  bb15:
+    cond_br %26, bb16, bb18
+  bb16:
+    cond_br %27, bb17, bb18
+  bb17:
+    ret %29
+  bb18:
+    trap
+}
+

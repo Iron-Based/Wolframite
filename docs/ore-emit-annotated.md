@@ -56,4 +56,4 @@ build test` passes.
 - `ore disasm` — Tungsten-aware disassembler.
 - Ferro `--dump-image` — merged image inspector.
 - `verify_ir` — slot/phi liveness checker on IR.
-- IR simulator (`sim.zig`) — executes Tungsten IR directly.
+- IR simulator (`sim/sim.zig`) — executes Tungsten IR directly.

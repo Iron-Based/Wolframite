@@ -77,7 +77,7 @@ complete port of ore.
 | `void` | functions and IR types | `void` | existing type | ✅ |
 | `bool`, `i8/i16/i32/i64`, `u8/u16/u32/u64`, `usize/isize`, `f32/f64` | all roots | same named types; pointer-width aliases are target-dependent | existing integers/floats; pointer-width aliases, R52b | ✅ |
 | `u1`, `u4`, `u6`, `i128` | shift counts, dense-match checks, fuzz scaffolding | use `bool`, `u8`, or `u64` plus masks/range checks; replace the `i128` comparison with an overflow-safe `i64`/`u64` check | strict widths and explicit casts | Planned |
-| `f16` | `libs/backend/src/ir.zig`, `libs/backend/src/sim.zig` | IR and conversion opcodes know `f16`, but the frozen source roster admits only `f32`/`f64`; port simulator conversion through explicit half-float bit routines | backend conversion opcodes; source `f16` deliberately excluded | Planned |
+| `f16` | `libs/backend/src/ir.zig`, `libs/backend/src/sim/sim.zig` | IR and conversion opcodes know `f16`, but the frozen source roster admits only `f32`/`f64`; port simulator conversion through explicit half-float bit routines | backend conversion opcodes; source `f16` deliberately excluded | Planned |
 
 ## 3. Statements, control flow, and errors
 
@@ -304,4 +304,4 @@ The following paths are the complete scan set; no file in the selected roots was
   `codegen.zig`, `disasm.zig`, `ferro.zig`, `ferro_elf.zig`, `ferro_pe.zig`,
   `ferro_reader.zig`, `ferro_reloc.zig`, `ferro_resolver.zig`, `ferro_types.zig`,
   `ir.zig`, `main.zig`, `obj_elf.zig`, `obj_pe.zig`, `reader.zig`, `root.zig`,
-  `sim.zig`, `verify_ir.zig`.
+  `sim/sim.zig`, `verify_ir.zig`.

@@ -1,0 +1,4 @@
+wfr-sim 1
+status Trap
+instructions 1
+memory 0

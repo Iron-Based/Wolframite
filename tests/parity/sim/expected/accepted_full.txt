@@ -1,0 +1,4 @@
+wfr-sim 1
+status UninitializedSlot
+instructions 3
+memory 5

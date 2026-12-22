@@ -1,0 +1,2 @@
+wfr-sim 1
+status no-main

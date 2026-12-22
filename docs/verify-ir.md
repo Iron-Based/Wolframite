@@ -130,4 +130,4 @@ The tests live in `verify_ir.zig` and run under `zig build test-backend`:
 - `ore disasm` — Tungsten-aware disassembler.
 - Ferro `--dump-image` — merged image inspector.
 - `ore build --emit-annotated` — IR-to-assembly annotated dump.
-- IR simulator (`sim.zig`) — executes Tungsten IR directly.
+- IR simulator (`sim/sim.zig`) — executes Tungsten IR directly.

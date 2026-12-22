@@ -1,0 +1,4 @@
+wfr-sim 1
+status ExternalCallUnimplemented
+instructions 2
+memory 20

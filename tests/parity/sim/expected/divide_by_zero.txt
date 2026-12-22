@@ -1,0 +1,4 @@
+wfr-sim 1
+status DivideByZero
+instructions 3
+memory 0

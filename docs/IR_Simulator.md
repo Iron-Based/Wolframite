@@ -1,6 +1,6 @@
 # Debug Tools: Tungsten IR Simulator
 
-Documents the IR-level interpreter / simulator, implemented as `libs/backend/src/sim.zig`. 
+Documents the IR-level interpreter / simulator, implemented as `libs/backend/src/sim/sim.zig`. 
 It executes Tungsten IR directly without object emission or Ferro, isolating codegen bugs 
 from linker bugs.
 
@@ -15,7 +15,7 @@ linking or executing native code.
 
 ## Module
 
-`libs/backend/src/sim.zig`, re-exported as `Tungsten.sim` from
+`libs/backend/src/sim/sim.zig`, re-exported as `Tungsten.sim` from
 `libs/backend/src/root.zig`.
 
 ### Core types
@@ -176,7 +176,7 @@ try s.run();
 
 ### Tests
 
-Five tests live in `sim.zig` and run under `zig build test-backend`:
+Five tests live in `sim/sim.zig` and run under `zig build test-backend`:
 
 1. `sim executes add of two params` — `add(3, 7) == 10`.
 2. `sim reports a hard error on trap` — `trap` returns `Trap` without halting normally.
@@ -202,4 +202,4 @@ codegen bugs #1–#7 without needing to link or run native code. It complements:
 - `ore disasm` (Tool 1) — Tungsten-aware disassembler.
 - `verify_ir.zig` (Tool 6) — slot/phi liveness checker on IR.
 
-None of those are implemented yet; only the simulator (`sim.zig`) exists.
+None of those are implemented yet; only the simulator (`sim/sim.zig`) exists.

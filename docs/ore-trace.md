@@ -82,4 +82,4 @@ trace: 'examples\control_flow.exe' terminated abnormally
 - Ferro `--dump-image` — merged image inspector.
 - `ore build --emit-annotated` — IR-to-assembly annotated dump.
 - `verify_ir` — slot/phi liveness checker on IR.
-- IR simulator (`sim.zig`) — executes Tungsten IR directly.
+- IR simulator (`sim/sim.zig`) — executes Tungsten IR directly.

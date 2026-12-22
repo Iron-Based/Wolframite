@@ -1,0 +1,23 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = f64
+type %t1 = i64
+type %t2 = f32
+type %t3 = bool
+
+fn @main() {
+  .return-type %t1
+  .param-count 0
+  bb0:
+    %0 = fconst 0x400c000000000000 : %t0
+    %1 = fconst 0x4000000000000000 : %t0
+    %2 = fadd %0, %1 : %t0
+    %3 = fptrunc %2 : %t2
+    %4 = fpext %3 : %t0
+    %5 = fptosi %4 : %t1
+    %6 = sitofp %5 : %t0
+    %7 = fcmp olt %6, %2 : %t3
+    ret %5
+}
+

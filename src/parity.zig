@@ -15,6 +15,7 @@ const generics_parity = @import("generics_parity.zig");
 const memory_safety_parity = @import("memory_safety_parity.zig");
 const comptime_parity = @import("comptime_parity.zig");
 const reader_parity = @import("reader_parity.zig");
+const sim_parity = @import("sim_parity.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -186,6 +187,9 @@ fn runMain(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     if (args.len > 0 and std.mem.eql(u8, args[0], "reader")) {
         return runReaderCommand(gpa, io, args[1..]);
     }
+    if (args.len > 0 and std.mem.eql(u8, args[0], "sim")) {
+        return runSimCommand(gpa, io, args[1..]);
+    }
 
     var options: Options = .{ .target = hostTarget() };
     var i: usize = 0;
@@ -237,6 +241,15 @@ fn runReaderCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     const first = try reader_parity.produce(gpa, io, args[0]);
     const second = try reader_parity.produce(gpa, io, args[0]);
     try expectEqualBytes(first, second, error.ReaderRecordNotDeterministic);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[1], .data = first });
+    return 0;
+}
+
+fn runSimCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
+    if (args.len != 2) return usageError(io, "sim requires an input path and output file");
+    const first = try sim_parity.produce(gpa, io, args[0]);
+    const second = try sim_parity.produce(gpa, io, args[0]);
+    try expectEqualBytes(first, second, error.SimRecordNotDeterministic);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[1], .data = first });
     return 0;
 }

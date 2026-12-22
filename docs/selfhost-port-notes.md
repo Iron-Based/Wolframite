@@ -108,7 +108,7 @@ own `lib/`; the wfc program root keeps only the frontend.
 | `ir.zig` | `ir.wfr` | IR model + canonical printer |
 | `reader.zig` | `reader.wfr` | `wfr_abi` text → IR, line:col diagnostics |
 | `verify_ir.zig` | `verify.wfr` | verifier |
-| `sim.zig` | `sim.wfr` | instruction semantics, memory model, trap |
+| `sim/sim.zig` | `sim.wfr` | instruction semantics, memory model, trap |
 | `codegen.zig` | `x86.wfr` | x86-64 instruction encoder |
 | `disasm.zig` | `disasm.wfr` | disassembler for `wfc disasm` byte-parity |
 | `obj_elf.zig`, `obj_pe.zig` | `obj_elf.wfr`, `obj_pe.wfr` | relocatable object emission |
@@ -146,7 +146,7 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 | 1 | `semantic/typecheck.zig` monolith (8,737 lines) | Four independent passes over a shared checker context: expression typing; call + ABI checking; match/pattern + exhaustiveness; cast matrix. wfc mirrors them as sibling `check_*.wfr` modules | `compiler/semantic/check/` | **closed** — expression, call, shared ABI, match/pattern, and cast modules landed on both implementations; non-exhaustive fallback remains runtime behavior |
 | 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | **open** — wfc side complete: `lower.wfr` (shared state, ABI classes, records) + `lower_fns`/`lower_flow`/`lower_calls`/`lower_aggregates`/`lower_closures`, with `?`/defer/region flush in `lower_flow`; seed side landed `compiler/codegen/lower/{fns,flow,calls}.zig`; the aggregates/closures/propagation bodies are the remaining Zig-side move (the retirement sweep closes the rest) |
 | 3 | `parser/parser.zig` single file (2,834 lines) | Parser split by grammar level — `decls`, `types`, `stmts`, `exprs` beside the one recursive-descent driver; precedence table in exactly one place; one recovery policy | `compiler/parser/` submodules | **closed** |
-| 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open — the `ir/` layer landed (`ir/ir.zig`, `ir/reader.zig`, `ir/verify_ir.zig`); the remaining layers land with their port modules |
+| 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open — the `ir/` layer landed (`ir/ir.zig`, `ir/reader.zig`, `ir/verify_ir.zig`) and the `sim/` layer landed (`sim/sim.zig`); the remaining layers land with their port modules |
 | 5 | Enum-backed handle pools (`@backingInt`/`@fromBackingInt` idioms) | Plain u32-index newtype structs with checked constructors | `types`/symbols on both sides | open |
 | 6 | Anonymous struct namespaces for helper fns | Module-level free functions or closures | throughout | open |
 | 7 | Alias shims: `fmt.zig`, `smelt` alias, dual exports in `root.zig` | One formatter module, explicit names, no re-export chains | at retirement | open |
@@ -616,6 +616,26 @@ The backend reader's malformed-IR corpus is produced one record at a time with
 `zig build parity -- reader <input> <output-file>`; each `wfr-reader 1` record
 pins accept/reject with the diagnostic kind and one-based line/column (§5.15).
 
+The backend simulator's outcome corpus is produced the same way with
+`zig build parity -- sim <input> <output-file>`; each `wfr-sim 1` record pins
+the run status (the seed error name, or `ok`), the exit code when the run
+completes, the executed instruction count, and the simulator memory words
+(§5.16). The manifest is checked by `zig build ore -- test
+libs/backend/src/wfr/sim_parity.wfr`, which also asserts ambient-region release.
+
+The Wolframite simulator mirrors the seed's slot machine exactly: one 8-byte
+slot per SSA value, byte-addressed memory independent from the slots,
+deterministic zero reads of unspecified memory, per-function block/value-type
+maps rebuilt on calls, and the seed's hidden-environment `call_ptr` frame. All
+state is region-owned flat descriptors (the IR module is threaded as a
+parameter, never stored). Two implementation notes: shifts are multiply/divide
+loops because the backend's shift support is incomplete, and `f32`/`f16` float
+conversions are explicit IEEE bit routines because the backend mislowers
+`f32 -> f64` widening and same-width float/integer casts are unsafe-only.
+`f16` conversions are covered by the corpus even though the frozen source
+roster has no `f16` type. The trace writer uses the canonical IR instruction
+spellings; trace text is not part of the parity record (focused tests pin it).
+
 The `wfr_abi` emitter's dedicated H5 check is run from the repository root:
 
 ```text
@@ -840,6 +860,11 @@ The following current behaviors are recorded, not hidden by the green harness:
   copying the bytes (the seed re-prints them through its printer; the
   checked-in files are round-trip stable, so the bytes agree). `--run`
   snapshots are rejected loudly rather than approximated (§4.1.2).
+- The seed simulator is Zig, so safety-checked builds trap on signed
+  arithmetic overflow (`i64` `add`/`sub`/`mul`); the Wolframite simulator
+  wraps like the native x86-64 code it mirrors, matching the seed's
+  release-mode behavior. No corpus input overflows, and the parity records
+  never rely on the trap.
 
 ## 5. Corpus manifest
 
@@ -1089,3 +1114,20 @@ libs/backend/src/wfr/reader_parity.wfr`, which also round-trips all 160
 seed-generated `module.wfir` snapshots through the Wolframite reader and printer
 byte-for-byte, twice per snapshot. Corpus text uses LF, enforced by a scoped
 `.gitattributes` rule.
+
+### 5.16 Simulator inputs (backend execution)
+
+`libs/backend/src/wfr/sim_parity.manifest` maps 62 `case-id input-path` entries
+to seed-generated `wfr-sim 1` records under `tests/parity/sim/expected/`. The
+corpus is every `examples/*.wfr` H5 snapshot (plus `examples/bootstrap/main.wfr`),
+the four accepted reader fixtures, the checked-in `wfr_abi_hello_linux.wfir`,
+four documentation modules with an executable entry, and focused inputs under
+`tests/parity/sim/` for trap, divide-by-zero, instruction-limit, table-switch
+trap, float conversion, `f16` conversion, and an opcode-family program (the
+remainder of the instruction set: `udiv`, `urem`, `or`, `shl`, `shr`, `fmul`,
+`fdiv`, every `icmp`/`fcmp` predicate). Together the cases execute every
+instruction family in the IR. A case without `main` records `no-main`; extern
+calls stop at `ExternalCallUnimplemented`; `accepted_full.wfir` reaches
+`UninitializedSlot` exactly as the seed does. The runner caps execution at
+10,000 instructions (every corpus case finishes far below it except the
+deliberate limit loop).
