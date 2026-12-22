@@ -1,0 +1,56 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = i64
+type %t1 = i8
+type %t2 = u16
+type %t3 = i32
+type %t4 = ptr %t0
+type %t5 = ptr %t1
+type %t6 = ptr %t2
+type %t7 = ptr %t3
+type %t8 = ptr %t4
+
+fn @main() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = alloca 32 : %t4
+    %1 = alloca : %t4
+    %2 = iconst 123456 : %t0
+    store %0, %2 : %t0
+    %4 = load %0 : %t0
+    %5 = ptr_add %0, %2 : %t4
+    store %1, %4 : %t0
+    %7 = alloca : %t5
+    %8 = iconst 7 : %t1
+    store %7, %8 : %t1
+    %10 = load %7 : %t1
+    %11 = alloca : %t6
+    %12 = iconst 9 : %t2
+    store %11, %12 : %t2
+    %14 = load %11 : %t2
+    %15 = alloca : %t7
+    %16 = iconst 11 : %t3
+    store %15, %16 : %t3
+    %18 = load %15 : %t3
+    %19 = add %4, %10 : %t0
+    %20 = add %19, %14 : %t0
+    %21 = add %20, %18 : %t0
+    ret %21
+}
+
+fn @pointer_roundtrip() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = alloca 0 : %t4
+    %1 = alloca : %t8
+    %2 = iconst 5 : %t0
+    store %1, %0 : %t4
+    %4 = load %1 : %t4
+    store %4, %2 : %t0
+    %6 = load %4 : %t0
+    ret %6
+}
+

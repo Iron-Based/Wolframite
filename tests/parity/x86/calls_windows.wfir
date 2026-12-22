@@ -1,0 +1,46 @@
+wfr_abi 1
+target windows_x86_64
+
+type %t0 = i64
+type %t1 = f64
+type %t2 = fn(%t0, %t0, %t0, %t0, %t0, %t0, %t0, %t0) -> %t0
+type %t3 = fn_value %t2
+
+extern ext_float
+extern ext_int
+
+fn @target8() {
+  .return-type %t0
+  .param-count 8
+  bb0:
+    %8 = add %0, %1 : %t0
+    %9 = add %8, %2 : %t0
+    %10 = add %9, %3 : %t0
+    %11 = add %10, %4 : %t0
+    %12 = add %11, %5 : %t0
+    %13 = add %12, %6 : %t0
+    %14 = add %13, %7 : %t0
+    ret %14
+}
+
+fn @main() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = iconst 1 : %t0
+    %1 = iconst 2 : %t0
+    %2 = iconst 3 : %t0
+    %3 = iconst 4 : %t0
+    %4 = iconst 5 : %t0
+    %5 = iconst 6 : %t0
+    %6 = iconst 7 : %t0
+    %7 = iconst 8 : %t0
+    %8 = call @fn0(%0, %1, %2, %3, %4, %5, %6, %7) : %t0
+    %9 = extern_call ext_float() : %t1
+    %10 = extern_call ext_int(%8) : %t0
+    %11 = func_addr @fn0 : %t3
+    %12 = call_ptr %11(%0, %1, %2, %3, %4, %5, %6, %7) : %t0
+    %13 = add %8, %12 : %t0
+    ret %13
+}
+

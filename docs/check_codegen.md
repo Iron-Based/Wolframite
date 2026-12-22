@@ -84,7 +84,7 @@ The verifier operates on raw object bytes and the symbol table; it does not:
 
 ## Implementation
 
-- `libs/backend/src/check_codegen.zig` — `Tungsten.check_codegen` module:
+- `libs/backend/src/x86/check_codegen.zig` — `Tungsten.check_codegen` module:
   `checkObject(gpa, obj) !Report`, the x86-64 decoder (`decodeInstruction`),
   and the validation rules (`validateInstruction`).
 - `src/ore/main.zig` — `ore check-codegen` CLI front-end (`cmdCheckCodegen`).

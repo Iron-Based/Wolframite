@@ -1,0 +1,7 @@
+wfr-x86 1
+status ok
+text 554889e54881ec2800000048b82a00000000000000488985f8ffffff488b85f8ffffffc9c3c9c3
+data 
+symbols 1
+_main 1 0 39 1
+relocs 0

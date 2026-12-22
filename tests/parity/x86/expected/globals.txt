@@ -1,0 +1,17 @@
+wfr-x86 1
+status ok
+text 554889e54881ec48000000488d0500000000488985f8ffffff488d0500000000488985f0ffffff488d0500000000488985e8ffffff488b85f8ffffff480385f0ffffff488985e0ffffff488b85e0ffffffc9c3c9c3
+data 6869000000000000000000010203040000000000000000
+symbols 6
+greeting 2 0 3 0
+descriptor 2 3 8 0
+counter 2 11 4 0
+helpers 2 15 8 0
+write 0 0 0 0
+_main 1 0 85 1
+relocs 5
+2 3 greeting addr64 0
+2 15 _main addr64 0
+1 14 greeting pc32 -4
+1 28 descriptor pc32 -4
+1 42 _main pc32 -4

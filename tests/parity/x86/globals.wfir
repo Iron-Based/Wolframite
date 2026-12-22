@@ -1,0 +1,26 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = i64
+type %t1 = ptr %t0
+type %t2 = fn() -> %t1
+type %t3 = fn_value %t2
+
+extern write
+
+global @greeting = string "hi"
+global @descriptor = const data [0, 0, 0, 0, 0, 0, 0, 0] reloc [0:@greeting]
+global @counter = mut data [1, 2, 3, 4]
+global @helpers = fn_array [@fn0]
+
+fn @main() {
+  .return-type %t1
+  .param-count 0
+  bb0:
+    %0 = global_addr @greeting : %t1
+    %1 = global_addr @descriptor : %t1
+    %2 = func_addr @fn0 : %t3
+    %3 = ptr_add %0, %1 : %t1
+    ret %3
+}
+

@@ -1,0 +1,6 @@
+wfr-x86 1
+status ok
+text 
+data 
+symbols 0
+relocs 0

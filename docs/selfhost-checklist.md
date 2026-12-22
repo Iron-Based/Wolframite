@@ -45,7 +45,7 @@ complete port of ore.
 | Top-level `const` / `var` | `compiler/lexer/token.zig`, `libs/backend/src/ir.zig` | top-level `let` / `mut` with comptime initializers | module-level globals, R51 | ✅ |
 | `pub` declarations and re-exports | `compiler/root.zig`, `libs/backend/src/root.zig` | declarations are exported by default; use module-qualified access and import aliases | module namespaces, R62e | ✅ |
 | Function declarations and returns | all roots | `fn`, explicit parameter/return types, block or expression body | existing functions | ✅ |
-| Functions declared inside struct/enum namespaces and method-style calls | `compiler/parser/ast.zig`, `libs/backend/src/codegen.zig` | move functions to module scope; make the receiver an explicit `&T`/`&mut T` parameter and use free calls or pipelines | existing data-only structs and free functions | ✅ |
+| Functions declared inside struct/enum namespaces and method-style calls | `compiler/parser/ast.zig`, `libs/backend/src/x86/codegen.zig` | move functions to module scope; make the receiver an explicit `&T`/`&mut T` parameter and use free calls or pipelines | existing data-only structs and free functions | ✅ |
 | Function references, local function values, and nested local helper functions | `libs/backend/src/ferro_reloc.zig` | first-class fn values, closures, or ordinary module-level free functions | existing fn values and closures, R4–R14 | ✅ |
 | Anonymous/local struct namespaces containing functions | comparator/helper namespaces in `compiler/codegen/lower.zig` and `libs/backend/src/ferro_reloc.zig` | lift the helper to an ordinary module-level function, or bind a closure when captures are needed; the anonymous namespace itself is unnecessary | existing free functions and closures | Planned |
 | Plain structs | all roots | data-only `struct` | existing structs, R1 | ✅ |
@@ -85,12 +85,12 @@ complete port of ore.
 |---|---|---|---|---|
 | Boolean `if` / `else`, including expression values | all roots | `if` expression | existing control flow | ✅ |
 | `while` | scanners and emitters | `while` | existing loops | ✅ |
-| `while (...) : (increment)` | `compiler/formatter.zig`, `libs/backend/src/codegen.zig` | prefer a numeric `for`; otherwise place the increment in a latch and ensure every `continue` reaches it | loops; labeled break/continue | Planned |
+| `while (...) : (increment)` | `compiler/formatter.zig`, `libs/backend/src/x86/codegen.zig` | prefer a numeric `for`; otherwise place the increment in a latch and ensure every `continue` reaches it | loops; labeled break/continue | Planned |
 | Numeric `for (0..n)` | pervasive | `for i in 0..n` | existing ranges | ✅ |
 | Single-value `for (slice)` | pervasive | `for value in slice` | slice iteration, R48a | ✅ |
 | Indexed and zipped `for` captures | `for (xs, 0..)`, `for (a, b)` | iterate indices and access each slice explicitly; check all lengths before indexing | arrays/slices and checked indexing | Planned |
 | Pointer captures `for (xs) \|*x\|` | deinitialization and byte filling | use `for i in 0..xs.len` and `&mut xs[i]`, or assign `xs[i]` directly | address-of and checked indexing | Planned |
-| Value-producing `for ... else` | `libs/backend/src/check_codegen.zig` | return `Option[&T]` from a helper and `match` it, or track a result explicitly | `Option`, functions, loops | Planned |
+| Value-producing `for ... else` | `libs/backend/src/x86/check_codegen.zig` | return `Option[&T]` from a helper and `match` it, or track a result explicitly | `Option`, functions, loops | Planned |
 | Optional `if (value) \|payload\|` | pervasive | `match value { Some(payload) => ..., None => ... }` | prelude `Option` and match | ✅ |
 | Optional pointer captures such as `\|*owned\|` | `src/ore/compile.zig` | match by value and take `&mut value` for the arm, or keep ownership outside the `Option`; reconstruct the optional aggregate if it must be retained | `Option`, match, mutable references | Planned |
 | Optional `while (next()) \|value\|` | iterators and readers | loop over `match next()` and `break` on `None` | `Option`, `match`, break | ✅ |
@@ -147,7 +147,7 @@ build-provided modules are separated from ordinary source modules.
 | `@import("std")` | all roots | no monolithic standard namespace; use the specific language/runtime replacements in §6 and follow-on libraries where marked deferred | runtime contract and prelude | Planned |
 | `@import("builtin")` (`os.tag`, `cpu.arch`) | `compiler/link_description.zig`, `src/ore/` | use a target-configuration module with comptime constants and `comptime if`; do not expect host reflection from the language | comptime branch elimination and modules | Planned |
 | `@import("build_options")` | `src/ore/main.zig`, `update.zig` | a generated version/configuration module can carry `git_sha`; updater-specific use remains deferred host tooling | module globals and comptime | Planned |
-| `@This()` | `libs/backend/src/codegen.zig` | spell the enclosing named struct type explicitly | named structs | Planned |
+| `@This()` | `libs/backend/src/x86/codegen.zig` | spell the enclosing named struct type explicitly | named structs | Planned |
 | `@as(T, value)` | pervasive | `value as T` only where the cast matrix permits it; otherwise use a typed initializer or helper | `as` casts, R52/R52a | ✅ |
 | `@intCast`, `@truncate` | pervasive | `as` integer conversion with explicit destination type | numeric casts, R52 | ✅ |
 | `@floatFromInt`, `@intFromFloat`, `@floatCast` | evaluator and simulator | `as` numeric conversion | numeric casts, R52 | ✅ |

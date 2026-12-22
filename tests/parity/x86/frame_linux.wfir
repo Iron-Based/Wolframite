@@ -1,0 +1,18 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = i64
+type %t1 = ptr %t0
+
+fn @narrow() {
+  .return-type %t0
+  .param-count 8
+  bb0:
+    %8 = alloca 64 : %t1
+    %9 = add %0, %1 : %t0
+    %10 = add %9, %7 : %t0
+    store %8, %10 : %t0
+    %12 = load %8 : %t0
+    ret %12
+}
+

@@ -1,0 +1,21 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = i64
+
+fn @main() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = iconst 100 : %t0
+    %1 = iconst 7 : %t0
+    %2 = sdiv %0, %1 : %t0
+    %3 = srem %0, %1 : %t0
+    %4 = udiv %0, %1 : %t0
+    %5 = urem %0, %1 : %t0
+    %6 = add %2, %3 : %t0
+    %7 = add %6, %4 : %t0
+    %8 = add %7, %5 : %t0
+    ret %8
+}
+

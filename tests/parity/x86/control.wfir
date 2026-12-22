@@ -1,0 +1,52 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = i64
+type %t1 = bool
+
+fn @branch() {
+  .return-type %t0
+  .param-count 1
+  bb0:
+    %1 = iconst 1 : %t0
+    %2 = icmp eq %0, %1 : %t1
+    cond_br %2, bb1, bb2
+  bb1:
+    %4 = iconst 10 : %t0
+    br bb2
+  bb2:
+    %6 = phi [ %1, bb0 ], [ %4, bb1 ] : %t0
+    ret %6
+}
+
+fn @loopn() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = iconst 0 : %t0
+    br bb1
+  bb1:
+    %2 = phi [ %0, bb0 ], [ %4, bb1 ] : %t0
+    %3 = iconst 1 : %t0
+    %4 = add %2, %3 : %t0
+    %5 = icmp slt %4, %3 : %t1
+    cond_br %5, bb1, bb2
+  bb2:
+    ret %4
+}
+
+fn @stop() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    %0 = iconst 1 : %t0
+    trap
+}
+
+fn @nothing() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    ret_void
+}
+
