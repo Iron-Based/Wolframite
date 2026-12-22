@@ -146,7 +146,7 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 | 1 | `semantic/typecheck.zig` monolith (8,737 lines) | Four independent passes over a shared checker context: expression typing; call + ABI checking; match/pattern + exhaustiveness; cast matrix. wfc mirrors them as sibling `check_*.wfr` modules | `compiler/semantic/check/` | **closed** — expression, call, shared ABI, match/pattern, and cast modules landed on both implementations; non-exhaustive fallback remains runtime behavior |
 | 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | **open** — wfc side complete: `lower.wfr` (shared state, ABI classes, records) + `lower_fns`/`lower_flow`/`lower_calls`/`lower_aggregates`/`lower_closures`, with `?`/defer/region flush in `lower_flow`; seed side landed `compiler/codegen/lower/{fns,flow,calls}.zig`; the aggregates/closures/propagation bodies are the remaining Zig-side move (the retirement sweep closes the rest) |
 | 3 | `parser/parser.zig` single file (2,834 lines) | Parser split by grammar level — `decls`, `types`, `stmts`, `exprs` beside the one recursive-descent driver; precedence table in exactly one place; one recovery policy | `compiler/parser/` submodules | **closed** |
-| 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open — the `ir/` layer landed (`ir/ir.zig`, `ir/reader.zig`, `ir/verify_ir.zig`), the `sim/` layer landed (`sim/sim.zig`), and the `x86/` layer landed (`x86/codegen.zig`, `x86/check_codegen.zig`, `x86/disasm.zig`); the `obj/` and `ferro/` layers land with their port modules |
+| 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open — the `ir/` layer landed (`ir/ir.zig`, `ir/reader.zig`, `ir/verify_ir.zig`), the `sim/` layer landed (`sim/sim.zig`), the `x86/` layer landed (`x86/codegen.zig`, `x86/check_codegen.zig`, `x86/disasm.zig`), and the `obj/` layer landed (`obj/obj_elf.zig`, `obj/obj_pe.zig`); the `ferro/` layer lands with its port modules |
 | 5 | Enum-backed handle pools (`@backingInt`/`@fromBackingInt` idioms) | Plain u32-index newtype structs with checked constructors | `types`/symbols on both sides | open |
 | 6 | Anonymous struct namespaces for helper fns | Module-level free functions or closures | throughout | open |
 | 7 | Alias shims: `fmt.zig`, `smelt` alias, dual exports in `root.zig` | One formatter module, explicit names, no re-export chains | at retirement | open |
@@ -826,6 +826,11 @@ sources; each is a candidate backend fix, not a language change:
   needs its own `as` (`8 as u32`) or a typed helper function.
 - `&mut T` is not coerced to `&T` at call sites: read-only helpers are called
   as `helper(&state.*, ...)` from functions holding the mutable borrow.
+- A `&mut x` reborrow of a binding stays live until the enclosing block exits,
+  so consecutive calls that take `&mut` each go in their own braces. Inside a
+  function that already holds a reference parameter, pass it directly
+  (`append_text(out, ...)`), never `&mut out`, or every later use of `out` in
+  the same block conflicts.
 
 ### 4.2 Explicit baseline divergences
 
@@ -1182,3 +1187,19 @@ The record is exactly the disassembler's input (`.text` bytes, symbols,
 relocations), so record equality entails disasm dump equality; the readable
 dump is the seed's `ore disasm` over either byte stream. A standalone
 `disasm.wfr` comparison lands with `wfc disasm` in Phase 8.
+
+### 5.18 Object-emission inputs (backend object writers)
+
+`libs/backend/src/wfr/obj_parity.wfr` shares `x86_parity.manifest` (177
+entries, §5.17) and maps each case to a seed-generated `wfr-object 1` record
+under `tests/parity/object/expected/`. Each record pins the complete
+relocatable object as lowercase hex: `format elf` for `linux_x86_64` inputs (95
+records), `format pe` for `windows_x86_64` inputs (82 records), then `status` and
+the object bytes. The record's input is exactly the x86 record's text/data
+bytes, symbols, and relocations, so the two levels cover the same corpus. The
+seed producer is `zig build parity -- object <input> <output-file>` (two runs,
+byte-equal before writing); the manifest check is
+`zig build ore -- test libs/backend/src/wfr/obj_parity.wfr`, which also
+verifies ambient-region release. Both writers reject relocation kinds their
+format cannot encode (ELF: `secrel32`; PE/COFF: `tpoff32`), pinned by the
+modules' own tests.
