@@ -398,6 +398,14 @@ fn find_runtime_archive(target: u8, out: &mut String) {
     { find_archive("libwfr_std.a", "wfr_std.a", out) }
 }
 
+fn find_backend_object(target: u8, out: &mut String) {
+    if target == emit_ir.windows_target() {
+        { find_archive("wfr_backend.obj", "", out) }
+        return
+    }
+    { find_archive("wfr_backend.o", "", out) }
+}
+
 fn find_host_archive(target: u8, out: &mut String) {
     if target == emit_ir.windows_target() {
         { find_archive("wfr_abi_host.lib", "", out) }
@@ -410,21 +418,32 @@ fn eq_byte(a: u8, b: u8) -> bool {
     return a == b
 }
 
-// The wfc object references the host shim only when the program itself
-// declares one of its entry points — the same on-demand rule ore applies to
-// the program object's undefined symbols.
-fn ir_uses_host_shim(ir: &emit_ir.IrModule) -> bool {
+// Whether the lowered module declares any extern whose name starts with
+// `prefix`.
+fn ir_uses_prefix(ir: &emit_ir.IrModule, prefix: String) -> bool {
     let externs = { emit_ir.externs_of(ir) }
     mut index: usize = 0
     while index < externs.len {
         let external = list.read_at[emit_ir.Extern](externs.data, index)
         let name = { emit_ir.string_bytes(ir, external.name_start, external.name_len) }
-        if text.starts_with(name, "wfr_abi_host_", eq_byte) {
+        if text.starts_with(name, prefix, eq_byte) {
             return true
         }
         index += 1 as usize
     }
     return false
+}
+
+// The wfc object references the backend only when the program itself
+// declares one of its entry points, and the host shim when it declares one of
+// the archive's — the same on-demand rule ore applies to the program object's
+// undefined symbols.
+fn ir_uses_backend(ir: &emit_ir.IrModule) -> bool {
+    return ir_uses_prefix(ir, host.backend_symbol_prefix())
+}
+
+fn ir_uses_host_shim(ir: &emit_ir.IrModule) -> bool {
+    return ir_uses_prefix(ir, "wfr_abi_host_")
 }
 
 // ---------------------------------------------------------------------------
@@ -475,10 +494,19 @@ fn emit_object_bytes(wfir: String, diagnostic_address: usize, out: &mut String) 
     return stage_ok()
 }
 
-fn link_executable(object_path: String, runtime: String, needs_host: bool, host_archive: String, target: u8, executable_path: String, diagnostic_address: usize) -> bool {
+fn link_executable(object_path: String, backend_object: String, runtime: String, needs_host: bool, host_archive: String, target: u8, executable_path: String, diagnostic_address: usize) -> bool {
+    let objects_address = mem.alloc(32)
     let archives_address = mem.alloc(32)
     let count_slot = mem.alloc(8)
-    if archives_address == 0 || count_slot == 0 { return false }
+    if objects_address == 0 || archives_address == 0 || count_slot == 0 { return false }
+    host.store_u64(objects_address, unsafe { (&object_path[0]) as usize } as u64)
+    host.store_u64(objects_address + 8 as usize, object_path.len as u64)
+    mut object_count: usize = 1
+    if backend_object.len != 0 {
+        host.store_u64(objects_address + 16 as usize, unsafe { (&backend_object[0]) as usize } as u64)
+        host.store_u64(objects_address + 24 as usize, backend_object.len as u64)
+        object_count = 2
+    }
     host.store_u64(archives_address, unsafe { (&runtime[0]) as usize } as u64)
     host.store_u64(archives_address + 8 as usize, runtime.len as u64)
     mut archive_count: usize = 1
@@ -487,7 +515,7 @@ fn link_executable(object_path: String, runtime: String, needs_host: bool, host_
         host.store_u64(archives_address + 24 as usize, host_archive.len as u64)
         archive_count = 2
     }
-    let status = { host.link_executable(object_path, archives_address, archive_count, executable_path, target as u32, diagnostic_address, count_slot) }
+    let status = { host.link_executable(objects_address, object_count, archives_address, archive_count, executable_path, target as u32, diagnostic_address, count_slot) }
     if status != host.status_ok() {
         { host.report_diagnostics(diagnostic_address, host.load_u64(count_slot)) }
         return false
@@ -584,7 +612,17 @@ fn cmd_build(req: &request.Request) -> i32 {
         return fail_with("error: could not write '" + object_path + "'")
     }
 
-    let needs_host = { ir_uses_host_shim(&ir) }
+    let needs_backend = { ir_uses_backend(&ir) }
+    mut backend_object = ""
+    if needs_backend {
+        { find_backend_object(target, &mut backend_object) }
+        if backend_object.len == 0 {
+            return fail_with("error: could not find the backend object 'wfr_backend'\n       build it with 'ore build libs/backend/src/wfr/host.wfr --obj -o zig-out/lib/wfr_backend.obj'")
+        }
+    }
+    // The backend's link entry still forwards to the seed Ferro until the
+    // linker port, so the host archive joins with the backend object.
+    let needs_host = needs_backend || { ir_uses_host_shim(&ir) }
     mut runtime = ""
     if req.runtime_len != 0 {
         runtime = request.runtime_of(req)
@@ -605,7 +643,7 @@ fn cmd_build(req: &request.Request) -> i32 {
             return fail_with("error: could not find the wfr_abi host archive 'wfr_abi_host'\n       run 'zig build' from the repository root first")
         }
     }
-    if !link_executable(object_path, runtime, needs_host, host_archive, target, executable_path, diagnostic_address) {
+    if !link_executable(object_path, backend_object, runtime, needs_host, host_archive, target, executable_path, diagnostic_address) {
         return fail_with("error: link failed (ferro link error)")
     }
     print("wrote " + executable_path)

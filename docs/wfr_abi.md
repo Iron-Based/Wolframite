@@ -755,3 +755,14 @@ ore resolves the archive on demand: a program object referencing any
 frontends naming them. `examples/wfr_abi_host.wfr` drives the full chain —
 version, parse, verify, emit, link, run — from Wolframite source with extern
 declarations only.
+
+The self-hosted backend defines the same surface in Wolframite
+(`libs/backend/src/wfr/host.wfr`) and is linked into `wfc` as a relocatable
+object. Because it is a Wolframite program, its entry points carry that
+program's R22 mangling: `__wfr_m0_wfr_abi_host_<name>` in IR and
+`___wfr_m0_wfr_abi_host_<name>` as object symbols (the entry module is module
+0; native object emission adds the function underscore). The frontend reaches
+them through those spellings and passes the internal hidden environment slot
+explicitly as null. The record layout above is unchanged: the record is C
+layout, while Wolframite struct fields are eight-byte slots, so the backend
+writes each field at its contract offset.

@@ -1,12 +1,20 @@
-// The wfr_abi host boundary (docs/wfr_abi.md §18): Tungsten + Ferro behind
-// fixed extern entry points, reached with extern declarations only. Wrappers
+// The wfr_abi host boundary (docs/wfr_abi.md §18): the Wolframite backend
+// behind fixed entry points, reached with extern declarations only. Wrappers
 // take and return scalars and raw addresses — no module state crosses the
-// boundary, and every shim allocation routes through wfr_std_alloc so shim
+// boundary, and every backend allocation routes through wfr_std_alloc so its
 // state obeys the caller's region discipline.
 //
+// The backend object defines these entry points in its program's entry
+// module, so the object spellings carry that module's R22 prefix:
+// `___wfr_m0_wfr_abi_host_*` (one native function underscore plus
+// `__wfr_m<module>_`). They are versioned with the wfr_abi format. Each
+// declaration's leading `usize` is the internal hidden environment slot; the
+// backend definitions are ordinary Wolframite functions, so the extern view
+// passes null for it.
+//
 // Diagnostic records are {line, col, code, message_len, message[256]} =
-// 272 bytes; a caller-provided capacity of records is filled and the count
-// always reports the total.
+// 272 bytes in C ABI layout; a caller-provided capacity of records is filled
+// and the count always reports the total.
 
 import lib::mem
 
@@ -23,15 +31,22 @@ struct HostDiagnostic {
     message: [256]u8,
 }
 
-extern fn wfr_abi_host_version() -> u32
-extern fn wfr_abi_host_parse(source: &u8, source_len: usize, out_handle: &mut u32, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
-extern fn wfr_abi_host_verify(handle: u32, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
-extern fn wfr_abi_host_emit_object(handle: u32, output: &mut u8, output_capacity: usize, out_size: &mut usize, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
-extern fn wfr_abi_host_destroy(handle: u32) -> i32
-extern fn wfr_abi_host_link(objects: &HostByteSlice, object_count: usize, archives: &HostByteSlice, archive_count: usize, output_path: &u8, output_path_len: usize, target: u32, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
+extern fn ___wfr_m0_wfr_abi_host_version(env: usize) -> u32
+extern fn ___wfr_m0_wfr_abi_host_parse(env: usize, source: &u8, source_len: usize, out_handle: &mut u32, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
+extern fn ___wfr_m0_wfr_abi_host_verify(env: usize, handle: u32, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
+extern fn ___wfr_m0_wfr_abi_host_emit_object(env: usize, handle: u32, output: &mut u8, output_capacity: usize, out_size: &mut usize, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
+extern fn ___wfr_m0_wfr_abi_host_destroy(env: usize, handle: u32) -> i32
+extern fn ___wfr_m0_wfr_abi_host_link_entry(env: usize, objects: &HostByteSlice, object_count: usize, archives: &HostByteSlice, archive_count: usize, output_path: &u8, output_path_len: usize, target: u32, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
 
 extern fn wfr_std_alloc(size: usize) -> usize
 extern fn wfr_std_write(fd: i64, source: &u8, len: usize) -> i64
+
+// The boundary's object-symbol prefix: the backend program's entry module is
+// module 0. Callers use it to decide whether a program needs the backend
+// object linked.
+fn backend_symbol_prefix() -> String {
+    return "___wfr_m0_wfr_abi_host_"
+}
 
 // Status codes, in docs/wfr_abi.md §18 order. Accessors because module-level
 // constants are not visible across imports.
@@ -80,7 +95,7 @@ fn report_diagnostic(diagnostic_address: usize) {
     let _ = wfr_std_write(2, &newline[0], 1)
 }
 
-// Report exactly the records the shim wrote (count); the buffer is not
+// Report exactly the records the backend wrote (count); the buffer is not
 // zeroed, so records beyond count hold uninitialized memory.
 fn report_diagnostics(diagnostic_address: usize, count: usize) {
     mut index: usize = 0
@@ -90,12 +105,16 @@ fn report_diagnostics(diagnostic_address: usize, count: usize) {
     }
 }
 
+fn host_version() -> u32 {
+    return ___wfr_m0_wfr_abi_host_version(0 as usize)
+}
+
 // Parse one module; the handle lands in handle_slot and the diagnostic count
 // in count_slot (both 0 on failure).
 fn parse_module(source_address: usize, source_size: usize, diagnostic_address: usize, handle_slot: usize, count_slot: usize) -> i32 {
     mut handle: u32 = 0
     mut count: usize = 0
-    let status = { wfr_abi_host_parse(unsafe { source_address as &u8 }, source_size, &mut handle, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
+    let status = { ___wfr_m0_wfr_abi_host_parse(0 as usize, unsafe { source_address as &u8 }, source_size, &mut handle, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
     store_u64(handle_slot, handle as u64)
     store_u64(count_slot, count as u64)
     return status
@@ -103,7 +122,7 @@ fn parse_module(source_address: usize, source_size: usize, diagnostic_address: u
 
 fn verify_module(handle: u32, diagnostic_address: usize, count_slot: usize) -> i32 {
     mut count: usize = 0
-    let status = { wfr_abi_host_verify(handle, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
+    let status = { ___wfr_m0_wfr_abi_host_verify(0 as usize, handle, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
     store_u64(count_slot, count as u64)
     return status
 }
@@ -113,28 +132,28 @@ fn verify_module(handle: u32, diagnostic_address: usize, count_slot: usize) -> i
 fn emit_module(handle: u32, output_address: usize, output_capacity: usize, diagnostic_address: usize, size_slot: usize, count_slot: usize) -> i32 {
     mut size: usize = 0
     mut count: usize = 0
-    let status = { wfr_abi_host_emit_object(handle, unsafe { output_address as &mut u8 }, output_capacity, &mut size, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
+    let status = { ___wfr_m0_wfr_abi_host_emit_object(0 as usize, handle, unsafe { output_address as &mut u8 }, output_capacity, &mut size, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
     store_u64(size_slot, size as u64)
     store_u64(count_slot, count as u64)
     return status
 }
 
 fn destroy_module(handle: u32) -> i32 {
-    return wfr_abi_host_destroy(handle)
+    return ___wfr_m0_wfr_abi_host_destroy(0 as usize, handle)
 }
 
-// Link one object and `archive_count` packed {data, len} pairs at
-// archives_address into the executable at output_path.
-fn link_executable(object_path: String, archives_address: usize, archive_count: usize, output_path: String, target: u32, diagnostic_address: usize, count_slot: usize) -> i32 {
-    let objects = [HostByteSlice{ .data = &object_path[0], .len = object_path.len as usize }]
+// Link `object_count` packed {data, len} object paths at objects_address and
+// `archive_count` archive pairs at archives_address into the executable at
+// output_path.
+fn link_executable(objects_address: usize, object_count: usize, archives_address: usize, archive_count: usize, output_path: String, target: u32, diagnostic_address: usize, count_slot: usize) -> i32 {
     mut count: usize = 0
-    let status = { wfr_abi_host_link(&objects[0], 1 as usize, unsafe { archives_address as &HostByteSlice }, archive_count, &output_path[0], output_path.len as usize, target, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
+    let status = { ___wfr_m0_wfr_abi_host_link_entry(0 as usize, unsafe { objects_address as &HostByteSlice }, object_count, unsafe { archives_address as &HostByteSlice }, archive_count, &output_path[0], output_path.len as usize, target, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
     store_u64(count_slot, count as u64)
     return status
 }
 
 test "host version matches the wfr_abi format version" {
-    assert(wfr_abi_host_version() == 1)
+    assert(host_version() == 1)
     assert(status_ok() == 0)
     assert(status_buffer_too_small() == 6)
 }

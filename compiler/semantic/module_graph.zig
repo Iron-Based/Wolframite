@@ -23,6 +23,16 @@ pub const Module = struct {
     const State = enum { visiting, done };
 };
 
+/// Copy `path` with every '\\' turned into '/': module paths are spelled the
+/// same way on every host.
+fn forwardSlashes(allocator: Allocator, path: []const u8) ![]u8 {
+    const out = try allocator.dupe(u8, path);
+    for (out) |*c| {
+        if (c.* == '\\') c.* = '/';
+    }
+    return out;
+}
+
 pub const ModuleGraph = struct {
     allocator: Allocator,
     arena: ast.AstArena,
@@ -95,7 +105,13 @@ pub const ModuleGraph = struct {
         importer: ?u32,
         import_decl: ?NodeIdx,
     ) anyerror!?u32 {
-        const path = try std.fs.path.resolveAlloc(self.allocator, &.{requested_path});
+        // Module paths are spelled with '/' on every host: the graph keys and
+        // every embedded source location use that spelling.
+        const path = blk: {
+            const resolved = try std.fs.path.resolveAlloc(self.allocator, &.{requested_path});
+            defer self.allocator.free(resolved);
+            break :blk try forwardSlashes(self.allocator, resolved);
+        };
         if (self.by_path.get(path)) |existing| {
             self.allocator.free(path);
             if (self.modules.items[existing].state == .visiting) {
@@ -442,12 +458,9 @@ test "module graph: nested imports bind final components and aliases" {
     const root_symbols = graph.scopes.scopes.items[main_module.scope].symbols;
     try std.testing.expectEqual(graph.modules.items[1].scope, root_symbols.get("math").?.module_scope.?);
     try std.testing.expectEqual(graph.modules.items[3].scope, root_symbols.get("strings").?.module_scope.?);
-    const math_suffix = try std.fs.path.join(std.testing.allocator, &.{ "util", "math.wfr" });
-    defer std.testing.allocator.free(math_suffix);
-    const text_suffix = try std.fs.path.join(std.testing.allocator, &.{ "util", "text.wfr" });
-    defer std.testing.allocator.free(text_suffix);
-    try std.testing.expect(std.mem.endsWith(u8, graph.modules.items[1].path, math_suffix));
-    try std.testing.expect(std.mem.endsWith(u8, graph.modules.items[3].path, text_suffix));
+    // Module paths use '/' on every host.
+    try std.testing.expect(std.mem.endsWith(u8, graph.modules.items[1].path, "util/math.wfr"));
+    try std.testing.expect(std.mem.endsWith(u8, graph.modules.items[3].path, "util/text.wfr"));
 }
 
 test "module graph: diamond imports are loaded once" {

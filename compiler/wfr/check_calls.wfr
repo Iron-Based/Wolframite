@@ -176,7 +176,6 @@ fn check_prelude_arguments(
 }
 
 fn write_abi(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, out: &mut list.List[u8]) -> bool {
-    let pool = check_context.pool_of(&ctx.*)
     let modules = module_graph.modules_of(&graph.*)
     mut module_index: usize = 0
     while module_index < modules.len {
@@ -192,6 +191,8 @@ fn write_abi(ctx: &mut check_context.Checker, graph: &module_graph.ModuleGraph, 
                     mut location = check_context.SourceLocation{ .line = 0, .col = 0 }
                     { check_context.location_for_node(&ctx.*, graph, decl.value, &mut location) }
                     let return_ty = if function.child0 != 0 { check_context.infer_type(ctx, graph, function.child0) } else { types.type_index(check_context.builtins_of(&ctx.*).void_ty) }
+                    // Type inference may add types: read the pool afresh.
+                    let pool = check_context.pool_of(&ctx.*)
                     if !check_context.append_text(out, "abi at ") { return false }
                     if !check_context.append_number(out, location.line as u64) { return false }
                     if !check_context.append_byte(out, ':') { return false }

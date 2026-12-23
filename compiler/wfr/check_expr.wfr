@@ -298,7 +298,9 @@ fn infer_array(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleG
             while index < elements.len {
                 let element = list.read_at[ast.NodeIdx](elements.data, index)
                 let actual = infer_expr_expected(ctx, graph, element.value, elem)
-                if !types.types_equal(&pool, elem, actual) {
+                // Element inference may add types: read the pool afresh.
+                let element_pool = check_context.pool_of(&ctx.*)
+                if !types.types_equal(&element_pool, elem, actual) {
                     let expected_name = check_context.type_name(&ctx.*, &graph.*, elem)
                     let actual_name = check_context.type_name(&ctx.*, &graph.*, actual)
                     let message = "array element expects '" + expected_name + "' but got '" + actual_name + "'"
@@ -315,12 +317,13 @@ fn infer_array(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleG
     }
     let first = list.read_at[ast.NodeIdx](elements.data, 0 as usize)
     let elem = infer_expr(ctx, graph, first.value, types.none_type())
-    let pool = check_context.pool_of(&ctx.*)
     mut index: usize = 1
     while index < elements.len {
         let element = list.read_at[ast.NodeIdx](elements.data, index)
         let actual = infer_expr_expected(ctx, graph, element.value, elem)
-        if !types.types_equal(&pool, elem, actual) {
+        // Element inference may add types: read the pool afresh.
+        let element_pool = check_context.pool_of(&ctx.*)
+        if !types.types_equal(&element_pool, elem, actual) {
             let expected_name = check_context.type_name(&ctx.*, &graph.*, elem)
             let actual_name = check_context.type_name(&ctx.*, &graph.*, actual)
             let message = "array element has type '" + actual_name + "'; expected '" + expected_name + "'"
@@ -2063,14 +2066,17 @@ fn infer_expr(ctx: &mut check_context.Checker, graph: &mut module_graph.ModuleGr
     if kind == ast.if_expr_kind() as u8 {
         let condition = infer_expr(ctx, graph, node.child0, types.none_type())
         let bool_ty = types.type_index(builtins.bool_ty)
-        let pool = check_context.pool_of(&ctx.*)
-        if !types.types_equal(&pool, condition, bool_ty) {
+        let condition_pool = check_context.pool_of(&ctx.*)
+        if !types.types_equal(&condition_pool, condition, bool_ty) {
             { check_context.error_at(ctx, graph, idx, "ConditionType", "if condition must be bool") }
         }
         let then_ty = infer_expr_expected(ctx, graph, node.child1, expected)
         mut else_ty = types.type_index(builtins.void_ty)
         if node.child2 != 0 { else_ty = infer_expr_expected(ctx, graph, node.child2, expected) }
-        if node.child2 != 0 && !types.types_equal(&pool, then_ty, else_ty) {
+        // The branch inference may have added types: compare against the
+        // current pool, never the one captured before it.
+        let branch_pool = check_context.pool_of(&ctx.*)
+        if node.child2 != 0 && !types.types_equal(&branch_pool, then_ty, else_ty) {
             { check_context.error_at(ctx, graph, idx, "BranchType", "if branches have different types") }
         }
         return finish(ctx, idx, then_ty)

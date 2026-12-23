@@ -2,6 +2,8 @@
 # every case that has them (H1-H6; run artifacts are out of scope until wfc
 # gains a subprocess facility).
 $ErrorActionPreference = "Continue"
+& "$PSScriptRoot\build-wfc.ps1"
+if ($LASTEXITCODE -ne 0) { exit 1 }
 $targets = @("windows_x86_64")
 $pass = 0; $fail = 0; $skipped = 0
 $caseRoots = @("examples", "negative")

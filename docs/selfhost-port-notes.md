@@ -61,7 +61,9 @@ the in-process `api.zig` context. The frontend emits deterministic, versioned
 `wfr_abi` IR text; the backend consumes it. During the transition the backend
 is a Zig static archive reached through the `wfr_abi` host entry points; after
 the backend port the same serialized contract is the in-process boundary
-between the two Wolframite components.
+between the two Wolframite components: the frontend calls the backend object's
+R22-mangled entry points (`___wfr_m0_wfr_abi_host_*`) across a plain object
+link (S6.6).
 
 ## 2. Module map (Zig seed → wfc)
 
@@ -115,6 +117,7 @@ own `lib/`; the wfc program root keeps only the frontend.
 | `ferro_reader.zig`, `ferro_types.zig` | `ferro_reader.wfr`, `ferro_types.wfr` | relocatable ELF/COFF reading |
 | `ferro.zig`, `ferro_resolver.zig`, `ferro_reloc.zig` | `ferro_link.wfr`, `ferro_resolver.wfr` | symbol resolution, section merging/layout, `wfr_std_*` runtime symbol resolution |
 | `ferro_elf.zig`, `ferro_pe.zig` | `ferro_elf.wfr`, `ferro_pe.wfr` | ELF/PE executable emission |
+| `host.zig` (the `wfr_abi_host` archive) | `host.wfr` | the boundary entry module (program root): version, parse, verify, emit object, destroy, and the link entry. The seed archive stays for the seed path; the link entry forwards to its Ferro until the linker port |
 | `api.zig`, `root.zig`, `main.zig` | — (seed-only / host shim) | the in-process Zig API is replaced by the `wfr_abi` text boundary (ledger row 9); the host entry-point shim lives upstream in Tungsten |
 | `check_codegen.zig`, `closure_tests.zig`, `coverage.zig` | — (seed-only) | checker/test scaffolding; stay in the Zig seed |
 
@@ -151,7 +154,7 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 | 6 | Anonymous struct namespaces for helper fns | Module-level free functions or closures | throughout | open |
 | 7 | Alias shims: `fmt.zig`, `smelt` alias, dual exports in `root.zig` | One formatter module, explicit names, no re-export chains | at retirement | open |
 | 8 | Stock scaffold `src/main.zig` / `src/root.zig` | Deleted at retirement | `src/` | open |
-| 9 | Frontend ↔ Tungsten coupled by the in-process Zig `api.zig` | Only `wfr_abi` text crosses the boundary, in both the host-shim and post-port configurations | host shim + backend swap | open |
+| 9 | Frontend ↔ Tungsten coupled by the in-process Zig `api.zig` | Only `wfr_abi` text crosses the boundary, in both the host-shim and post-port configurations | host shim + backend swap | **closed for parse/verify/emit** — wfc links the Wolframite backend object and calls its mangled entry points; the link entry still forwards to the seed Ferro archive until the linker port (S7.4) |
 | 10 | IR builder (`api.zig`) and printer as separate canonicalization paths | One spellings/canonicalization table shared by emitter, printer, and reader; round-trip tests keep them honest | emitter + `reader.wfr` | **closed (re-decided)** — the port trees cannot import across their roots, so each component owns a copy of the table: the frontend's in `compiler/wfr/emit_ir.wfr` (spellings, canonical writer, 160-snapshot round-trip) and the backend's in `libs/backend/src/wfr/ir.wfr` (printer) + `reader.wfr` (inverse spellings). Both copies are pinned byte-identical to the seed printer by the same corpus: the emitter manifest round-trip and the backend reader round-trip (`print∘parse` over all 160 snapshots). |
 | 11 | Ferro's seven files layered by accident of growth | Explicit layering inside `ferro/`: object reader → resolution → layout → executable emission | `libs/backend/src/ferro/` | open |
 | 12 | Diagnostics constructed ad hoc per pass | One `Diagnostic` model (code, span, message, notes) shared frontend-wide from the first ported pass | `lib/diagnostics.wfr` | **closed** |
@@ -703,12 +706,48 @@ The stage-1 driver (`compiler/wfr/main.wfr` + `driver.wfr`, `host.wfr`,
 load the graph, run the shared checker, lower through the graph-wide
 registry, hold the canonical `wfr_abi` bytes in memory, then drive the
 `wfr_abi` host entry points (parse → verify → emit object → Ferro link) and
-write the
-output. Diagnostics render to stderr in the seed's `file:line:col` report
-with snippet and caret; toolchain archives resolve from `zig-out/lib` and
-`build/zig-out/lib`, with the `wfr_abi_host` archive joined on demand when
-the program itself declares one of its entry points (the same rule ore
-applies to the program object).
+write the output. Diagnostics render to stderr in the seed's
+`file:line:col` report with snippet and caret; toolchain artifacts resolve
+from `zig-out/lib` and `build/zig-out/lib`.
+
+**The backend swap (S6.6).** `host.wfr` in the frontend declares the
+boundary entry points as externs, and the link step resolves them against the
+Wolframite backend object (`libs/backend/src/wfr/host.wfr`, built into
+`zig-out/lib/wfr_backend.obj` / `.o`). Three rules govern the boundary:
+
+- **The spellings are R22-mangled.** The backend's entry module is module 0
+  of its own program, so its definitions are `__wfr_m0_wfr_abi_host_<name>`
+  in IR and `___wfr_m0_wfr_abi_host_<name>` as object symbols (native
+  emission adds the function underscore). The frontend's externs spell it
+  literally, and the driver's on-demand detection follows
+  `host.backend_symbol_prefix()`, the same prefix. The boundary names are
+  versioned with the `wfr_abi` format.
+- **The hidden environment slot is explicit.** The backend definitions are
+  ordinary Wolframite functions, so they carry the internal ABI's leading
+  environment pointer; the frontend's extern declarations carry that slot as
+  a leading `usize` and pass null. For the scalar and pointer parameters of
+  this surface the C ABI of the extern call and the internal ABI of the
+  definition assign the same registers and stack slots.
+- **The records keep C layout.** `Diagnostic` is four `u32` fields followed
+  by `message[256]` at offsets 0/4/8/12/16. Wolframite struct fields are
+  eight-byte slots, so the backend never reads records through its struct
+  fields: it writes each field at its contract offset (`put_diagnostic`).
+
+The driver joins the backend object on demand when the program itself
+declares a boundary entry point (the same rule ore applies to the program
+object), and the `wfr_abi_host` archive whenever the program declares one of
+the archive's symbols or the backend object is in the link. The link entry
+still forwards to the seed Ferro through the archive until the linker port
+(S7.4); `wfr_abi_host_link_entry` is the boundary function, and the
+`wfr_abi_host_link` extern it calls is the archive's.
+
+Two program objects compiled from independent Wolframite programs reuse
+compiler-generated global names (`__wfr_m0_$str_0`, module-prefixed
+helpers). Ferro namespaces a duplicate program definition as
+`<object-index>$<name>` together with its relocations; names some object
+references as undefined are external contract points and keep their
+spelling. Without this, the backend's string literals would resolve to the
+frontend's and vice versa.
 
 **Request file.** Wolframite programs have no argv access — Ferro's entry
 stub is `call _main; ret` and the runtime contract has no argv — so callers
@@ -727,10 +766,12 @@ command inside one region.
   external-producer protocol through the request file; `--compiler <path>`
   keeps its argv contract for producers that have one.
 
-The stage-1 binary is built from source with the seed:
+The stage-1 binary is built from source with the seed (`scripts/build-wfc.ps1`
+runs all three commands):
 
 ```text
 zig build
+zig build ore -- build libs/backend/src/wfr/host.wfr --obj -o zig-out/lib/wfr_backend.obj
 zig build ore -- build compiler/wfr/main.wfr --emit-bin -o wfr-bin/wfc.exe
 ```
 
@@ -831,6 +872,31 @@ sources; each is a candidate backend fix, not a language change:
   function that already holds a reference parameter, pass it directly
   (`append_text(out, ...)`), never `&mut out`, or every later use of `out` in
   the same block conflicts.
+- **A `TypePool` snapshot goes stale across calls that add types.** `pool_of`
+  returns a three-field copy, so a pool captured before inference and used
+  afterwards can miss the newest entries; `read_type`'s bounds check traps
+  when a fresh index equals the stale length. Re-read the pool immediately
+  before the use (the self-compile surfaced five such sites).
+- **A conversion from a local read needs a bitcast.** Local reads lower to
+  64-bit slot loads whose IR type is the slot's integer type, so `local as i32`
+  on an `f64` local emitted `fptosi` from an integer value, and `local as
+  usize` on a reference local emitted `ptrtoint` from one. The seed's
+  in-process path never verified its own IR, so this only surfaced when the
+  ported reader/verifier consumed it. Both lowerers now bitcast a
+  local-identifier operand to the source's IR type (float or pointer) before
+  a conversion that inspects the source class; parameters and fields already
+  load at their own IR type and are untouched.
+- **Float literals must round like `std.fmt.parseFloat`.** The first port
+  accumulated digits in an f64 and divided by the fraction scale, which is an
+  ULP off for long literals (the 2^63 guards in `comptime_eval.wfr`). The
+  parser now accumulates significant digits exactly in a u64, tracks the
+  decimal exponent, and scales once. Same-width int/float casts are unsafe
+  bitcasts, so u64→f64 is assembled from exact u32 halves.
+- **Module paths are spelled with '/' on every host.** The seed joined and
+  resolved import paths with the platform separator while the port
+  normalizes; embedded source locations (a non-exhaustive match's panic
+  message) therefore differed between the two objects. The seed normalizes
+  through the same forward-slash spelling.
 
 ### 4.2 Explicit baseline divergences
 
@@ -1203,3 +1269,17 @@ byte-equal before writing); the manifest check is
 verifies ambient-region release. Both writers reject relocation kinds their
 format cannot encode (ELF: `secrel32`; PE/COFF: `tpoff32`), pinned by the
 modules' own tests.
+
+### 5.19 Host-boundary inputs (backend entry module)
+
+`libs/backend/src/wfr/host_parity.wfr` drives the `wfr_abi` host entry points
+through their Wolframite definitions over `reader_parity.manifest` (§5.15).
+Every case is parsed through `wfr_abi_host_parse` and must reproduce the seed
+reader's `wfr-reader 1` record (accept, or reject with kind, line, column)
+byte for byte, read from the C-layout diagnostic record. Accepted modules must
+also re-verify and emit the same object bytes twice. The empty input is
+excluded: it is the boundary's own invalid_argument rule (the shim rejects it
+before the reader runs), covered by `host.wfr`'s tests along with the
+size-query, destroy, invalid-handle, and malformed-input paths. The check is
+`zig build ore -- test libs/backend/src/wfr/host_parity.wfr`. End-to-end
+object parity through the boundary is the wfc snapshot gate (§4.1.2).

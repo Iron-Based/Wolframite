@@ -1327,6 +1327,30 @@ fn parse_string_ref(value: String, source: String, out: &mut StringRef) -> bool 
     return true
 }
 
+// Numeric u64 -> f64: same-width int/float casts are unsafe bitcasts in this
+// language, so the value is assembled from exact u32 halves (each cast is a
+// real conversion, and the single final addition rounds correctly).
+fn u64_to_f64(value: u64) -> f64 {
+    let high = (value / 4294967296) as u32
+    let low = (value % 4294967296) as u32
+    return (high as f64) * 4294967296.0 + (low as f64)
+}
+
+// Exact decimal power for the exponent fast path (10^22 is the largest power
+// of ten an f64 represents exactly).
+fn pow10(exponent: i32) -> f64 {
+    mut result: f64 = 1.0
+    mut i: i32 = 0
+    while i < exponent {
+        result *= 10.0
+        i += 1
+    }
+    return result
+}
+
+// Decimal text to the nearest f64, mirroring the seed's std.fmt.parseFloat:
+// the significant digits accumulate exactly in a u64 (the first digits that
+// fit), and one scale step by the tracked decimal exponent rounds once.
 fn parse_float_text(value: String, out: &mut f64) -> bool {
     if value.len == 0 { return false }
     mut pos: usize = 0
@@ -1336,25 +1360,33 @@ fn parse_float_text(value: String, out: &mut f64) -> bool {
         pos += 1 as usize
         if pos == value.len as usize { return false }
     }
-    mut significand: f64 = 0.0
-    mut divisor: f64 = 1.0
-    mut digits: usize = 0
-    while pos < value.len as usize && value[pos] >= '0' && value[pos] <= '9' {
-        significand = significand * 10.0 + (value[pos] - '0') as f64
-        digits += 1 as usize
-        pos += 1 as usize
-    }
-    if pos < value.len as usize && value[pos] == '.' {
-        pos += 1 as usize
-        while pos < value.len as usize && value[pos] >= '0' && value[pos] <= '9' {
-            significand = significand * 10.0 + (value[pos] - '0') as f64
-            divisor *= 10.0
-            digits += 1 as usize
+    let limit: u64 = 1844674407370955161
+    mut mantissa: u64 = 0
+    mut total_digits: usize = 0
+    mut kept_digits: usize = 0
+    mut fraction_digits: usize = 0
+    mut seen_dot = false
+    while pos < value.len as usize {
+        let c = value[pos]
+        if c >= '0' && c <= '9' {
+            if seen_dot { fraction_digits += 1 as usize }
+            total_digits += 1 as usize
+            let digit = (c - '0') as u64
+            if mantissa < limit || (mantissa == limit && digit <= 5) {
+                mantissa = mantissa * 10 + digit
+                kept_digits += 1 as usize
+            }
             pos += 1 as usize
+        } else if c == '.' && !seen_dot {
+            seen_dot = true
+            pos += 1 as usize
+        } else {
+            break
         }
     }
-    if digits == 0 { return false }
-    mut number = significand / divisor
+    if total_digits == 0 { return false }
+    // value = mantissa * 10^exponent
+    mut exponent: i32 = (total_digits - kept_digits) as i32 - (fraction_digits as i32)
     if pos < value.len as usize && (value[pos] == 'e' || value[pos] == 'E') {
         pos += 1 as usize
         mut exp_negative = false
@@ -1363,19 +1395,29 @@ fn parse_float_text(value: String, out: &mut f64) -> bool {
             pos += 1 as usize
         }
         let exp_start = pos
-        mut exponent: i32 = 0
+        mut written: i32 = 0
         while pos < value.len as usize && value[pos] >= '0' && value[pos] <= '9' {
-            exponent = exponent * 10 + (value[pos] - '0') as i32
+            written = written * 10 + (value[pos] - '0') as i32
             pos += 1 as usize
         }
         if pos == exp_start { return false }
-        mut i: i32 = 0
-        while i < exponent {
-            if exp_negative { number /= 10.0 } else { number *= 10.0 }
-            i += 1
-        }
+        exponent += if exp_negative { -written } else { written }
     }
     if pos != value.len as usize { return false }
+    mut number = u64_to_f64(mantissa)
+    while exponent > 22 {
+        number *= pow10(22)
+        exponent -= 22
+    }
+    while exponent < -22 {
+        number /= pow10(22)
+        exponent += 22
+    }
+    if exponent > 0 {
+        number *= pow10(exponent)
+    } else if exponent < 0 {
+        number /= pow10(-exponent)
+    }
     out.* = if negative { -number } else { number }
     return true
 }

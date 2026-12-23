@@ -1,6 +1,8 @@
 # Stage-1 gate: ore build --compiler wfc must produce binaries byte-identical
 # to the seed pipeline's, with identical run outputs.
 $ErrorActionPreference = "Continue"
+& "$PSScriptRoot\build-wfc.ps1"
+if ($LASTEXITCODE -ne 0) { exit 1 }
 $ore = ".\zig-out\bin\ore.exe"
 New-Item -ItemType Directory -Force -Path zig-out\parity-seed, zig-out\parity-wfc | Out-Null
 Remove-Item zig-out\parity-seed\*, zig-out\parity-wfc\* -ErrorAction SilentlyContinue

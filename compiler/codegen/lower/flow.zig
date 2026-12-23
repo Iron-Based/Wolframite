@@ -1117,8 +1117,21 @@ pub fn lowerCast(self: *Lowerer, node_idx: NodeIdx, c: anytype) !api.Value {
     var effective_src = src_sem;
     const target_ir = self.irTypeForSem(target_sem);
 
-    switch (self.checker.castKind(src_ty, target_ty)) {
-        .identity => return value,
+    const cast_kind = self.checker.castKind(src_ty, target_ty);
+    if (cast_kind == .identity) return value;
+    // A local read lowers to a 64-bit slot load whose IR type is the slot's
+    // integer type, not the float or pointer it holds: reinterpret the bits
+    // to the source's IR type before a conversion that inspects the source
+    // class.
+    if (isLocalPlace(self, c.operand)) {
+        switch (effective_src) {
+            .float, .pointer => value = try self.ctx.buildBitcast(self.irTypeForSem(effective_src), value),
+            else => {},
+        }
+    }
+
+    switch (cast_kind) {
+        .identity => unreachable,
         .ptr_to_int => return self.ctx.buildPtrToInt(target_ir, value),
         .int_to_ptr => return self.ctx.buildIntToPtr(target_ir, value),
         .bitcast => return self.ctx.buildBitcast(target_ir, value),
@@ -1179,6 +1192,20 @@ pub fn lowerCast(self: *Lowerer, node_idx: NodeIdx, c: anytype) !api.Value {
         },
         else => unreachable,
     }
+}
+
+/// Whether the expression is an identifier bound to a local: local reads are
+/// 64-bit slot loads, unlike parameters and fields, which load at their own
+/// IR type.
+fn isLocalPlace(self: *Lowerer, node_idx: NodeIdx) bool {
+    const node = self.arena.get(node_idx);
+    const id = switch (node.*) {
+        .identifier => |id| id,
+        else => return false,
+    };
+    const name = self.nameSlice(id);
+    if (self.params.get(name) != null) return false;
+    return self.locals.get(name) != null;
 }
 
 /// IR float width behind a semantic float kind: `f16` shares the `f64`

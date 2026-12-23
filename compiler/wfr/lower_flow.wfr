@@ -1672,6 +1672,17 @@ fn ir_float_bits(kind: u8) -> u16 {
     return 64
 }
 
+// Whether the expression is an identifier bound to a local: local reads are
+// 64-bit slot loads, unlike parameters and fields, which load at their own
+// IR type.
+fn is_local_place(lo: &mut lower.Lowerer, idx: u32) -> bool {
+    let node = lower.node_at(lo, idx)
+    if node.kind != (ast.identifier_kind() as u8) { return false }
+    let name = lower.name_of(lo, ast.ref0_of(&node))
+    if lower.has_param(lo, name) { return false }
+    return lower.has_local(lo, name)
+}
+
 // Lower `operand as T` (R52/R52a) to the conversion opcodes. Numeric
 // conversions preserve values, while pointer conversions and equal-width
 // scalar bitcasts preserve their raw slot bits. The source's effective
@@ -1713,6 +1724,17 @@ fn lower_cast(lo: &mut lower.Lowerer, idx: u32) -> u32 {
     }
 
     if kind_id == (check_casts.identity_kind() as u8) { return value }
+    // A local read lowers to a 64-bit slot load whose IR type is the slot's
+    // integer type, not the float or pointer it holds: reinterpret the bits
+    // to the source's IR type before a conversion that inspects the source
+    // class.
+    if is_local_place(lo, node.child0) {
+        if src_sem.kind == (types.float_kind() as u8) {
+            value = lower.b_convert(lo, emit_ir.bitcast_opcode(), lower.ir_type_for_sem(lo, &src_sem), value)
+        } else if src_sem.kind == (types.pointer_kind() as u8) {
+            value = lower.b_convert(lo, emit_ir.bitcast_opcode(), lower.ir_type_for(lo, src_ty), value)
+        }
+    }
     if kind_id == (check_casts.ptr_to_int_kind() as u8) {
         return lower.b_convert(lo, emit_ir.ptrtoint_opcode(), target_ir, value)
     }

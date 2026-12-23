@@ -8,7 +8,7 @@ New-Item -ItemType Directory -Force -Path wfr-bin | Out-Null
 $gens = @("wfr-bin\wfc.exe", "wfr-bin\wfc2.exe", "wfr-bin\wfc3.exe")
 
 Write-Output "building generation 1 (seed pipeline) ..."
-& $ore build compiler/wfr/main.wfr --emit-bin -o $gens[0]
+& "$PSScriptRoot\build-wfc.ps1"
 if ($LASTEXITCODE -ne 0) { Write-Output "FAILED: generation 1"; exit 1 }
 
 for ($i = 1; $i -lt $gens.Count; $i++) {

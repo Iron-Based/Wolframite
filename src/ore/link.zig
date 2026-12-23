@@ -29,6 +29,8 @@ pub const LinkError = error{
     LinkFailed,
     /// The program references wfr_abi host entry points but their archive is absent.
     HostLibMissing,
+    /// The program references the Wolframite backend boundary but its object is absent.
+    BackendLibMissing,
 };
 
 /// Directories, relative to the working directory, where `zig build` may have
@@ -55,6 +57,13 @@ fn hostLibNames(target: ferro.Target) []const []const u8 {
     return switch (target) {
         .windows_x86_64 => &.{"wfr_abi_host.lib"},
         .linux_x86_64 => &.{ "libwfr_abi_host.a", "wfr_abi_host.a" },
+    };
+}
+
+fn backendObjectNames(target: ferro.Target) []const []const u8 {
+    return switch (target) {
+        .windows_x86_64 => &.{"wfr_backend.obj"},
+        .linux_x86_64 => &.{"wfr_backend.o"},
     };
 }
 
@@ -128,6 +137,13 @@ fn findWfrStdLib(io: std.Io, gpa: Allocator, target: ferro.Target) LinkError![]u
 fn findWfrAbiHostLib(io: std.Io, gpa: Allocator, target: ferro.Target) LinkError![]u8 {
     return findInstalledArchive(io, gpa, hostLibNames(target)) catch |err| switch (err) {
         error.StdLibMissing => error.HostLibMissing,
+        else => err,
+    };
+}
+
+fn findWfrBackendObject(io: std.Io, gpa: Allocator, target: ferro.Target) LinkError![]u8 {
+    return findInstalledArchive(io, gpa, backendObjectNames(target)) catch |err| switch (err) {
+        error.StdLibMissing => error.BackendLibMissing,
         else => err,
     };
 }
@@ -276,16 +292,38 @@ fn objectUsesWfrAbiHost(object: *const ferro.Object) bool {
     return false;
 }
 
-fn objectsUseWfrAbiHost(io: std.Io, gpa: Allocator, object_paths: []const []const u8) LinkError!bool {
+// The backend's boundary entry points are the R22-mangled spellings of its
+// entry module's functions: `___wfr_m<module>_wfr_abi_host_*`. A program that
+// declares one needs the backend object linked alongside it.
+fn isBackendBoundarySymbol(name: []const u8) bool {
+    return std.mem.startsWith(u8, name, "___wfr_m") and std.mem.indexOf(u8, name, "_wfr_abi_host_") != null;
+}
+
+fn objectUsesBackend(object: *const ferro.Object) bool {
+    for (object.symbols.items) |symbol| {
+        if (symbol.section == null and isBackendBoundarySymbol(symbol.name)) return true;
+    }
+    return false;
+}
+
+fn objectsUse(io: std.Io, gpa: Allocator, object_paths: []const []const u8, predicate: *const fn (*const ferro.Object) bool) LinkError!bool {
     for (object_paths) |path| {
         var object = ferro.readObject(io, gpa, path) catch |err| {
             reportFerroError(io, err);
             return error.LinkFailed;
         };
         defer object.deinit(gpa);
-        if (objectUsesWfrAbiHost(&object)) return true;
+        if (predicate(&object)) return true;
     }
     return false;
+}
+
+fn objectsUseWfrAbiHost(io: std.Io, gpa: Allocator, object_paths: []const []const u8) LinkError!bool {
+    return objectsUse(io, gpa, object_paths, &objectUsesWfrAbiHost);
+}
+
+fn objectsUseBackend(io: std.Io, gpa: Allocator, object_paths: []const []const u8) LinkError!bool {
+    return objectsUse(io, gpa, object_paths, &objectUsesBackend);
 }
 
 fn linkObjectFiles(
@@ -301,9 +339,23 @@ fn linkObjectFiles(
     var archive_paths: std.ArrayList([]const u8) = .empty;
     defer archive_paths.deinit(gpa);
 
+    // The backend object joins the program objects on demand, exactly where
+    // the wfr_abi host archive joins the archives.
+    var objects_with_backend: std.ArrayList([]const u8) = .empty;
+    defer objects_with_backend.deinit(gpa);
+    var backend_obj: ?[]u8 = null;
+    defer if (backend_obj) |path| gpa.free(path);
+    var linked_objects = object_paths;
+    if (try objectsUseBackend(io, gpa, object_paths)) {
+        backend_obj = try findWfrBackendObject(io, gpa, target);
+        objects_with_backend.appendSlice(gpa, object_paths) catch return error.LinkFailed;
+        objects_with_backend.append(gpa, backend_obj.?) catch return error.LinkFailed;
+        linked_objects = objects_with_backend.items;
+    }
+
     var host_lib: ?[]u8 = null;
     defer if (host_lib) |path| gpa.free(path);
-    if (try objectsUseWfrAbiHost(io, gpa, object_paths)) {
+    if (try objectsUseWfrAbiHost(io, gpa, linked_objects)) {
         host_lib = try findWfrAbiHostLib(io, gpa, target);
     }
 
@@ -314,7 +366,7 @@ fn linkObjectFiles(
 
     var opts = ferro.defaultLinkOptions(target);
     opts.dump = dump_image;
-    ferro.linkObjectsWithArchives(io, gpa, object_paths, archive_paths.items, exe_path, opts) catch |err| {
+    ferro.linkObjectsWithArchives(io, gpa, linked_objects, archive_paths.items, exe_path, opts) catch |err| {
         reportFerroError(io, err);
         return error.LinkFailed;
     };

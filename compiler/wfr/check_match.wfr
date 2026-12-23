@@ -205,12 +205,14 @@ fn check_variant_call(ctx: &mut check_context.Checker, graph: &mut module_graph.
         { check_context.error_at(ctx, graph, idx, "GenericArgumentConflict", "conflicting types for generic parameter '" + param_name + "' of '" + enum_name + "'") }
         return check_context.ensure_type(ctx, enum_decl)
     }
+    // The block above may add types: read the pool afresh before indexing it.
+    let inferred_pool = check_context.pool_of(&ctx.*)
     index = 0
     while index < inferred.len {
         let inferred_ty = list.read_at[types.TypeIdx](inferred.data, index)
         if inferred_ty.value == 0 { return check_context.ensure_type(ctx, enum_decl) }
         mut sem = types.new_sem_type(types.void_kind())
-        { types.read_type(&pool, inferred_ty, &mut sem) }
+        { types.read_type(&inferred_pool, inferred_ty, &mut sem) }
         if sem.kind == types.inferred_kind() as u8 { return check_context.ensure_type(ctx, enum_decl) }
         index += 1 as usize
     }
