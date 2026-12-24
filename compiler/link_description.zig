@@ -34,7 +34,7 @@
 //!
 //! The compiler extracts it via `compiler.link_description.compileLinkDescription`,
 //! converts it to `ferro.LinkOptions` with `linkOptionsFromSource`, and feeds
-//! those options to `Tungsten.ferro.linkObject` (see `libs/backend/src/ferro.zig`).
+//! those options to `Tungsten.ferro.linkObject` (see `libs/backend/src/ferro/ferro.zig`).
 
 const std = @import("std");
 const builtin = @import("builtin");

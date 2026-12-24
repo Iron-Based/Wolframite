@@ -46,10 +46,10 @@ complete port of ore.
 | `pub` declarations and re-exports | `compiler/root.zig`, `libs/backend/src/root.zig` | declarations are exported by default; use module-qualified access and import aliases | module namespaces, R62e | ✅ |
 | Function declarations and returns | all roots | `fn`, explicit parameter/return types, block or expression body | existing functions | ✅ |
 | Functions declared inside struct/enum namespaces and method-style calls | `compiler/parser/ast.zig`, `libs/backend/src/x86/codegen.zig` | move functions to module scope; make the receiver an explicit `&T`/`&mut T` parameter and use free calls or pipelines | existing data-only structs and free functions | ✅ |
-| Function references, local function values, and nested local helper functions | `libs/backend/src/ferro_reloc.zig` | first-class fn values, closures, or ordinary module-level free functions | existing fn values and closures, R4–R14 | ✅ |
-| Anonymous/local struct namespaces containing functions | comparator/helper namespaces in `compiler/codegen/lower.zig` and `libs/backend/src/ferro_reloc.zig` | lift the helper to an ordinary module-level function, or bind a closure when captures are needed; the anonymous namespace itself is unnecessary | existing free functions and closures | Planned |
+| Function references, local function values, and nested local helper functions | `libs/backend/src/ferro/ferro_reloc.zig` | first-class fn values, closures, or ordinary module-level free functions | existing fn values and closures, R4–R14 | ✅ |
+| Anonymous/local struct namespaces containing functions | comparator/helper namespaces in `compiler/codegen/lower.zig` and `libs/backend/src/ferro/ferro_reloc.zig` | lift the helper to an ordinary module-level function, or bind a closure when captures are needed; the anonymous namespace itself is unnecessary | existing free functions and closures | Planned |
 | Plain structs | all roots | data-only `struct` | existing structs, R1 | ✅ |
-| Struct field defaults | `compiler/parser/ast.zig`, `libs/backend/src/ferro_elf.zig` | zero defaults use aggregate zero initialization; nonzero defaults move into explicit initializers or constructor functions | aggregate copies/zeroing, R54 | Planned |
+| Struct field defaults | `compiler/parser/ast.zig`, `libs/backend/src/ferro/ferro_elf.zig` | zero defaults use aggregate zero initialization; nonzero defaults move into explicit initializers or constructor functions | aggregate copies/zeroing, R54 | Planned |
 | `union(enum)` with payload access | `compiler/parser/ast.zig`, `compiler/semantic/types.zig` | enums with payload variants and `match` | existing tagged enums and match, R2 | ✅ |
 | `enum(T)` with explicit discriminants | `compiler/lexer/token.zig`, `libs/backend/src/ir.zig` | use automatic variant order for identity-only enums; put file-format numeric values in separate typed constants instead of relying on tag values | existing enums; module globals | Planned |
 | Non-exhaustive integer-backed enum handles (`enum(u32) { _ }`) | `compiler/parser/ast.zig`, `libs/backend/src/ir.zig` | use a `u32` handle or `struct { value: u32 }` with checked constructor/accessor functions; do not model arbitrary handles as closed source enums | arrays/structs, integer casts | Planned |
@@ -301,7 +301,8 @@ The following paths are the complete scan set; no file in the selected roots was
 - **`src/`**: `main.zig`, `root.zig`, `ore/compile.zig`, `ore/disasm.zig`, `ore/link.zig`,
   `ore/main.zig`, `ore/manifest.zig`, `ore/update.zig`, `ore/wfir.zig`.
 - **`libs/backend/src/`**: `api.zig`, `check_codegen.zig`, `closure_tests.zig`,
-  `codegen.zig`, `disasm.zig`, `ferro.zig`, `ferro_elf.zig`, `ferro_pe.zig`,
-  `ferro_reader.zig`, `ferro_reloc.zig`, `ferro_resolver.zig`, `ferro_types.zig`,
+  `codegen.zig`, `disasm.zig`, `ferro/ferro.zig`, `ferro/ferro_elf.zig`,
+  `ferro/ferro_pe.zig`, `ferro/ferro_reader.zig`, `ferro/ferro_reloc.zig`,
+  `ferro/ferro_resolver.zig`, `ferro/ferro_types.zig`,
   `ir.zig`, `main.zig`, `obj_elf.zig`, `obj_pe.zig`, `reader.zig`, `root.zig`,
   `sim/sim.zig`, `verify_ir.zig`.

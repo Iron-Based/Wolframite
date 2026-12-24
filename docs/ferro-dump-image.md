@@ -85,9 +85,9 @@ For each relocation line:
 
 ## Implementation
 
-- `libs/backend/src/ferro_types.zig` — `LinkOptions.dump` field, plumbed
+- `libs/backend/src/ferro/ferro_types.zig` — `LinkOptions.dump` field, plumbed
   through `defaultLinkOptions` and `linkOptionsFromDescription`.
-- `libs/backend/src/ferro.zig` — `dumpMergedImage(io, image, program,
+- `libs/backend/src/ferro/ferro.zig` — `dumpMergedImage(io, image, program,
   runtime, options)` and the call site in `linkObject` that prints it before
   `writeExecutable`.
 - `src/ore/link.zig` — `linkBinary(..., dump_image: bool)` threads the flag
@@ -97,7 +97,7 @@ For each relocation line:
 
 ## Tests
 
-The `defaultLinkOptions` test in `ferro.zig` asserts `opts.dump == false`.
+The `defaultLinkOptions` test in `ferro/ferro.zig` asserts `opts.dump == false`.
 `zig build test` passes with the dump code path compiled in but inactive
 unless `--dump-image` is passed.
 

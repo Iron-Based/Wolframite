@@ -114,9 +114,9 @@ own `lib/`; the wfc program root keeps only the frontend.
 | `codegen.zig` | `x86.wfr` | x86-64 instruction encoder; seed side lands the `x86/` layer (`codegen`, `check_codegen`, `disasm`) |
 | `disasm.zig` | `disasm.wfr` | disassembler for `wfc disasm` byte-parity |
 | `obj_elf.zig`, `obj_pe.zig` | `obj_elf.wfr`, `obj_pe.wfr` | relocatable object emission |
-| `ferro_reader.zig`, `ferro_types.zig` | `ferro_reader.wfr`, `ferro_types.wfr` | relocatable ELF/COFF reading |
-| `ferro.zig`, `ferro_resolver.zig`, `ferro_reloc.zig` | `ferro_link.wfr`, `ferro_resolver.wfr` | symbol resolution, section merging/layout, `wfr_std_*` runtime symbol resolution |
-| `ferro_elf.zig`, `ferro_pe.zig` | `ferro_elf.wfr`, `ferro_pe.wfr` | ELF/PE executable emission |
+| `ferro_reader.zig`, `ferro_types.zig` | `be_ferro_reader.wfr`, `be_ferro_types.wfr` | relocatable ELF/COFF reading, archive merge, and the object/relocation model |
+| `ferro.zig`, `ferro_resolver.zig`, `ferro_reloc.zig` | `be_ferro_link.wfr`, `be_ferro_resolver.wfr` | symbol resolution, section merging/layout, `wfr_std_*` runtime symbol resolution |
+| `ferro_elf.zig`, `ferro_pe.zig` | `be_ferro_elf.wfr`, `be_ferro_pe.wfr` | ELF/PE executable emission |
 | `host.zig` (the `wfr_abi_host` archive) | `host.wfr` | the boundary entry module (program root): version, parse, verify, emit object, destroy, and the link entry. The seed archive stays for the seed path; the link entry forwards to its Ferro until the linker port |
 | `api.zig`, `root.zig`, `main.zig` | — (seed-only / host shim) | the in-process Zig API is replaced by the `wfr_abi` text boundary (ledger row 9); the host entry-point shim lives upstream in Tungsten |
 | `check_codegen.zig`, `closure_tests.zig`, `coverage.zig` | — (seed-only) | checker/test scaffolding; stay in the Zig seed |
@@ -149,14 +149,14 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 | 1 | `semantic/typecheck.zig` monolith (8,737 lines) | Four independent passes over a shared checker context: expression typing; call + ABI checking; match/pattern + exhaustiveness; cast matrix. wfc mirrors them as sibling `check_*.wfr` modules | `compiler/semantic/check/` | **closed** — expression, call, shared ABI, match/pattern, and cast modules landed on both implementations; non-exhaustive fallback remains runtime behavior |
 | 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | **open** — wfc side complete: `lower.wfr` (shared state, ABI classes, records) + `lower_fns`/`lower_flow`/`lower_calls`/`lower_aggregates`/`lower_closures`, with `?`/defer/region flush in `lower_flow`; seed side landed `compiler/codegen/lower/{fns,flow,calls}.zig`; the aggregates/closures/propagation bodies are the remaining Zig-side move (the retirement sweep closes the rest) |
 | 3 | `parser/parser.zig` single file (2,834 lines) | Parser split by grammar level — `decls`, `types`, `stmts`, `exprs` beside the one recursive-descent driver; precedence table in exactly one place; one recovery policy | `compiler/parser/` submodules | **closed** |
-| 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open — the `ir/` layer landed (`ir/ir.zig`, `ir/reader.zig`, `ir/verify_ir.zig`), the `sim/` layer landed (`sim/sim.zig`), the `x86/` layer landed (`x86/codegen.zig`, `x86/check_codegen.zig`, `x86/disasm.zig`), and the `obj/` layer landed (`obj/obj_elf.zig`, `obj/obj_pe.zig`); the `ferro/` layer lands with its port modules |
+| 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open — the `ir/` layer landed (`ir/ir.zig`, `ir/reader.zig`, `ir/verify_ir.zig`), the `sim/` layer landed (`sim/sim.zig`), the `x86/` layer landed (`x86/codegen.zig`, `x86/check_codegen.zig`, `x86/disasm.zig`), the `obj/` layer landed (`obj/obj_elf.zig`, `obj/obj_pe.zig`), and the `ferro/` layer landed (`ferro/ferro.zig`, `ferro/ferro_reader.zig`, `ferro/ferro_types.zig`, `ferro/ferro_reloc.zig`, `ferro/ferro_resolver.zig`, `ferro/ferro_elf.zig`, `ferro/ferro_pe.zig`) with the reader port |
 | 5 | Enum-backed handle pools (`@backingInt`/`@fromBackingInt` idioms) | Plain u32-index newtype structs with checked constructors | `types`/symbols on both sides | open |
 | 6 | Anonymous struct namespaces for helper fns | Module-level free functions or closures | throughout | open |
 | 7 | Alias shims: `fmt.zig`, `smelt` alias, dual exports in `root.zig` | One formatter module, explicit names, no re-export chains | at retirement | open |
 | 8 | Stock scaffold `src/main.zig` / `src/root.zig` | Deleted at retirement | `src/` | open |
 | 9 | Frontend ↔ Tungsten coupled by the in-process Zig `api.zig` | Only `wfr_abi` text crosses the boundary, in both the host-shim and post-port configurations | host shim + backend swap | **closed for parse/verify/emit** — wfc links the Wolframite backend object and calls its mangled entry points; the link entry still forwards to the seed Ferro archive until the linker port (S7.4) |
 | 10 | IR builder (`api.zig`) and printer as separate canonicalization paths | One spellings/canonicalization table shared by emitter, printer, and reader; round-trip tests keep them honest | emitter + `reader.wfr` | **closed (re-decided)** — the port trees cannot import across their roots, so each component owns a copy of the table: the frontend's in `compiler/wfr/emit_ir.wfr` (spellings, canonical writer, 160-snapshot round-trip) and the backend's in `libs/backend/src/wfr/ir.wfr` (printer) + `reader.wfr` (inverse spellings). Both copies are pinned byte-identical to the seed printer by the same corpus: the emitter manifest round-trip and the backend reader round-trip (`print∘parse` over all 160 snapshots). |
-| 11 | Ferro's seven files layered by accident of growth | Explicit layering inside `ferro/`: object reader → resolution → layout → executable emission | `libs/backend/src/ferro/` | open |
+| 11 | Ferro's seven files layered by accident of growth | Explicit layering inside `ferro/`: object reader → resolution → layout → executable emission | `libs/backend/src/ferro/` | open — the `ferro/` folder landed; the object reader (`be_ferro_reader.wfr`) and relocation model (`be_ferro_types.wfr`) are ported and pinned by the seed record corpus (§5.20); resolution/layout and executable emission follow |
 | 12 | Diagnostics constructed ad hoc per pass | One `Diagnostic` model (code, span, message, notes) shared frontend-wide from the first ported pass | `lib/diagnostics.wfr` | **closed** |
 | 13 | Zig package imports (`@import("Tungsten")`, `"compiler"`) as module glue | The wfc program rooted at `compiler/wfr/` as a relative-file module graph; ore builds the entry | `compiler/wfr/main.wfr` | **closed** — the driver's build command runs the wfc program from the request file; ore delegates to it (`--compiler`) |
 | 14 | Per-pass arena discipline implicit | Every pipeline stage owns a region; the driver resets per compilation unit — no global state; audited in the hardening sweep | wfc driver | **closed for the driver** — one command per process inside one region (asserted by allocation count in `main.wfr`); per-stage region reuse is audited in the hardening sweep |
@@ -1283,3 +1283,23 @@ before the reader runs), covered by `host.wfr`'s tests along with the
 size-query, destroy, invalid-handle, and malformed-input paths. The check is
 `zig build ore -- test libs/backend/src/wfr/host_parity.wfr`. End-to-end
 object parity through the boundary is the wfc snapshot gate (§4.1.2).
+
+### 5.20 Ferro object-reader inputs (linker)
+
+`libs/backend/src/wfr/be_ferro_parity.manifest` maps 23 cases to one combined
+seed-generated `wfr-ferro 1` record in `tests/parity/ferro/expected.txt`.
+Sixteen direct-object cases cover ELF64 and PE/COFF objects from the parity
+snapshots (tiny and large modules, data-heavy programs, closures, regions/TLS,
+the aggregate ABI, and the host-boundary example). Four archive cases
+synthesize GNU `ar` containers from the same objects (ELF pair, ELF plus a
+skipped non-object member, COFF pair, mixed-format members), so archive member
+selection and the text/data/TLS merge are compared as well. Three error cases
+pin the ObjectMissing and ObjectReadFailed outcomes (missing path, empty file,
+non-object text). Each record lists every section (index, name, file offset,
+size, flags, type, alignment, content length), every symbol (index, name,
+section, value, size, binding), and every relocation (index, target section,
+offset, symbol, kind, addend) in file order. The seed producer is
+`zig build parity -- ferro-reader <manifest> <output-file>` (two runs,
+byte-equal before writing); the manifest check is
+`zig build ore -- test libs/backend/src/wfr/be_ferro_parity.wfr`, which also
+verifies ambient-region release.

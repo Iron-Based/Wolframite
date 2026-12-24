@@ -18,6 +18,7 @@ const reader_parity = @import("reader_parity.zig");
 const sim_parity = @import("sim_parity.zig");
 const x86_parity = @import("x86_parity.zig");
 const obj_parity = @import("obj_parity.zig");
+const ferro_reader_parity = @import("ferro_reader_parity.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -198,6 +199,9 @@ fn runMain(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     if (args.len > 0 and std.mem.eql(u8, args[0], "object")) {
         return runObjectCommand(gpa, io, args[1..]);
     }
+    if (args.len > 0 and std.mem.eql(u8, args[0], "ferro-reader")) {
+        return runFerroReaderCommand(gpa, io, args[1..]);
+    }
 
     var options: Options = .{ .target = hostTarget() };
     var i: usize = 0;
@@ -276,6 +280,15 @@ fn runObjectCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     const first = try obj_parity.produce(gpa, io, args[0]);
     const second = try obj_parity.produce(gpa, io, args[0]);
     try expectEqualBytes(first, second, error.ObjectRecordNotDeterministic);
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[1], .data = first });
+    return 0;
+}
+
+fn runFerroReaderCommand(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
+    if (args.len != 2) return usageError(io, "ferro-reader requires a manifest path and output file");
+    const first = try ferro_reader_parity.produce(gpa, io, args[0]);
+    const second = try ferro_reader_parity.produce(gpa, io, args[0]);
+    try expectEqualBytes(first, second, error.FerroReaderRecordNotDeterministic);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = args[1], .data = first });
     return 0;
 }
@@ -1242,6 +1255,7 @@ fn printHelp(io: Io) void {
         \\  zig build parity -- sim <input> <output-file>
         \\  zig build parity -- x86 <input> <output-file>
         \\  zig build parity -- object <input> <output-file>
+        \\  zig build parity -- ferro-reader <manifest> <output-file>
         \\  <compiler> snapshot <source> <output-dir> [--target <triple>] [--run|--no-run]
         \\                  [--stdin <path>] [--expect accept|reject]
         \\

@@ -135,7 +135,7 @@ The same parser backs target selection everywhere:
 
 ## Implementation
 
-- `libs/backend/src/ferro_types.zig` — `Triple`, `parseTriple`, and the
+- `libs/backend/src/ferro/ferro_types.zig` — `Triple`, `parseTriple`, and the
   triple-aware `parseTarget` (backend `test-backend` covers both).
 - `src/ore/main.zig` — the `--target` flag, its validation error, the
   object-only default, and the target-aware `StdLibMissing` hint.

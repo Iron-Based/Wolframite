@@ -1,0 +1,1331 @@
+wfr-ferro 1
+case elf_hello object
+wfr-ferro-object 1
+format elf64
+sections 9
+section 0  off=64 size=0 flags=0 type=0 align=1 content=0
+section 1 .text off=64 size=213 flags=6 type=1 align=16 content=213
+section 2 .data off=277 size=14 flags=3 type=1 align=8 content=14
+section 3 .bss off=291 size=0 flags=3 type=8 align=8 content=0
+section 4 .symtab off=291 size=96 flags=0 type=2 align=8 content=96
+section 5 .strtab off=387 size=37 flags=0 type=3 align=1 content=37
+section 6 .rela.text off=424 size=48 flags=0 type=4 align=8 content=48
+section 7 .rela.data off=472 size=0 flags=0 type=4 align=8 content=0
+section 8 .shstrtab off=472 size=67 flags=0 type=3 align=1 content=67
+symbols 4
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 __wfr_m0_$str_0 sec=.data value=0 size=14 binding=global
+symbol 2 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 3 _main sec=.text value=0 size=213 binding=global
+relocations 2
+reloc 0 sec=1 off=28 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 1 sec=1 off=174 sym=wfr_std_print kind=pc32 addend=-4
+case elf_globals object
+wfr-ferro-object 1
+format elf64
+sections 9
+section 0  off=64 size=0 flags=0 type=0 align=1 content=0
+section 1 .text off=64 size=1765 flags=6 type=1 align=16 content=1765
+section 2 .data off=1829 size=67 flags=3 type=1 align=8 content=67
+section 3 .bss off=1896 size=0 flags=3 type=8 align=8 content=0
+section 4 .symtab off=1896 size=240 flags=0 type=2 align=8 content=240
+section 5 .strtab off=2136 size=137 flags=0 type=3 align=1 content=137
+section 6 .rela.text off=2273 size=360 flags=0 type=4 align=8 content=360
+section 7 .rela.data off=2633 size=24 flags=0 type=4 align=8 content=24
+section 8 .shstrtab off=2657 size=67 flags=0 type=3 align=1 content=67
+symbols 10
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 __wfr_m0_threshold sec=.data value=0 size=8 binding=global
+symbol 2 __wfr_m0_table sec=.data value=8 size=24 binding=global
+symbol 3 __wfr_m0_$str_0 sec=.data value=32 size=11 binding=global
+symbol 4 __wfr_m0_message sec=.data value=43 size=16 binding=global
+symbol 5 __wfr_m0_counter sec=.data value=59 size=8 binding=global
+symbol 6 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 7 ___wfr_m0_bump sec=.text value=0 size=136 binding=global
+symbol 8 ___wfr_m0_lookup sec=.text value=136 size=199 binding=global
+symbol 9 _main sec=.text value=335 size=1430 binding=global
+relocations 16
+reloc 0 sec=1 off=28 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 1 sec=1 off=97 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 2 sec=1 off=164 sym=__wfr_m0_table kind=pc32 addend=-4
+reloc 3 sec=1 off=395 sym=___wfr_m0_lookup kind=pc32 addend=-4
+reloc 4 sec=1 off=552 sym=___wfr_m0_lookup kind=pc32 addend=-4
+reloc 5 sec=1 off=709 sym=___wfr_m0_lookup kind=pc32 addend=-4
+reloc 6 sec=1 off=723 sym=__wfr_m0_threshold kind=pc32 addend=-4
+reloc 7 sec=1 off=918 sym=___wfr_m0_bump kind=pc32 addend=-4
+reloc 8 sec=1 off=978 sym=___wfr_m0_bump kind=pc32 addend=-4
+reloc 9 sec=1 off=992 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 10 sec=1 off=1134 sym=__wfr_m0_table kind=pc32 addend=-4
+reloc 11 sec=1 off=1459 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 12 sec=1 off=1579 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 13 sec=1 off=1707 sym=__wfr_m0_message kind=pc32 addend=-4
+reloc 14 sec=1 off=1726 sym=wfr_std_print kind=pc32 addend=-4
+reloc 15 sec=2 off=43 sym=__wfr_m0_$str_0 kind=addr64 addend=0
+case elf_strings object
+wfr-ferro-object 1
+format elf64
+sections 9
+section 0  off=64 size=0 flags=0 type=0 align=1 content=0
+section 1 .text off=64 size=12153 flags=6 type=1 align=16 content=12153
+section 2 .data off=12217 size=124 flags=3 type=1 align=8 content=124
+section 3 .bss off=12341 size=0 flags=3 type=8 align=8 content=0
+section 4 .symtab off=12341 size=624 flags=0 type=2 align=8 content=624
+section 5 .strtab off=12965 size=417 flags=0 type=3 align=1 content=417
+section 6 .rela.text off=13382 size=1200 flags=0 type=4 align=8 content=1200
+section 7 .rela.data off=14582 size=0 flags=0 type=4 align=8 content=0
+section 8 .shstrtab off=14582 size=67 flags=0 type=3 align=1 content=67
+symbols 26
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 __wfr_m0_global_letters sec=.data value=0 size=2 binding=global
+symbol 2 __wfr_m0_$str_0 sec=.data value=2 size=6 binding=global
+symbol 3 __wfr_m0_$str_1 sec=.data value=8 size=4 binding=global
+symbol 4 __wfr_m0_$str_2 sec=.data value=12 size=4 binding=global
+symbol 5 __wfr_m0_$str_3 sec=.data value=16 size=8 binding=global
+symbol 6 __wfr_m0_$str_4 sec=.data value=24 size=7 binding=global
+symbol 7 __wfr_m0_$str_5 sec=.data value=31 size=14 binding=global
+symbol 8 __wfr_m0_$str_6 sec=.data value=45 size=4 binding=global
+symbol 9 __wfr_m0_$str_7 sec=.data value=49 size=4 binding=global
+symbol 10 __wfr_m0_$str_8 sec=.data value=53 size=7 binding=global
+symbol 11 __wfr_m0_$str_9 sec=.data value=60 size=4 binding=global
+symbol 12 __wfr_m0_$str_10 sec=.data value=64 size=3 binding=global
+symbol 13 __wfr_m0_$str_11 sec=.data value=67 size=4 binding=global
+symbol 14 __wfr_m0_$str_12 sec=.data value=71 size=21 binding=global
+symbol 15 __wfr_m0_$str_13 sec=.data value=92 size=21 binding=global
+symbol 16 __wfr_m0_$str_14 sec=.data value=113 size=11 binding=global
+symbol 17 wfr_std_string_compare sec=- value=0 size=0 binding=global
+symbol 18 wfr_std_string_concat sec=- value=0 size=0 binding=global
+symbol 19 wfr_std_string_len sec=- value=0 size=0 binding=global
+symbol 20 wfr_std_string_eq sec=- value=0 size=0 binding=global
+symbol 21 wfr_std_itoa sec=- value=0 size=0 binding=global
+symbol 22 wfr_std_utoa sec=- value=0 size=0 binding=global
+symbol 23 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 24 ___wfr_m0_byte_sum sec=.text value=0 size=733 binding=global
+symbol 25 _main sec=.text value=733 size=11420 binding=global
+relocations 50
+reloc 0 sec=1 off=775 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 1 sec=1 off=2473 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 2 sec=1 off=2628 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 3 sec=1 off=2781 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 4 sec=1 off=2957 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 5 sec=1 off=3112 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 6 sec=1 off=3265 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 7 sec=1 off=3418 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 8 sec=1 off=3573 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 9 sec=1 off=3726 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 10 sec=1 off=3869 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 11 sec=1 off=4024 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 12 sec=1 off=4177 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 13 sec=1 off=4353 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 14 sec=1 off=4508 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 15 sec=1 off=4661 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 16 sec=1 off=4856 sym=__wfr_m0_$str_3 kind=pc32 addend=-4
+reloc 17 sec=1 off=5011 sym=__wfr_m0_$str_4 kind=pc32 addend=-4
+reloc 18 sec=1 off=5164 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 19 sec=1 off=5574 sym=__wfr_m0_$str_5 kind=pc32 addend=-4
+reloc 20 sec=1 off=5727 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 21 sec=1 off=5861 sym=wfr_std_string_len kind=pc32 addend=-4
+reloc 22 sec=1 off=5996 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 23 sec=1 off=6151 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 24 sec=1 off=6304 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 25 sec=1 off=6447 sym=__wfr_m0_$str_5 kind=pc32 addend=-4
+reloc 26 sec=1 off=6600 sym=wfr_std_string_eq kind=pc32 addend=-4
+reloc 27 sec=1 off=6780 sym=__wfr_m0_$str_6 kind=pc32 addend=-4
+reloc 28 sec=1 off=6935 sym=__wfr_m0_$str_7 kind=pc32 addend=-4
+reloc 29 sec=1 off=7088 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 30 sec=1 off=7336 sym=__wfr_m0_$str_8 kind=pc32 addend=-4
+reloc 31 sec=1 off=7489 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 32 sec=1 off=7617 sym=__wfr_m0_$str_9 kind=pc32 addend=-4
+reloc 33 sec=1 off=7866 sym=___wfr_m0_byte_sum kind=pc32 addend=-4
+reloc 34 sec=1 off=7991 sym=__wfr_m0_global_letters kind=pc32 addend=-4
+reloc 35 sec=1 off=8580 sym=__wfr_m0_$str_10 kind=pc32 addend=-4
+reloc 36 sec=1 off=8733 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 37 sec=1 off=10337 sym=__wfr_m0_$str_11 kind=pc32 addend=-4
+reloc 38 sec=1 off=10490 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 39 sec=1 off=10731 sym=wfr_std_itoa kind=pc32 addend=-4
+reloc 40 sec=1 off=11101 sym=wfr_std_utoa kind=pc32 addend=-4
+reloc 41 sec=1 off=11349 sym=__wfr_m0_$str_12 kind=pc32 addend=-4
+reloc 42 sec=1 off=11502 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 43 sec=1 off=11630 sym=__wfr_m0_$str_13 kind=pc32 addend=-4
+reloc 44 sec=1 off=11783 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 45 sec=1 off=11902 sym=wfr_std_print kind=pc32 addend=-4
+reloc 46 sec=1 off=11921 sym=wfr_std_print kind=pc32 addend=-4
+reloc 47 sec=1 off=11940 sym=wfr_std_print kind=pc32 addend=-4
+reloc 48 sec=1 off=11968 sym=__wfr_m0_$str_14 kind=pc32 addend=-4
+reloc 49 sec=1 off=12114 sym=wfr_std_print kind=pc32 addend=-4
+case elf_closures object
+wfr-ferro-object 1
+format elf64
+sections 9
+section 0  off=64 size=0 flags=0 type=0 align=1 content=0
+section 1 .text off=64 size=1991 flags=6 type=1 align=16 content=1991
+section 2 .data off=2055 size=0 flags=3 type=1 align=8 content=0
+section 3 .bss off=2055 size=0 flags=3 type=8 align=8 content=0
+section 4 .symtab off=2055 size=168 flags=0 type=2 align=8 content=168
+section 5 .strtab off=2223 size=98 flags=0 type=3 align=1 content=98
+section 6 .rela.text off=2321 size=192 flags=0 type=4 align=8 content=192
+section 7 .rela.data off=2513 size=0 flags=0 type=4 align=8 content=0
+section 8 .shstrtab off=2513 size=67 flags=0 type=3 align=1 content=67
+symbols 7
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 ___wfr_m0_make_adder sec=.text value=0 size=210 binding=global
+symbol 2 ___wfr_m0_apply sec=.text value=210 size=167 binding=global
+symbol 3 _main sec=.text value=377 size=1332 binding=global
+symbol 4 ___wfr_m0_closure_0 sec=.text value=1709 size=160 binding=global
+symbol 5 ___wfr_m0_closure_1 sec=.text value=1869 size=122 binding=global
+symbol 6 wfr_std_alloc sec=- value=0 size=0 binding=global
+relocations 8
+reloc 0 sec=1 off=50 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 1 sec=1 off=80 sym=___wfr_m0_closure_0 kind=pc32 addend=-4
+reloc 2 sec=1 off=116 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 3 sec=1 off=451 sym=___wfr_m0_make_adder kind=pc32 addend=-4
+reloc 4 sec=1 off=950 sym=___wfr_m0_closure_1 kind=pc32 addend=-4
+reloc 5 sec=1 off=986 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 6 sec=1 off=1438 sym=___wfr_m0_apply kind=pc32 addend=-4
+reloc 7 sec=1 off=1615 sym=___wfr_m0_apply kind=pc32 addend=-4
+case elf_regions object
+wfr-ferro-object 1
+format elf64
+sections 9
+section 0  off=64 size=0 flags=0 type=0 align=1 content=0
+section 1 .text off=64 size=11909 flags=6 type=1 align=16 content=11909
+section 2 .data off=11973 size=120 flags=3 type=1 align=8 content=120
+section 3 .bss off=12093 size=0 flags=3 type=8 align=8 content=0
+section 4 .symtab off=12093 size=696 flags=0 type=2 align=8 content=696
+section 5 .strtab off=12789 size=529 flags=0 type=3 align=1 content=529
+section 6 .rela.text off=13318 size=1704 flags=0 type=4 align=8 content=1704
+section 7 .rela.data off=15022 size=0 flags=0 type=4 align=8 content=0
+section 8 .shstrtab off=15022 size=67 flags=0 type=3 align=1 content=67
+symbols 29
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 __wfr_m0_$str_0 sec=.data value=0 size=7 binding=global
+symbol 2 __wfr_m0_$str_1 sec=.data value=7 size=6 binding=global
+symbol 3 __wfr_m0_$str_2 sec=.data value=13 size=10 binding=global
+symbol 4 __wfr_m0_$str_3 sec=.data value=23 size=2 binding=global
+symbol 5 __wfr_m0_$str_4 sec=.data value=25 size=42 binding=global
+symbol 6 __wfr_m0_$str_5 sec=.data value=67 size=42 binding=global
+symbol 7 __wfr_m0_$str_6 sec=.data value=109 size=11 binding=global
+symbol 8 wfr_std_itoa sec=- value=0 size=0 binding=global
+symbol 9 wfr_std_string_concat sec=- value=0 size=0 binding=global
+symbol 10 wfr_std_region_new sec=- value=0 size=0 binding=global
+symbol 11 wfr_std_region_reset sec=- value=0 size=0 binding=global
+symbol 12 wfr_std_assert sec=- value=0 size=0 binding=global
+symbol 13 wfr_std_region_alloc_outer sec=- value=0 size=0 binding=global
+symbol 14 wfr_std_allocation_count sec=- value=0 size=0 binding=global
+symbol 15 wfr_std_panic sec=- value=0 size=0 binding=global
+symbol 16 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 17 ___wfr_m0_make_text sec=.text value=0 size=236 binding=global
+symbol 18 ___wfr_m0_early_return sec=.text value=236 size=583 binding=global
+symbol 19 ___wfr_m0_maybe_value sec=.text value=819 size=312 binding=global
+symbol 20 ___wfr_m0_propagate_in_region sec=.text value=1131 size=1616 binding=global
+symbol 21 ___wfr_m0_make_adder sec=.text value=2747 size=588 binding=global
+symbol 22 ___wfr_m0_make_assigned_adder sec=.text value=3335 size=947 binding=global
+symbol 23 _main sec=.text value=4282 size=7111 binding=global
+symbol 24 ___wfr_m0_closure_0 sec=.text value=11393 size=160 binding=global
+symbol 25 ___wfr_m0_closure_1 sec=.text value=11553 size=36 binding=global
+symbol 26 ___wfr_m0_closure_2 sec=.text value=11589 size=160 binding=global
+symbol 27 ___wfr_m0_closure_3 sec=.text value=11749 size=160 binding=global
+symbol 28 wfr_std_alloc sec=- value=0 size=0 binding=global
+relocations 71
+reloc 0 sec=1 off=42 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 1 sec=1 off=188 sym=wfr_std_itoa kind=pc32 addend=-4
+reloc 2 sec=1 off=214 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 3 sec=1 off=272 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 4 sec=1 off=314 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 5 sec=1 off=477 sym=wfr_std_itoa kind=pc32 addend=-4
+reloc 6 sec=1 off=503 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 7 sec=1 off=797 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 8 sec=1 off=1174 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 9 sec=1 off=1216 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 10 sec=1 off=1379 sym=wfr_std_itoa kind=pc32 addend=-4
+reloc 11 sec=1 off=1405 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 12 sec=1 off=1682 sym=___wfr_m0_maybe_value kind=pc32 addend=-4
+reloc 13 sec=1 off=2324 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 14 sec=1 off=2343 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 15 sec=1 off=2586 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 16 sec=1 off=2725 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 17 sec=1 off=2790 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 18 sec=1 off=2912 sym=wfr_std_region_alloc_outer kind=pc32 addend=-4
+reloc 19 sec=1 off=2942 sym=___wfr_m0_closure_0 kind=pc32 addend=-4
+reloc 20 sec=1 off=3002 sym=wfr_std_region_alloc_outer kind=pc32 addend=-4
+reloc 21 sec=1 off=3313 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 22 sec=1 off=3394 sym=___wfr_m0_closure_1 kind=pc32 addend=-4
+reloc 23 sec=1 off=3430 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 24 sec=1 off=3751 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 25 sec=1 off=3859 sym=wfr_std_region_alloc_outer kind=pc32 addend=-4
+reloc 26 sec=1 off=3889 sym=___wfr_m0_closure_2 kind=pc32 addend=-4
+reloc 27 sec=1 off=3949 sym=wfr_std_region_alloc_outer kind=pc32 addend=-4
+reloc 28 sec=1 off=4260 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 29 sec=1 off=4308 sym=wfr_std_allocation_count kind=pc32 addend=-4
+reloc 30 sec=1 off=4361 sym=___wfr_m0_early_return kind=pc32 addend=-4
+reloc 31 sec=1 off=4468 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 32 sec=1 off=4480 sym=wfr_std_allocation_count kind=pc32 addend=-4
+reloc 33 sec=1 off=4587 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 34 sec=1 off=4616 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 35 sec=1 off=4874 sym=___wfr_m0_make_text kind=pc32 addend=-4
+reloc 36 sec=1 off=5490 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 37 sec=1 off=5557 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 38 sec=1 off=5587 sym=___wfr_m0_closure_3 kind=pc32 addend=-4
+reloc 39 sec=1 off=5623 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 40 sec=1 off=6070 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 41 sec=1 off=6099 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 42 sec=1 off=6141 sym=__wfr_m0_$str_3 kind=pc32 addend=-4
+reloc 43 sec=1 off=6294 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 44 sec=1 off=6752 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 45 sec=1 off=6771 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 46 sec=1 off=6860 sym=wfr_std_allocation_count kind=pc32 addend=-4
+reloc 47 sec=1 off=6967 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 48 sec=1 off=6986 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 49 sec=1 off=6998 sym=wfr_std_allocation_count kind=pc32 addend=-4
+reloc 50 sec=1 off=7105 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 51 sec=1 off=7179 sym=___wfr_m0_propagate_in_region kind=pc32 addend=-4
+reloc 52 sec=1 off=8139 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 53 sec=1 off=8213 sym=___wfr_m0_propagate_in_region kind=pc32 addend=-4
+reloc 54 sec=1 off=8717 sym=__wfr_m0_$str_4 kind=pc32 addend=-4
+reloc 55 sec=1 off=8863 sym=wfr_std_panic kind=pc32 addend=-4
+reloc 56 sec=1 off=9353 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 57 sec=1 off=9365 sym=wfr_std_allocation_count kind=pc32 addend=-4
+reloc 58 sec=1 off=9472 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 59 sec=1 off=9501 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 60 sec=1 off=9575 sym=___wfr_m0_make_adder kind=pc32 addend=-4
+reloc 61 sec=1 off=10184 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 62 sec=1 off=10258 sym=___wfr_m0_make_assigned_adder kind=pc32 addend=-4
+reloc 63 sec=1 off=10867 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 64 sec=1 off=10886 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 65 sec=1 off=10898 sym=wfr_std_allocation_count kind=pc32 addend=-4
+reloc 66 sec=1 off=11005 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 67 sec=1 off=11033 sym=__wfr_m0_$str_6 kind=pc32 addend=-4
+reloc 68 sec=1 off=11179 sym=wfr_std_print kind=pc32 addend=-4
+reloc 69 sec=1 off=11233 sym=__wfr_m0_$str_5 kind=pc32 addend=-4
+reloc 70 sec=1 off=11379 sym=wfr_std_panic kind=pc32 addend=-4
+case elf_aggregate_args object
+wfr-ferro-object 1
+format elf64
+sections 9
+section 0  off=64 size=0 flags=0 type=0 align=1 content=0
+section 1 .text off=64 size=8962 flags=6 type=1 align=16 content=8962
+section 2 .data off=9026 size=23 flags=3 type=1 align=8 content=23
+section 3 .bss off=9049 size=0 flags=3 type=8 align=8 content=0
+section 4 .symtab off=9049 size=408 flags=0 type=2 align=8 content=408
+section 5 .strtab off=9457 size=297 flags=0 type=3 align=1 content=297
+section 6 .rela.text off=9754 size=696 flags=0 type=4 align=8 content=696
+section 7 .rela.data off=10450 size=0 flags=0 type=4 align=8 content=0
+section 8 .shstrtab off=10450 size=67 flags=0 type=3 align=1 content=67
+symbols 17
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 __wfr_m0_$str_0 sec=.data value=0 size=23 binding=global
+symbol 2 wfr_std_memcpy sec=- value=0 size=0 binding=global
+symbol 3 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 4 ___wfr_m0_readSingle sec=.text value=0 size=122 binding=global
+symbol 5 ___wfr_m0_sumPair sec=.text value=122 size=260 binding=global
+symbol 6 ___wfr_m0_sumWide sec=.text value=382 size=243 binding=global
+symbol 7 ___wfr_m0_makePair sec=.text value=625 size=198 binding=global
+symbol 8 ___wfr_m0_applyPair sec=.text value=823 size=339 binding=global
+symbol 9 ___wfr_m0_applyWide sec=.text value=1162 size=231 binding=global
+symbol 10 ___wfr_m0_sumSlice sec=.text value=1393 size=668 binding=global
+symbol 11 _main sec=.text value=2061 size=5946 binding=global
+symbol 12 ___wfr_m0_identity__m0_Pair sec=.text value=8007 size=129 binding=global
+symbol 13 ___wfr_m0_identity__m0_Wide sec=.text value=8136 size=93 binding=global
+symbol 14 ___wfr_m0_closure_0 sec=.text value=8229 size=298 binding=global
+symbol 15 ___wfr_m0_compose_0 sec=.text value=8527 size=435 binding=global
+symbol 16 wfr_std_alloc sec=- value=0 size=0 binding=global
+relocations 29
+reloc 0 sec=1 off=1340 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 1 sec=1 off=2957 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 2 sec=1 off=3984 sym=___wfr_m0_readSingle kind=pc32 addend=-4
+reloc 3 sec=1 off=4204 sym=___wfr_m0_sumPair kind=pc32 addend=-4
+reloc 4 sec=1 off=4315 sym=___wfr_m0_sumPair kind=pc32 addend=-4
+reloc 5 sec=1 off=4368 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 6 sec=1 off=4648 sym=___wfr_m0_applyPair kind=pc32 addend=-4
+reloc 7 sec=1 off=4790 sym=___wfr_m0_closure_0 kind=pc32 addend=-4
+reloc 8 sec=1 off=4826 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 9 sec=1 off=5326 sym=___wfr_m0_applyPair kind=pc32 addend=-4
+reloc 10 sec=1 off=5468 sym=___wfr_m0_compose_0 kind=pc32 addend=-4
+reloc 11 sec=1 off=5504 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 12 sec=1 off=6077 sym=___wfr_m0_identity__m0_Pair kind=pc32 addend=-4
+reloc 13 sec=1 off=6653 sym=___wfr_m0_sumPair kind=pc32 addend=-4
+reloc 14 sec=1 off=6859 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 15 sec=1 off=6892 sym=___wfr_m0_identity__m0_Wide kind=pc32 addend=-4
+reloc 16 sec=1 off=6942 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 17 sec=1 off=7023 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 18 sec=1 off=7049 sym=___wfr_m0_sumWide kind=pc32 addend=-4
+reloc 19 sec=1 off=7160 sym=___wfr_m0_sumWide kind=pc32 addend=-4
+reloc 20 sec=1 off=7213 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 21 sec=1 off=7438 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 22 sec=1 off=7478 sym=___wfr_m0_applyWide kind=pc32 addend=-4
+reloc 23 sec=1 off=7697 sym=___wfr_m0_sumSlice kind=pc32 addend=-4
+reloc 24 sec=1 off=7822 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 25 sec=1 off=7968 sym=wfr_std_print kind=pc32 addend=-4
+reloc 26 sec=1 off=8207 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 27 sec=1 off=8584 sym=___wfr_m0_makePair kind=pc32 addend=-4
+reloc 28 sec=1 off=8940 sym=___wfr_m0_sumPair kind=pc32 addend=-4
+case elf_wfr_abi_host object
+wfr-ferro-object 1
+format elf64
+sections 9
+section 0  off=64 size=0 flags=0 type=0 align=1 content=0
+section 1 .text off=64 size=20765 flags=6 type=1 align=16 content=20765
+section 2 .data off=20829 size=483 flags=3 type=1 align=8 content=483
+section 3 .bss off=21312 size=0 flags=3 type=8 align=8 content=0
+section 4 .symtab off=21312 size=1128 flags=0 type=2 align=8 content=1128
+section 5 .strtab off=22440 size=844 flags=0 type=3 align=1 content=844
+section 6 .rela.text off=23284 size=2208 flags=0 type=4 align=8 content=2208
+section 7 .rela.data off=25492 size=0 flags=0 type=4 align=8 content=0
+section 8 .shstrtab off=25492 size=67 flags=0 type=3 align=1 content=67
+symbols 47
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 __wfr_m0_$str_0 sec=.data value=0 size=2 binding=global
+symbol 2 __wfr_m0_$str_1 sec=.data value=2 size=27 binding=global
+symbol 3 __wfr_m0_$str_2 sec=.data value=29 size=34 binding=global
+symbol 4 __wfr_m0_$str_3 sec=.data value=63 size=22 binding=global
+symbol 5 __wfr_m0_$str_4 sec=.data value=85 size=18 binding=global
+symbol 6 __wfr_m0_$str_5 sec=.data value=103 size=19 binding=global
+symbol 7 __wfr_m0_$str_6 sec=.data value=122 size=34 binding=global
+symbol 8 __wfr_m0_$str_7 sec=.data value=156 size=25 binding=global
+symbol 9 __wfr_m0_$str_8 sec=.data value=181 size=29 binding=global
+symbol 10 __wfr_m0_$str_9 sec=.data value=210 size=27 binding=global
+symbol 11 __wfr_m0_$str_10 sec=.data value=237 size=24 binding=global
+symbol 12 __wfr_m0_$str_11 sec=.data value=261 size=36 binding=global
+symbol 13 __wfr_m0_$str_12 sec=.data value=297 size=31 binding=global
+symbol 14 __wfr_m0_$str_13 sec=.data value=328 size=31 binding=global
+symbol 15 __wfr_m0_$str_14 sec=.data value=359 size=18 binding=global
+symbol 16 __wfr_m0_$str_15 sec=.data value=377 size=19 binding=global
+symbol 17 __wfr_m0_$str_16 sec=.data value=396 size=17 binding=global
+symbol 18 __wfr_m0_$str_17 sec=.data value=413 size=18 binding=global
+symbol 19 __wfr_m0_$str_18 sec=.data value=431 size=17 binding=global
+symbol 20 __wfr_m0_$str_19 sec=.data value=448 size=19 binding=global
+symbol 21 __wfr_m0_$str_20 sec=.data value=467 size=16 binding=global
+symbol 22 wfr_std_write sec=- value=0 size=0 binding=global
+symbol 23 wfr_abi_host_parse sec=- value=0 size=0 binding=global
+symbol 24 wfr_abi_host_destroy sec=- value=0 size=0 binding=global
+symbol 25 wfr_abi_host_verify sec=- value=0 size=0 binding=global
+symbol 26 wfr_abi_host_emit_object sec=- value=0 size=0 binding=global
+symbol 27 wfr_abi_host_link sec=- value=0 size=0 binding=global
+symbol 28 wfr_abi_host_version sec=- value=0 size=0 binding=global
+symbol 29 wfr_std_region_new sec=- value=0 size=0 binding=global
+symbol 30 wfr_std_alloc sec=- value=0 size=0 binding=global
+symbol 31 wfr_std_region_reset sec=- value=0 size=0 binding=global
+symbol 32 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 33 wfr_std_file_exists sec=- value=0 size=0 binding=global
+symbol 34 wfr_std_file_read sec=- value=0 size=0 binding=global
+symbol 35 wfr_std_file_write sec=- value=0 size=0 binding=global
+symbol 36 ___wfr_m0_store_u64 sec=.text value=0 size=67 binding=global
+symbol 37 ___wfr_m0_load_u64 sec=.text value=67 size=67 binding=global
+symbol 38 ___wfr_m0_raw_string sec=.text value=134 size=236 binding=global
+symbol 39 ___wfr_m0_report_diagnostic sec=.text value=370 size=1245 binding=global
+symbol 40 ___wfr_m0_check_malformed sec=.text value=1615 size=1865 binding=global
+symbol 41 ___wfr_m0_check_empty sec=.text value=3480 size=1158 binding=global
+symbol 42 ___wfr_m0_parse_module sec=.text value=4638 size=436 binding=global
+symbol 43 ___wfr_m0_verify_module sec=.text value=5074 size=247 binding=global
+symbol 44 ___wfr_m0_emit_module sec=.text value=5321 size=440 binding=global
+symbol 45 ___wfr_m0_link_module sec=.text value=5761 size=3309 binding=global
+symbol 46 _main sec=.text value=9070 size=11695 binding=global
+relocations 92
+reloc 0 sec=1 off=212 sym=___wfr_m0_store_u64 kind=pc32 addend=-4
+reloc 1 sec=1 off=334 sym=___wfr_m0_store_u64 kind=pc32 addend=-4
+reloc 2 sec=1 off=854 sym=wfr_std_write kind=pc32 addend=-4
+reloc 3 sec=1 off=913 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 4 sec=1 off=1582 sym=wfr_std_write kind=pc32 addend=-4
+reloc 5 sec=1 off=1671 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 6 sec=1 off=2577 sym=wfr_abi_host_parse kind=pc32 addend=-4
+reloc 7 sec=1 off=3536 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 8 sec=1 off=4442 sym=wfr_abi_host_parse kind=pc32 addend=-4
+reloc 9 sec=1 off=4613 sym=wfr_abi_host_destroy kind=pc32 addend=-4
+reloc 10 sec=1 off=4916 sym=wfr_abi_host_parse kind=pc32 addend=-4
+reloc 11 sec=1 off=5035 sym=___wfr_m0_store_u64 kind=pc32 addend=-4
+reloc 12 sec=1 off=5262 sym=wfr_abi_host_verify kind=pc32 addend=-4
+reloc 13 sec=1 off=5628 sym=wfr_abi_host_emit_object kind=pc32 addend=-4
+reloc 14 sec=1 off=5722 sym=___wfr_m0_store_u64 kind=pc32 addend=-4
+reloc 15 sec=1 off=9003 sym=wfr_abi_host_link kind=pc32 addend=-4
+reloc 16 sec=1 off=9082 sym=wfr_abi_host_version kind=pc32 addend=-4
+reloc 17 sec=1 off=9210 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 18 sec=1 off=9299 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 19 sec=1 off=9366 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 20 sec=1 off=9433 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 21 sec=1 off=9852 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 22 sec=1 off=9889 sym=__wfr_m0_$str_3 kind=pc32 addend=-4
+reloc 23 sec=1 off=10035 sym=wfr_std_print kind=pc32 addend=-4
+reloc 24 sec=1 off=10095 sym=___wfr_m0_check_malformed kind=pc32 addend=-4
+reloc 25 sec=1 off=10202 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 26 sec=1 off=10239 sym=__wfr_m0_$str_4 kind=pc32 addend=-4
+reloc 27 sec=1 off=10385 sym=wfr_std_print kind=pc32 addend=-4
+reloc 28 sec=1 off=10445 sym=___wfr_m0_check_empty kind=pc32 addend=-4
+reloc 29 sec=1 off=10552 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 30 sec=1 off=10589 sym=__wfr_m0_$str_5 kind=pc32 addend=-4
+reloc 31 sec=1 off=10735 sym=wfr_std_print kind=pc32 addend=-4
+reloc 32 sec=1 off=10777 sym=__wfr_m0_$str_6 kind=pc32 addend=-4
+reloc 33 sec=1 off=11166 sym=__wfr_m0_$str_7 kind=pc32 addend=-4
+reloc 34 sec=1 off=11555 sym=__wfr_m0_$str_8 kind=pc32 addend=-4
+reloc 35 sec=1 off=11944 sym=__wfr_m0_$str_9 kind=pc32 addend=-4
+reloc 36 sec=1 off=12367 sym=__wfr_m0_$str_10 kind=pc32 addend=-4
+reloc 37 sec=1 off=12513 sym=wfr_std_file_exists kind=pc32 addend=-4
+reloc 38 sec=1 off=12615 sym=__wfr_m0_$str_11 kind=pc32 addend=-4
+reloc 39 sec=1 off=12990 sym=__wfr_m0_$str_10 kind=pc32 addend=-4
+reloc 40 sec=1 off=13365 sym=__wfr_m0_$str_12 kind=pc32 addend=-4
+reloc 41 sec=1 off=13740 sym=__wfr_m0_$str_13 kind=pc32 addend=-4
+reloc 42 sec=1 off=14145 sym=wfr_std_file_exists kind=pc32 addend=-4
+reloc 43 sec=1 off=14317 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 44 sec=1 off=14384 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 45 sec=1 off=14525 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 46 sec=1 off=14714 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 47 sec=1 off=14845 sym=___wfr_m0_raw_string kind=pc32 addend=-4
+reloc 48 sec=1 off=15339 sym=wfr_std_file_read kind=pc32 addend=-4
+reloc 49 sec=1 off=15480 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 50 sec=1 off=15517 sym=__wfr_m0_$str_14 kind=pc32 addend=-4
+reloc 51 sec=1 off=15663 sym=wfr_std_print kind=pc32 addend=-4
+reloc 52 sec=1 off=15837 sym=___wfr_m0_parse_module kind=pc32 addend=-4
+reloc 53 sec=1 off=16002 sym=___wfr_m0_report_diagnostic kind=pc32 addend=-4
+reloc 54 sec=1 off=16076 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 55 sec=1 off=16113 sym=__wfr_m0_$str_15 kind=pc32 addend=-4
+reloc 56 sec=1 off=16259 sym=wfr_std_print kind=pc32 addend=-4
+reloc 57 sec=1 off=16333 sym=___wfr_m0_load_u64 kind=pc32 addend=-4
+reloc 58 sec=1 off=16490 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 59 sec=1 off=16583 sym=___wfr_m0_verify_module kind=pc32 addend=-4
+reloc 60 sec=1 off=16704 sym=wfr_abi_host_destroy kind=pc32 addend=-4
+reloc 61 sec=1 off=16760 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 62 sec=1 off=16797 sym=__wfr_m0_$str_16 kind=pc32 addend=-4
+reloc 63 sec=1 off=16943 sym=wfr_std_print kind=pc32 addend=-4
+reloc 64 sec=1 off=17113 sym=___wfr_m0_emit_module kind=pc32 addend=-4
+reloc 65 sec=1 off=17204 sym=___wfr_m0_load_u64 kind=pc32 addend=-4
+reloc 66 sec=1 off=17498 sym=wfr_abi_host_destroy kind=pc32 addend=-4
+reloc 67 sec=1 off=17554 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 68 sec=1 off=17613 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 69 sec=1 off=17680 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 70 sec=1 off=17974 sym=wfr_abi_host_destroy kind=pc32 addend=-4
+reloc 71 sec=1 off=18030 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 72 sec=1 off=18209 sym=___wfr_m0_emit_module kind=pc32 addend=-4
+reloc 73 sec=1 off=18410 sym=___wfr_m0_load_u64 kind=pc32 addend=-4
+reloc 74 sec=1 off=18546 sym=wfr_abi_host_destroy kind=pc32 addend=-4
+reloc 75 sec=1 off=18602 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 76 sec=1 off=18647 sym=wfr_abi_host_destroy kind=pc32 addend=-4
+reloc 77 sec=1 off=18757 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 78 sec=1 off=18794 sym=__wfr_m0_$str_17 kind=pc32 addend=-4
+reloc 79 sec=1 off=18940 sym=wfr_std_print kind=pc32 addend=-4
+reloc 80 sec=1 off=19062 sym=___wfr_m0_raw_string kind=pc32 addend=-4
+reloc 81 sec=1 off=19542 sym=wfr_std_file_write kind=pc32 addend=-4
+reloc 82 sec=1 off=19680 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 83 sec=1 off=19717 sym=__wfr_m0_$str_18 kind=pc32 addend=-4
+reloc 84 sec=1 off=19863 sym=wfr_std_print kind=pc32 addend=-4
+reloc 85 sec=1 off=20236 sym=___wfr_m0_link_module kind=pc32 addend=-4
+reloc 86 sec=1 off=20350 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 87 sec=1 off=20387 sym=__wfr_m0_$str_19 kind=pc32 addend=-4
+reloc 88 sec=1 off=20533 sym=wfr_std_print kind=pc32 addend=-4
+reloc 89 sec=1 off=20552 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 90 sec=1 off=20580 sym=__wfr_m0_$str_20 kind=pc32 addend=-4
+reloc 91 sec=1 off=20726 sym=wfr_std_print kind=pc32 addend=-4
+case elf_syntax_025 object
+wfr-ferro-object 1
+format elf64
+sections 9
+section 0  off=64 size=0 flags=0 type=0 align=1 content=0
+section 1 .text off=64 size=2849 flags=6 type=1 align=16 content=2849
+section 2 .data off=2913 size=16 flags=3 type=1 align=8 content=16
+section 3 .bss off=2929 size=0 flags=3 type=8 align=8 content=0
+section 4 .symtab off=2929 size=216 flags=0 type=2 align=8 content=216
+section 5 .strtab off=3145 size=156 flags=0 type=3 align=1 content=156
+section 6 .rela.text off=3301 size=288 flags=0 type=4 align=8 content=288
+section 7 .rela.data off=3589 size=0 flags=0 type=4 align=8 content=0
+section 8 .shstrtab off=3589 size=67 flags=0 type=3 align=1 content=67
+symbols 9
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 __wfr_m0_$str_0 sec=.data value=0 size=9 binding=global
+symbol 2 __wfr_m0_$str_1 sec=.data value=9 size=7 binding=global
+symbol 3 wfr_std_string_concat sec=- value=0 size=0 binding=global
+symbol 4 ___wfr_m0_speak sec=.text value=0 size=303 binding=global
+symbol 5 ___wfr_m0_greet_with sec=.text value=303 size=630 binding=global
+symbol 6 ___wfr_m0_greetExample sec=.text value=933 size=1374 binding=global
+symbol 7 ___wfr_m0_greet__m0_Person sec=.text value=2307 size=542 binding=global
+symbol 8 wfr_std_alloc sec=- value=0 size=0 binding=global
+relocations 12
+reloc 0 sec=1 off=73 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 1 sec=1 off=281 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 2 sec=1 off=476 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 3 sec=1 off=911 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 4 sec=1 off=1006 sym=___wfr_m0_speak kind=pc32 addend=-4
+reloc 5 sec=1 off=1059 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 6 sec=1 off=1277 sym=___wfr_m0_greet_with kind=pc32 addend=-4
+reloc 7 sec=1 off=1805 sym=___wfr_m0_greet__m0_Person kind=pc32 addend=-4
+reloc 8 sec=1 off=2285 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 9 sec=1 off=2380 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 10 sec=1 off=2567 sym=___wfr_m0_speak kind=pc32 addend=-4
+reloc 11 sec=1 off=2827 sym=wfr_std_string_concat kind=pc32 addend=-4
+case coff_hello object
+wfr-ferro-object 1
+format pe_coff
+sections 3
+section 0 .text off=140 size=227 flags=1610612768 type=1610612768 align=1 content=227
+section 1 .data off=367 size=14 flags=3221225536 type=3221225536 align=1 content=14
+section 2 .bss off=0 size=0 flags=3221225600 type=3221225600 align=1 content=0
+symbols 7
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 .text sec=.text value=0 size=227 binding=global
+symbol 2 .data sec=.data value=0 size=14 binding=global
+symbol 3 .bss sec=.bss value=0 size=0 binding=global
+symbol 4 __wfr_m0_$str_0 sec=.data value=0 size=14 binding=global
+symbol 5 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 6 _main sec=.text value=0 size=227 binding=global
+relocations 2
+reloc 0 sec=1 off=28 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 1 sec=1 off=181 sym=wfr_std_print kind=pc32 addend=-4
+case coff_globals object
+wfr-ferro-object 1
+format pe_coff
+sections 3
+section 0 .text off=140 size=1849 flags=1610612768 type=1610612768 align=1 content=1849
+section 1 .data off=1989 size=67 flags=3221225536 type=3221225536 align=1 content=67
+section 2 .bss off=0 size=0 flags=3221225600 type=3221225600 align=1 content=0
+symbols 13
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 .text sec=.text value=0 size=1849 binding=global
+symbol 2 .data sec=.data value=0 size=67 binding=global
+symbol 3 .bss sec=.bss value=0 size=0 binding=global
+symbol 4 __wfr_m0_threshold sec=.data value=0 size=8 binding=global
+symbol 5 __wfr_m0_table sec=.data value=8 size=24 binding=global
+symbol 6 __wfr_m0_$str_0 sec=.data value=32 size=11 binding=global
+symbol 7 __wfr_m0_message sec=.data value=43 size=16 binding=global
+symbol 8 __wfr_m0_counter sec=.data value=59 size=8 binding=global
+symbol 9 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 10 ___wfr_m0_bump sec=.text value=0 size=136 binding=global
+symbol 11 ___wfr_m0_lookup sec=.text value=136 size=199 binding=global
+symbol 12 _main sec=.text value=335 size=1514 binding=global
+relocations 16
+reloc 0 sec=1 off=28 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 1 sec=1 off=97 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 2 sec=1 off=164 sym=__wfr_m0_table kind=pc32 addend=-4
+reloc 3 sec=1 off=402 sym=___wfr_m0_lookup kind=pc32 addend=-4
+reloc 4 sec=1 off=573 sym=___wfr_m0_lookup kind=pc32 addend=-4
+reloc 5 sec=1 off=744 sym=___wfr_m0_lookup kind=pc32 addend=-4
+reloc 6 sec=1 off=765 sym=__wfr_m0_threshold kind=pc32 addend=-4
+reloc 7 sec=1 off=967 sym=___wfr_m0_bump kind=pc32 addend=-4
+reloc 8 sec=1 off=1041 sym=___wfr_m0_bump kind=pc32 addend=-4
+reloc 9 sec=1 off=1062 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 10 sec=1 off=1204 sym=__wfr_m0_table kind=pc32 addend=-4
+reloc 11 sec=1 off=1529 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 12 sec=1 off=1649 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 13 sec=1 off=1777 sym=__wfr_m0_message kind=pc32 addend=-4
+reloc 14 sec=1 off=1803 sym=wfr_std_print kind=pc32 addend=-4
+reloc 15 sec=2 off=43 sym=__wfr_m0_$str_0 kind=addr64 addend=0
+case coff_strings object
+wfr-ferro-object 1
+format pe_coff
+sections 3
+section 0 .text off=140 size=12491 flags=1610612768 type=1610612768 align=1 content=12491
+section 1 .data off=12631 size=124 flags=3221225536 type=3221225536 align=1 content=124
+section 2 .bss off=0 size=0 flags=3221225600 type=3221225600 align=1 content=0
+symbols 29
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 .text sec=.text value=0 size=12491 binding=global
+symbol 2 .data sec=.data value=0 size=124 binding=global
+symbol 3 .bss sec=.bss value=0 size=0 binding=global
+symbol 4 __wfr_m0_global_letters sec=.data value=0 size=2 binding=global
+symbol 5 __wfr_m0_$str_0 sec=.data value=2 size=6 binding=global
+symbol 6 __wfr_m0_$str_1 sec=.data value=8 size=4 binding=global
+symbol 7 __wfr_m0_$str_2 sec=.data value=12 size=4 binding=global
+symbol 8 __wfr_m0_$str_3 sec=.data value=16 size=8 binding=global
+symbol 9 __wfr_m0_$str_4 sec=.data value=24 size=7 binding=global
+symbol 10 __wfr_m0_$str_5 sec=.data value=31 size=14 binding=global
+symbol 11 __wfr_m0_$str_6 sec=.data value=45 size=4 binding=global
+symbol 12 __wfr_m0_$str_7 sec=.data value=49 size=4 binding=global
+symbol 13 __wfr_m0_$str_8 sec=.data value=53 size=7 binding=global
+symbol 14 __wfr_m0_$str_9 sec=.data value=60 size=4 binding=global
+symbol 15 __wfr_m0_$str_10 sec=.data value=64 size=3 binding=global
+symbol 16 __wfr_m0_$str_11 sec=.data value=67 size=4 binding=global
+symbol 17 __wfr_m0_$str_12 sec=.data value=71 size=21 binding=global
+symbol 18 __wfr_m0_$str_13 sec=.data value=92 size=21 binding=global
+symbol 19 __wfr_m0_$str_14 sec=.data value=113 size=11 binding=global
+symbol 20 wfr_std_string_compare sec=- value=0 size=0 binding=global
+symbol 21 wfr_std_string_concat sec=- value=0 size=0 binding=global
+symbol 22 wfr_std_string_len sec=- value=0 size=0 binding=global
+symbol 23 wfr_std_string_eq sec=- value=0 size=0 binding=global
+symbol 24 wfr_std_itoa sec=- value=0 size=0 binding=global
+symbol 25 wfr_std_utoa sec=- value=0 size=0 binding=global
+symbol 26 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 27 ___wfr_m0_byte_sum sec=.text value=0 size=733 binding=global
+symbol 28 _main sec=.text value=733 size=11758 binding=global
+relocations 50
+reloc 0 sec=1 off=791 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 1 sec=1 off=2489 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 2 sec=1 off=2644 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 3 sec=1 off=2804 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 4 sec=1 off=2987 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 5 sec=1 off=3142 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 6 sec=1 off=3302 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 7 sec=1 off=3462 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 8 sec=1 off=3617 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 9 sec=1 off=3777 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 10 sec=1 off=3927 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 11 sec=1 off=4082 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 12 sec=1 off=4242 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 13 sec=1 off=4425 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 14 sec=1 off=4580 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 15 sec=1 off=4740 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 16 sec=1 off=4942 sym=__wfr_m0_$str_3 kind=pc32 addend=-4
+reloc 17 sec=1 off=5097 sym=__wfr_m0_$str_4 kind=pc32 addend=-4
+reloc 18 sec=1 off=5257 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 19 sec=1 off=5674 sym=__wfr_m0_$str_5 kind=pc32 addend=-4
+reloc 20 sec=1 off=5834 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 21 sec=1 off=5982 sym=wfr_std_string_len kind=pc32 addend=-4
+reloc 22 sec=1 off=6124 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 23 sec=1 off=6279 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 24 sec=1 off=6439 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 25 sec=1 off=6589 sym=__wfr_m0_$str_5 kind=pc32 addend=-4
+reloc 26 sec=1 off=6749 sym=wfr_std_string_eq kind=pc32 addend=-4
+reloc 27 sec=1 off=6936 sym=__wfr_m0_$str_6 kind=pc32 addend=-4
+reloc 28 sec=1 off=7091 sym=__wfr_m0_$str_7 kind=pc32 addend=-4
+reloc 29 sec=1 off=7251 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 30 sec=1 off=7506 sym=__wfr_m0_$str_8 kind=pc32 addend=-4
+reloc 31 sec=1 off=7666 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 32 sec=1 off=7801 sym=__wfr_m0_$str_9 kind=pc32 addend=-4
+reloc 33 sec=1 off=8057 sym=___wfr_m0_byte_sum kind=pc32 addend=-4
+reloc 34 sec=1 off=8189 sym=__wfr_m0_global_letters kind=pc32 addend=-4
+reloc 35 sec=1 off=8778 sym=__wfr_m0_$str_10 kind=pc32 addend=-4
+reloc 36 sec=1 off=8938 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 37 sec=1 off=10549 sym=__wfr_m0_$str_11 kind=pc32 addend=-4
+reloc 38 sec=1 off=10709 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 39 sec=1 off=10964 sym=wfr_std_itoa kind=pc32 addend=-4
+reloc 40 sec=1 off=11348 sym=wfr_std_utoa kind=pc32 addend=-4
+reloc 41 sec=1 off=11603 sym=__wfr_m0_$str_12 kind=pc32 addend=-4
+reloc 42 sec=1 off=11763 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 43 sec=1 off=11898 sym=__wfr_m0_$str_13 kind=pc32 addend=-4
+reloc 44 sec=1 off=12058 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 45 sec=1 off=12191 sym=wfr_std_print kind=pc32 addend=-4
+reloc 46 sec=1 off=12224 sym=wfr_std_print kind=pc32 addend=-4
+reloc 47 sec=1 off=12257 sym=wfr_std_print kind=pc32 addend=-4
+reloc 48 sec=1 off=12292 sym=__wfr_m0_$str_14 kind=pc32 addend=-4
+reloc 49 sec=1 off=12445 sym=wfr_std_print kind=pc32 addend=-4
+case coff_closures object
+wfr-ferro-object 1
+format pe_coff
+sections 3
+section 0 .text off=140 size=2089 flags=1610612768 type=1610612768 align=1 content=2089
+section 1 .data off=0 size=0 flags=3221225536 type=3221225536 align=1 content=0
+section 2 .bss off=0 size=0 flags=3221225600 type=3221225600 align=1 content=0
+symbols 10
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 .text sec=.text value=0 size=2089 binding=global
+symbol 2 .data sec=.data value=0 size=0 binding=global
+symbol 3 .bss sec=.bss value=0 size=0 binding=global
+symbol 4 ___wfr_m0_make_adder sec=.text value=0 size=238 binding=global
+symbol 5 ___wfr_m0_apply sec=.text value=238 size=181 binding=global
+symbol 6 _main sec=.text value=419 size=1388 binding=global
+symbol 7 ___wfr_m0_closure_0 sec=.text value=1807 size=160 binding=global
+symbol 8 ___wfr_m0_closure_1 sec=.text value=1967 size=122 binding=global
+symbol 9 wfr_std_alloc sec=- value=0 size=0 binding=global
+relocations 8
+reloc 0 sec=1 off=57 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 1 sec=1 off=94 sym=___wfr_m0_closure_0 kind=pc32 addend=-4
+reloc 2 sec=1 off=137 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 3 sec=1 off=500 sym=___wfr_m0_make_adder kind=pc32 addend=-4
+reloc 4 sec=1 off=1006 sym=___wfr_m0_closure_1 kind=pc32 addend=-4
+reloc 5 sec=1 off=1049 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 6 sec=1 off=1515 sym=___wfr_m0_apply kind=pc32 addend=-4
+reloc 7 sec=1 off=1706 sym=___wfr_m0_apply kind=pc32 addend=-4
+case coff_regions object
+wfr-ferro-object 1
+format pe_coff
+sections 3
+section 0 .text off=140 size=12791 flags=1610612768 type=1610612768 align=1 content=12791
+section 1 .data off=12931 size=120 flags=3221225536 type=3221225536 align=1 content=120
+section 2 .bss off=0 size=0 flags=3221225600 type=3221225600 align=1 content=0
+symbols 32
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 .text sec=.text value=0 size=12791 binding=global
+symbol 2 .data sec=.data value=0 size=120 binding=global
+symbol 3 .bss sec=.bss value=0 size=0 binding=global
+symbol 4 __wfr_m0_$str_0 sec=.data value=0 size=7 binding=global
+symbol 5 __wfr_m0_$str_1 sec=.data value=7 size=6 binding=global
+symbol 6 __wfr_m0_$str_2 sec=.data value=13 size=10 binding=global
+symbol 7 __wfr_m0_$str_3 sec=.data value=23 size=2 binding=global
+symbol 8 __wfr_m0_$str_4 sec=.data value=25 size=42 binding=global
+symbol 9 __wfr_m0_$str_5 sec=.data value=67 size=42 binding=global
+symbol 10 __wfr_m0_$str_6 sec=.data value=109 size=11 binding=global
+symbol 11 wfr_std_itoa sec=- value=0 size=0 binding=global
+symbol 12 wfr_std_string_concat sec=- value=0 size=0 binding=global
+symbol 13 wfr_std_region_new sec=- value=0 size=0 binding=global
+symbol 14 wfr_std_region_reset sec=- value=0 size=0 binding=global
+symbol 15 wfr_std_assert sec=- value=0 size=0 binding=global
+symbol 16 wfr_std_region_alloc_outer sec=- value=0 size=0 binding=global
+symbol 17 wfr_std_allocation_count sec=- value=0 size=0 binding=global
+symbol 18 wfr_std_panic sec=- value=0 size=0 binding=global
+symbol 19 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 20 ___wfr_m0_make_text sec=.text value=0 size=264 binding=global
+symbol 21 ___wfr_m0_early_return sec=.text value=264 size=639 binding=global
+symbol 22 ___wfr_m0_maybe_value sec=.text value=903 size=312 binding=global
+symbol 23 ___wfr_m0_propagate_in_region sec=.text value=1215 size=1728 binding=global
+symbol 24 ___wfr_m0_make_adder sec=.text value=2943 size=644 binding=global
+symbol 25 ___wfr_m0_make_assigned_adder sec=.text value=3587 size=1017 binding=global
+symbol 26 _main sec=.text value=4604 size=7671 binding=global
+symbol 27 ___wfr_m0_closure_0 sec=.text value=12275 size=160 binding=global
+symbol 28 ___wfr_m0_closure_1 sec=.text value=12435 size=36 binding=global
+symbol 29 ___wfr_m0_closure_2 sec=.text value=12471 size=160 binding=global
+symbol 30 ___wfr_m0_closure_3 sec=.text value=12631 size=160 binding=global
+symbol 31 wfr_std_alloc sec=- value=0 size=0 binding=global
+relocations 71
+reloc 0 sec=1 off=42 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 1 sec=1 off=195 sym=wfr_std_itoa kind=pc32 addend=-4
+reloc 2 sec=1 off=235 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 3 sec=1 off=307 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 4 sec=1 off=356 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 5 sec=1 off=526 sym=wfr_std_itoa kind=pc32 addend=-4
+reloc 6 sec=1 off=566 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 7 sec=1 off=874 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 8 sec=1 off=1265 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 9 sec=1 off=1314 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 10 sec=1 off=1484 sym=wfr_std_itoa kind=pc32 addend=-4
+reloc 11 sec=1 off=1524 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 12 sec=1 off=1815 sym=___wfr_m0_maybe_value kind=pc32 addend=-4
+reloc 13 sec=1 off=2471 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 14 sec=1 off=2504 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 15 sec=1 off=2761 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 16 sec=1 off=2914 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 17 sec=1 off=2993 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 18 sec=1 off=3129 sym=wfr_std_region_alloc_outer kind=pc32 addend=-4
+reloc 19 sec=1 off=3166 sym=___wfr_m0_closure_0 kind=pc32 addend=-4
+reloc 20 sec=1 off=3233 sym=wfr_std_region_alloc_outer kind=pc32 addend=-4
+reloc 21 sec=1 off=3558 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 22 sec=1 off=3646 sym=___wfr_m0_closure_1 kind=pc32 addend=-4
+reloc 23 sec=1 off=3689 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 24 sec=1 off=4024 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 25 sec=1 off=4146 sym=wfr_std_region_alloc_outer kind=pc32 addend=-4
+reloc 26 sec=1 off=4183 sym=___wfr_m0_closure_2 kind=pc32 addend=-4
+reloc 27 sec=1 off=4250 sym=wfr_std_region_alloc_outer kind=pc32 addend=-4
+reloc 28 sec=1 off=4575 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 29 sec=1 off=4637 sym=wfr_std_allocation_count kind=pc32 addend=-4
+reloc 30 sec=1 off=4704 sym=___wfr_m0_early_return kind=pc32 addend=-4
+reloc 31 sec=1 off=4825 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 32 sec=1 off=4851 sym=wfr_std_allocation_count kind=pc32 addend=-4
+reloc 33 sec=1 off=4972 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 34 sec=1 off=5015 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 35 sec=1 off=5287 sym=___wfr_m0_make_text kind=pc32 addend=-4
+reloc 36 sec=1 off=5917 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 37 sec=1 off=5998 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 38 sec=1 off=6035 sym=___wfr_m0_closure_3 kind=pc32 addend=-4
+reloc 39 sec=1 off=6078 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 40 sec=1 off=6553 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 41 sec=1 off=6596 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 42 sec=1 off=6645 sym=__wfr_m0_$str_3 kind=pc32 addend=-4
+reloc 43 sec=1 off=6805 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 44 sec=1 off=7277 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 45 sec=1 off=7310 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 46 sec=1 off=7413 sym=wfr_std_allocation_count kind=pc32 addend=-4
+reloc 47 sec=1 off=7534 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 48 sec=1 off=7567 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 49 sec=1 off=7593 sym=wfr_std_allocation_count kind=pc32 addend=-4
+reloc 50 sec=1 off=7714 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 51 sec=1 off=7802 sym=___wfr_m0_propagate_in_region kind=pc32 addend=-4
+reloc 52 sec=1 off=8776 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 53 sec=1 off=8864 sym=___wfr_m0_propagate_in_region kind=pc32 addend=-4
+reloc 54 sec=1 off=9375 sym=__wfr_m0_$str_4 kind=pc32 addend=-4
+reloc 55 sec=1 off=9528 sym=wfr_std_panic kind=pc32 addend=-4
+reloc 56 sec=1 off=10032 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 57 sec=1 off=10058 sym=wfr_std_allocation_count kind=pc32 addend=-4
+reloc 58 sec=1 off=10179 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 59 sec=1 off=10222 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 60 sec=1 off=10310 sym=___wfr_m0_make_adder kind=pc32 addend=-4
+reloc 61 sec=1 off=10947 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 62 sec=1 off=11035 sym=___wfr_m0_make_assigned_adder kind=pc32 addend=-4
+reloc 63 sec=1 off=11672 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 64 sec=1 off=11705 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 65 sec=1 off=11731 sym=wfr_std_allocation_count kind=pc32 addend=-4
+reloc 66 sec=1 off=11852 sym=wfr_std_assert kind=pc32 addend=-4
+reloc 67 sec=1 off=11887 sym=__wfr_m0_$str_6 kind=pc32 addend=-4
+reloc 68 sec=1 off=12040 sym=wfr_std_print kind=pc32 addend=-4
+reloc 69 sec=1 off=12101 sym=__wfr_m0_$str_5 kind=pc32 addend=-4
+reloc 70 sec=1 off=12254 sym=wfr_std_panic kind=pc32 addend=-4
+case coff_aggregate_args object
+wfr-ferro-object 1
+format pe_coff
+sections 3
+section 0 .text off=140 size=9364 flags=1610612768 type=1610612768 align=1 content=9364
+section 1 .data off=9504 size=23 flags=3221225536 type=3221225536 align=1 content=23
+section 2 .bss off=0 size=0 flags=3221225600 type=3221225600 align=1 content=0
+symbols 20
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 .text sec=.text value=0 size=9364 binding=global
+symbol 2 .data sec=.data value=0 size=23 binding=global
+symbol 3 .bss sec=.bss value=0 size=0 binding=global
+symbol 4 __wfr_m0_$str_0 sec=.data value=0 size=23 binding=global
+symbol 5 wfr_std_memcpy sec=- value=0 size=0 binding=global
+symbol 6 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 7 ___wfr_m0_readSingle sec=.text value=0 size=122 binding=global
+symbol 8 ___wfr_m0_sumPair sec=.text value=122 size=260 binding=global
+symbol 9 ___wfr_m0_sumWide sec=.text value=382 size=243 binding=global
+symbol 10 ___wfr_m0_makePair sec=.text value=625 size=198 binding=global
+symbol 11 ___wfr_m0_applyPair sec=.text value=823 size=361 binding=global
+symbol 12 ___wfr_m0_applyWide sec=.text value=1184 size=259 binding=global
+symbol 13 ___wfr_m0_sumSlice sec=.text value=1443 size=668 binding=global
+symbol 14 _main sec=.text value=2111 size=6256 binding=global
+symbol 15 ___wfr_m0_identity__m0_Pair sec=.text value=8367 size=129 binding=global
+symbol 16 ___wfr_m0_identity__m0_Wide sec=.text value=8496 size=107 binding=global
+symbol 17 ___wfr_m0_closure_0 sec=.text value=8603 size=298 binding=global
+symbol 18 ___wfr_m0_compose_0 sec=.text value=8901 size=463 binding=global
+symbol 19 wfr_std_alloc sec=- value=0 size=0 binding=global
+relocations 29
+reloc 0 sec=1 off=1369 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 1 sec=1 off=3014 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 2 sec=1 off=4055 sym=___wfr_m0_readSingle kind=pc32 addend=-4
+reloc 3 sec=1 off=4289 sym=___wfr_m0_sumPair kind=pc32 addend=-4
+reloc 4 sec=1 off=4407 sym=___wfr_m0_sumPair kind=pc32 addend=-4
+reloc 5 sec=1 off=4467 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 6 sec=1 off=4769 sym=___wfr_m0_applyPair kind=pc32 addend=-4
+reloc 7 sec=1 off=4918 sym=___wfr_m0_closure_0 kind=pc32 addend=-4
+reloc 8 sec=1 off=4961 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 9 sec=1 off=5483 sym=___wfr_m0_applyPair kind=pc32 addend=-4
+reloc 10 sec=1 off=5632 sym=___wfr_m0_compose_0 kind=pc32 addend=-4
+reloc 11 sec=1 off=5675 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 12 sec=1 off=6276 sym=___wfr_m0_identity__m0_Pair kind=pc32 addend=-4
+reloc 13 sec=1 off=6866 sym=___wfr_m0_sumPair kind=pc32 addend=-4
+reloc 14 sec=1 off=7086 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 15 sec=1 off=7133 sym=___wfr_m0_identity__m0_Wide kind=pc32 addend=-4
+reloc 16 sec=1 off=7197 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 17 sec=1 off=7292 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 18 sec=1 off=7332 sym=___wfr_m0_sumWide kind=pc32 addend=-4
+reloc 19 sec=1 off=7450 sym=___wfr_m0_sumWide kind=pc32 addend=-4
+reloc 20 sec=1 off=7510 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 21 sec=1 off=7749 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 22 sec=1 off=7803 sym=___wfr_m0_applyWide kind=pc32 addend=-4
+reloc 23 sec=1 off=8036 sym=___wfr_m0_sumSlice kind=pc32 addend=-4
+reloc 24 sec=1 off=8168 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 25 sec=1 off=8321 sym=wfr_std_print kind=pc32 addend=-4
+reloc 26 sec=1 off=8574 sym=wfr_std_memcpy kind=pc32 addend=-4
+reloc 27 sec=1 off=8965 sym=___wfr_m0_makePair kind=pc32 addend=-4
+reloc 28 sec=1 off=9335 sym=___wfr_m0_sumPair kind=pc32 addend=-4
+case coff_wfr_abi_host object
+wfr-ferro-object 1
+format pe_coff
+sections 3
+section 0 .text off=140 size=21898 flags=1610612768 type=1610612768 align=1 content=21898
+section 1 .data off=22038 size=483 flags=3221225536 type=3221225536 align=1 content=483
+section 2 .bss off=0 size=0 flags=3221225600 type=3221225600 align=1 content=0
+symbols 50
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 .text sec=.text value=0 size=21898 binding=global
+symbol 2 .data sec=.data value=0 size=483 binding=global
+symbol 3 .bss sec=.bss value=0 size=0 binding=global
+symbol 4 __wfr_m0_$str_0 sec=.data value=0 size=2 binding=global
+symbol 5 __wfr_m0_$str_1 sec=.data value=2 size=27 binding=global
+symbol 6 __wfr_m0_$str_2 sec=.data value=29 size=34 binding=global
+symbol 7 __wfr_m0_$str_3 sec=.data value=63 size=22 binding=global
+symbol 8 __wfr_m0_$str_4 sec=.data value=85 size=18 binding=global
+symbol 9 __wfr_m0_$str_5 sec=.data value=103 size=19 binding=global
+symbol 10 __wfr_m0_$str_6 sec=.data value=122 size=34 binding=global
+symbol 11 __wfr_m0_$str_7 sec=.data value=156 size=25 binding=global
+symbol 12 __wfr_m0_$str_8 sec=.data value=181 size=29 binding=global
+symbol 13 __wfr_m0_$str_9 sec=.data value=210 size=27 binding=global
+symbol 14 __wfr_m0_$str_10 sec=.data value=237 size=24 binding=global
+symbol 15 __wfr_m0_$str_11 sec=.data value=261 size=36 binding=global
+symbol 16 __wfr_m0_$str_12 sec=.data value=297 size=31 binding=global
+symbol 17 __wfr_m0_$str_13 sec=.data value=328 size=31 binding=global
+symbol 18 __wfr_m0_$str_14 sec=.data value=359 size=18 binding=global
+symbol 19 __wfr_m0_$str_15 sec=.data value=377 size=19 binding=global
+symbol 20 __wfr_m0_$str_16 sec=.data value=396 size=17 binding=global
+symbol 21 __wfr_m0_$str_17 sec=.data value=413 size=18 binding=global
+symbol 22 __wfr_m0_$str_18 sec=.data value=431 size=17 binding=global
+symbol 23 __wfr_m0_$str_19 sec=.data value=448 size=19 binding=global
+symbol 24 __wfr_m0_$str_20 sec=.data value=467 size=16 binding=global
+symbol 25 wfr_std_write sec=- value=0 size=0 binding=global
+symbol 26 wfr_abi_host_parse sec=- value=0 size=0 binding=global
+symbol 27 wfr_abi_host_destroy sec=- value=0 size=0 binding=global
+symbol 28 wfr_abi_host_verify sec=- value=0 size=0 binding=global
+symbol 29 wfr_abi_host_emit_object sec=- value=0 size=0 binding=global
+symbol 30 wfr_abi_host_link sec=- value=0 size=0 binding=global
+symbol 31 wfr_abi_host_version sec=- value=0 size=0 binding=global
+symbol 32 wfr_std_region_new sec=- value=0 size=0 binding=global
+symbol 33 wfr_std_alloc sec=- value=0 size=0 binding=global
+symbol 34 wfr_std_region_reset sec=- value=0 size=0 binding=global
+symbol 35 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 36 wfr_std_file_exists sec=- value=0 size=0 binding=global
+symbol 37 wfr_std_file_read sec=- value=0 size=0 binding=global
+symbol 38 wfr_std_file_write sec=- value=0 size=0 binding=global
+symbol 39 ___wfr_m0_store_u64 sec=.text value=0 size=67 binding=global
+symbol 40 ___wfr_m0_load_u64 sec=.text value=67 size=67 binding=global
+symbol 41 ___wfr_m0_raw_string sec=.text value=134 size=264 binding=global
+symbol 42 ___wfr_m0_report_diagnostic sec=.text value=398 size=1273 binding=global
+symbol 43 ___wfr_m0_check_malformed sec=.text value=1671 size=1895 binding=global
+symbol 44 ___wfr_m0_check_empty sec=.text value=3566 size=1202 binding=global
+symbol 45 ___wfr_m0_parse_module sec=.text value=4768 size=488 binding=global
+symbol 46 ___wfr_m0_verify_module sec=.text value=5256 size=261 binding=global
+symbol 47 ___wfr_m0_emit_module sec=.text value=5517 size=486 binding=global
+symbol 48 ___wfr_m0_link_module sec=.text value=6003 size=3344 binding=global
+symbol 49 _main sec=.text value=9347 size=12551 binding=global
+relocations 92
+reloc 0 sec=1 off=219 sym=___wfr_m0_store_u64 kind=pc32 addend=-4
+reloc 1 sec=1 off=355 sym=___wfr_m0_store_u64 kind=pc32 addend=-4
+reloc 2 sec=1 off=889 sym=wfr_std_write kind=pc32 addend=-4
+reloc 3 sec=1 off=955 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 4 sec=1 off=1631 sym=wfr_std_write kind=pc32 addend=-4
+reloc 5 sec=1 off=1727 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 6 sec=1 off=2656 sym=wfr_abi_host_parse kind=pc32 addend=-4
+reloc 7 sec=1 off=3622 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 8 sec=1 off=4551 sym=wfr_abi_host_parse kind=pc32 addend=-4
+reloc 9 sec=1 off=4736 sym=wfr_abi_host_destroy kind=pc32 addend=-4
+reloc 10 sec=1 off=5077 sym=wfr_abi_host_parse kind=pc32 addend=-4
+reloc 11 sec=1 off=5210 sym=___wfr_m0_store_u64 kind=pc32 addend=-4
+reloc 12 sec=1 off=5451 sym=wfr_abi_host_verify kind=pc32 addend=-4
+reloc 13 sec=1 off=5856 sym=wfr_abi_host_emit_object kind=pc32 addend=-4
+reloc 14 sec=1 off=5957 sym=___wfr_m0_store_u64 kind=pc32 addend=-4
+reloc 15 sec=1 off=9280 sym=wfr_abi_host_link kind=pc32 addend=-4
+reloc 16 sec=1 off=9382 sym=wfr_abi_host_version kind=pc32 addend=-4
+reloc 17 sec=1 off=9524 sym=wfr_std_region_new kind=pc32 addend=-4
+reloc 18 sec=1 off=9627 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 19 sec=1 off=9708 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 20 sec=1 off=9789 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 21 sec=1 off=10222 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 22 sec=1 off=10266 sym=__wfr_m0_$str_3 kind=pc32 addend=-4
+reloc 23 sec=1 off=10419 sym=wfr_std_print kind=pc32 addend=-4
+reloc 24 sec=1 off=10493 sym=___wfr_m0_check_malformed kind=pc32 addend=-4
+reloc 25 sec=1 off=10614 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 26 sec=1 off=10658 sym=__wfr_m0_$str_4 kind=pc32 addend=-4
+reloc 27 sec=1 off=10811 sym=wfr_std_print kind=pc32 addend=-4
+reloc 28 sec=1 off=10885 sym=___wfr_m0_check_empty kind=pc32 addend=-4
+reloc 29 sec=1 off=11006 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 30 sec=1 off=11050 sym=__wfr_m0_$str_5 kind=pc32 addend=-4
+reloc 31 sec=1 off=11203 sym=wfr_std_print kind=pc32 addend=-4
+reloc 32 sec=1 off=11252 sym=__wfr_m0_$str_6 kind=pc32 addend=-4
+reloc 33 sec=1 off=11641 sym=__wfr_m0_$str_7 kind=pc32 addend=-4
+reloc 34 sec=1 off=12030 sym=__wfr_m0_$str_8 kind=pc32 addend=-4
+reloc 35 sec=1 off=12419 sym=__wfr_m0_$str_9 kind=pc32 addend=-4
+reloc 36 sec=1 off=12842 sym=__wfr_m0_$str_10 kind=pc32 addend=-4
+reloc 37 sec=1 off=12995 sym=wfr_std_file_exists kind=pc32 addend=-4
+reloc 38 sec=1 off=13104 sym=__wfr_m0_$str_11 kind=pc32 addend=-4
+reloc 39 sec=1 off=13479 sym=__wfr_m0_$str_10 kind=pc32 addend=-4
+reloc 40 sec=1 off=13854 sym=__wfr_m0_$str_12 kind=pc32 addend=-4
+reloc 41 sec=1 off=14229 sym=__wfr_m0_$str_13 kind=pc32 addend=-4
+reloc 42 sec=1 off=14641 sym=wfr_std_file_exists kind=pc32 addend=-4
+reloc 43 sec=1 off=14827 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 44 sec=1 off=14908 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 45 sec=1 off=15063 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 46 sec=1 off=15266 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 47 sec=1 off=15411 sym=___wfr_m0_raw_string kind=pc32 addend=-4
+reloc 48 sec=1 off=15919 sym=wfr_std_file_read kind=pc32 addend=-4
+reloc 49 sec=1 off=16074 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 50 sec=1 off=16118 sym=__wfr_m0_$str_14 kind=pc32 addend=-4
+reloc 51 sec=1 off=16271 sym=wfr_std_print kind=pc32 addend=-4
+reloc 52 sec=1 off=16467 sym=___wfr_m0_parse_module kind=pc32 addend=-4
+reloc 53 sec=1 off=16646 sym=___wfr_m0_report_diagnostic kind=pc32 addend=-4
+reloc 54 sec=1 off=16734 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 55 sec=1 off=16778 sym=__wfr_m0_$str_15 kind=pc32 addend=-4
+reloc 56 sec=1 off=16931 sym=wfr_std_print kind=pc32 addend=-4
+reloc 57 sec=1 off=17019 sym=___wfr_m0_load_u64 kind=pc32 addend=-4
+reloc 58 sec=1 off=17190 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 59 sec=1 off=17297 sym=___wfr_m0_verify_module kind=pc32 addend=-4
+reloc 60 sec=1 off=17432 sym=wfr_abi_host_destroy kind=pc32 addend=-4
+reloc 61 sec=1 off=17502 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 62 sec=1 off=17546 sym=__wfr_m0_$str_16 kind=pc32 addend=-4
+reloc 63 sec=1 off=17699 sym=wfr_std_print kind=pc32 addend=-4
+reloc 64 sec=1 off=17899 sym=___wfr_m0_emit_module kind=pc32 addend=-4
+reloc 65 sec=1 off=18004 sym=___wfr_m0_load_u64 kind=pc32 addend=-4
+reloc 66 sec=1 off=18312 sym=wfr_abi_host_destroy kind=pc32 addend=-4
+reloc 67 sec=1 off=18382 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 68 sec=1 off=18455 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 69 sec=1 off=18536 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 70 sec=1 off=18844 sym=wfr_abi_host_destroy kind=pc32 addend=-4
+reloc 71 sec=1 off=18914 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 72 sec=1 off=19123 sym=___wfr_m0_emit_module kind=pc32 addend=-4
+reloc 73 sec=1 off=19338 sym=___wfr_m0_load_u64 kind=pc32 addend=-4
+reloc 74 sec=1 off=19488 sym=wfr_abi_host_destroy kind=pc32 addend=-4
+reloc 75 sec=1 off=19558 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 76 sec=1 off=19617 sym=wfr_abi_host_destroy kind=pc32 addend=-4
+reloc 77 sec=1 off=19741 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 78 sec=1 off=19785 sym=__wfr_m0_$str_17 kind=pc32 addend=-4
+reloc 79 sec=1 off=19938 sym=wfr_std_print kind=pc32 addend=-4
+reloc 80 sec=1 off=20074 sym=___wfr_m0_raw_string kind=pc32 addend=-4
+reloc 81 sec=1 off=20568 sym=wfr_std_file_write kind=pc32 addend=-4
+reloc 82 sec=1 off=20720 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 83 sec=1 off=20764 sym=__wfr_m0_$str_18 kind=pc32 addend=-4
+reloc 84 sec=1 off=20917 sym=wfr_std_print kind=pc32 addend=-4
+reloc 85 sec=1 off=21313 sym=___wfr_m0_link_module kind=pc32 addend=-4
+reloc 86 sec=1 off=21434 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 87 sec=1 off=21478 sym=__wfr_m0_$str_19 kind=pc32 addend=-4
+reloc 88 sec=1 off=21631 sym=wfr_std_print kind=pc32 addend=-4
+reloc 89 sec=1 off=21664 sym=wfr_std_region_reset kind=pc32 addend=-4
+reloc 90 sec=1 off=21699 sym=__wfr_m0_$str_20 kind=pc32 addend=-4
+reloc 91 sec=1 off=21852 sym=wfr_std_print kind=pc32 addend=-4
+case coff_syntax_025 object
+wfr-ferro-object 1
+format pe_coff
+sections 3
+section 0 .text off=140 size=2975 flags=1610612768 type=1610612768 align=1 content=2975
+section 1 .data off=3115 size=16 flags=3221225536 type=3221225536 align=1 content=16
+section 2 .bss off=0 size=0 flags=3221225600 type=3221225600 align=1 content=0
+symbols 12
+symbol 0  sec=- value=0 size=0 binding=local
+symbol 1 .text sec=.text value=0 size=2975 binding=global
+symbol 2 .data sec=.data value=0 size=16 binding=global
+symbol 3 .bss sec=.bss value=0 size=0 binding=global
+symbol 4 __wfr_m0_$str_0 sec=.data value=0 size=9 binding=global
+symbol 5 __wfr_m0_$str_1 sec=.data value=9 size=7 binding=global
+symbol 6 wfr_std_string_concat sec=- value=0 size=0 binding=global
+symbol 7 ___wfr_m0_speak sec=.text value=0 size=317 binding=global
+symbol 8 ___wfr_m0_greet_with sec=.text value=317 size=658 binding=global
+symbol 9 ___wfr_m0_greetExample sec=.text value=975 size=1430 binding=global
+symbol 10 ___wfr_m0_greet__m0_Person sec=.text value=2405 size=570 binding=global
+symbol 11 wfr_std_alloc sec=- value=0 size=0 binding=global
+relocations 12
+reloc 0 sec=1 off=73 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 1 sec=1 off=288 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 2 sec=1 off=490 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 3 sec=1 off=946 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 4 sec=1 off=1048 sym=___wfr_m0_speak kind=pc32 addend=-4
+reloc 5 sec=1 off=1108 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 6 sec=1 off=1340 sym=___wfr_m0_greet_with kind=pc32 addend=-4
+reloc 7 sec=1 off=1882 sym=___wfr_m0_greet__m0_Person kind=pc32 addend=-4
+reloc 8 sec=1 off=2376 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 9 sec=1 off=2478 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 10 sec=1 off=2672 sym=___wfr_m0_speak kind=pc32 addend=-4
+reloc 11 sec=1 off=2946 sym=wfr_std_string_concat kind=pc32 addend=-4
+case elf_pair archive
+wfr-ferro-object 1
+format elf64
+sections 2
+section 0 .text off=0 size=12366 flags=0 type=0 align=1 content=12366
+section 1 .data off=0 size=138 flags=0 type=0 align=1 content=138
+symbols 28
+symbol 0 __wfr_m0_$str_0 sec=.data value=0 size=14 binding=global
+symbol 1 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 2 _main sec=.text value=0 size=213 binding=global
+symbol 3 __wfr_m0_global_letters sec=.data value=14 size=2 binding=global
+symbol 4 __wfr_m0_$str_0 sec=.data value=16 size=6 binding=global
+symbol 5 __wfr_m0_$str_1 sec=.data value=22 size=4 binding=global
+symbol 6 __wfr_m0_$str_2 sec=.data value=26 size=4 binding=global
+symbol 7 __wfr_m0_$str_3 sec=.data value=30 size=8 binding=global
+symbol 8 __wfr_m0_$str_4 sec=.data value=38 size=7 binding=global
+symbol 9 __wfr_m0_$str_5 sec=.data value=45 size=14 binding=global
+symbol 10 __wfr_m0_$str_6 sec=.data value=59 size=4 binding=global
+symbol 11 __wfr_m0_$str_7 sec=.data value=63 size=4 binding=global
+symbol 12 __wfr_m0_$str_8 sec=.data value=67 size=7 binding=global
+symbol 13 __wfr_m0_$str_9 sec=.data value=74 size=4 binding=global
+symbol 14 __wfr_m0_$str_10 sec=.data value=78 size=3 binding=global
+symbol 15 __wfr_m0_$str_11 sec=.data value=81 size=4 binding=global
+symbol 16 __wfr_m0_$str_12 sec=.data value=85 size=21 binding=global
+symbol 17 __wfr_m0_$str_13 sec=.data value=106 size=21 binding=global
+symbol 18 __wfr_m0_$str_14 sec=.data value=127 size=11 binding=global
+symbol 19 wfr_std_string_compare sec=- value=0 size=0 binding=global
+symbol 20 wfr_std_string_concat sec=- value=0 size=0 binding=global
+symbol 21 wfr_std_string_len sec=- value=0 size=0 binding=global
+symbol 22 wfr_std_string_eq sec=- value=0 size=0 binding=global
+symbol 23 wfr_std_itoa sec=- value=0 size=0 binding=global
+symbol 24 wfr_std_utoa sec=- value=0 size=0 binding=global
+symbol 25 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 26 ___wfr_m0_byte_sum sec=.text value=213 size=733 binding=global
+symbol 27 _main sec=.text value=946 size=11420 binding=global
+relocations 52
+reloc 0 sec=1 off=28 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 1 sec=1 off=174 sym=wfr_std_print kind=pc32 addend=-4
+reloc 2 sec=1 off=988 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 3 sec=1 off=2686 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 4 sec=1 off=2841 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 5 sec=1 off=2994 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 6 sec=1 off=3170 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 7 sec=1 off=3325 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 8 sec=1 off=3478 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 9 sec=1 off=3631 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 10 sec=1 off=3786 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 11 sec=1 off=3939 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 12 sec=1 off=4082 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 13 sec=1 off=4237 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 14 sec=1 off=4390 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 15 sec=1 off=4566 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 16 sec=1 off=4721 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 17 sec=1 off=4874 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 18 sec=1 off=5069 sym=__wfr_m0_$str_3 kind=pc32 addend=-4
+reloc 19 sec=1 off=5224 sym=__wfr_m0_$str_4 kind=pc32 addend=-4
+reloc 20 sec=1 off=5377 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 21 sec=1 off=5787 sym=__wfr_m0_$str_5 kind=pc32 addend=-4
+reloc 22 sec=1 off=5940 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 23 sec=1 off=6074 sym=wfr_std_string_len kind=pc32 addend=-4
+reloc 24 sec=1 off=6209 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 25 sec=1 off=6364 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 26 sec=1 off=6517 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 27 sec=1 off=6660 sym=__wfr_m0_$str_5 kind=pc32 addend=-4
+reloc 28 sec=1 off=6813 sym=wfr_std_string_eq kind=pc32 addend=-4
+reloc 29 sec=1 off=6993 sym=__wfr_m0_$str_6 kind=pc32 addend=-4
+reloc 30 sec=1 off=7148 sym=__wfr_m0_$str_7 kind=pc32 addend=-4
+reloc 31 sec=1 off=7301 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 32 sec=1 off=7549 sym=__wfr_m0_$str_8 kind=pc32 addend=-4
+reloc 33 sec=1 off=7702 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 34 sec=1 off=7830 sym=__wfr_m0_$str_9 kind=pc32 addend=-4
+reloc 35 sec=1 off=8079 sym=___wfr_m0_byte_sum kind=pc32 addend=-4
+reloc 36 sec=1 off=8204 sym=__wfr_m0_global_letters kind=pc32 addend=-4
+reloc 37 sec=1 off=8793 sym=__wfr_m0_$str_10 kind=pc32 addend=-4
+reloc 38 sec=1 off=8946 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 39 sec=1 off=10550 sym=__wfr_m0_$str_11 kind=pc32 addend=-4
+reloc 40 sec=1 off=10703 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 41 sec=1 off=10944 sym=wfr_std_itoa kind=pc32 addend=-4
+reloc 42 sec=1 off=11314 sym=wfr_std_utoa kind=pc32 addend=-4
+reloc 43 sec=1 off=11562 sym=__wfr_m0_$str_12 kind=pc32 addend=-4
+reloc 44 sec=1 off=11715 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 45 sec=1 off=11843 sym=__wfr_m0_$str_13 kind=pc32 addend=-4
+reloc 46 sec=1 off=11996 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 47 sec=1 off=12115 sym=wfr_std_print kind=pc32 addend=-4
+reloc 48 sec=1 off=12134 sym=wfr_std_print kind=pc32 addend=-4
+reloc 49 sec=1 off=12153 sym=wfr_std_print kind=pc32 addend=-4
+reloc 50 sec=1 off=12181 sym=__wfr_m0_$str_14 kind=pc32 addend=-4
+reloc 51 sec=1 off=12327 sym=wfr_std_print kind=pc32 addend=-4
+case elf_with_garbage archive
+wfr-ferro-object 1
+format elf64
+sections 2
+section 0 .text off=0 size=3756 flags=0 type=0 align=1 content=3756
+section 1 .data off=0 size=67 flags=0 type=0 align=1 content=67
+symbols 15
+symbol 0 __wfr_m0_threshold sec=.data value=0 size=8 binding=global
+symbol 1 __wfr_m0_table sec=.data value=8 size=24 binding=global
+symbol 2 __wfr_m0_$str_0 sec=.data value=32 size=11 binding=global
+symbol 3 __wfr_m0_message sec=.data value=43 size=16 binding=global
+symbol 4 __wfr_m0_counter sec=.data value=59 size=8 binding=global
+symbol 5 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 6 ___wfr_m0_bump sec=.text value=0 size=136 binding=global
+symbol 7 ___wfr_m0_lookup sec=.text value=136 size=199 binding=global
+symbol 8 _main sec=.text value=335 size=1430 binding=global
+symbol 9 ___wfr_m0_make_adder sec=.text value=1765 size=210 binding=global
+symbol 10 ___wfr_m0_apply sec=.text value=1975 size=167 binding=global
+symbol 11 _main sec=.text value=2142 size=1332 binding=global
+symbol 12 ___wfr_m0_closure_0 sec=.text value=3474 size=160 binding=global
+symbol 13 ___wfr_m0_closure_1 sec=.text value=3634 size=122 binding=global
+symbol 14 wfr_std_alloc sec=- value=0 size=0 binding=global
+relocations 24
+reloc 0 sec=1 off=28 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 1 sec=1 off=97 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 2 sec=1 off=164 sym=__wfr_m0_table kind=pc32 addend=-4
+reloc 3 sec=1 off=395 sym=___wfr_m0_lookup kind=pc32 addend=-4
+reloc 4 sec=1 off=552 sym=___wfr_m0_lookup kind=pc32 addend=-4
+reloc 5 sec=1 off=709 sym=___wfr_m0_lookup kind=pc32 addend=-4
+reloc 6 sec=1 off=723 sym=__wfr_m0_threshold kind=pc32 addend=-4
+reloc 7 sec=1 off=918 sym=___wfr_m0_bump kind=pc32 addend=-4
+reloc 8 sec=1 off=978 sym=___wfr_m0_bump kind=pc32 addend=-4
+reloc 9 sec=1 off=992 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 10 sec=1 off=1134 sym=__wfr_m0_table kind=pc32 addend=-4
+reloc 11 sec=1 off=1459 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 12 sec=1 off=1579 sym=__wfr_m0_counter kind=pc32 addend=-4
+reloc 13 sec=1 off=1707 sym=__wfr_m0_message kind=pc32 addend=-4
+reloc 14 sec=1 off=1726 sym=wfr_std_print kind=pc32 addend=-4
+reloc 15 sec=2 off=43 sym=__wfr_m0_$str_0 kind=addr64 addend=0
+reloc 16 sec=1 off=1815 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 17 sec=1 off=1845 sym=___wfr_m0_closure_0 kind=pc32 addend=-4
+reloc 18 sec=1 off=1881 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 19 sec=1 off=2216 sym=___wfr_m0_make_adder kind=pc32 addend=-4
+reloc 20 sec=1 off=2715 sym=___wfr_m0_closure_1 kind=pc32 addend=-4
+reloc 21 sec=1 off=2751 sym=wfr_std_alloc kind=pc32 addend=-4
+reloc 22 sec=1 off=3203 sym=___wfr_m0_apply kind=pc32 addend=-4
+reloc 23 sec=1 off=3380 sym=___wfr_m0_apply kind=pc32 addend=-4
+case coff_pair archive
+wfr-ferro-object 1
+format pe_coff
+sections 2
+section 0 .text off=0 size=12718 flags=0 type=0 align=1 content=12718
+section 1 .data off=0 size=138 flags=0 type=0 align=1 content=138
+symbols 32
+symbol 0 .text sec=.text value=0 size=227 binding=global
+symbol 1 .data sec=.data value=0 size=14 binding=global
+symbol 2 __wfr_m0_$str_0 sec=.data value=0 size=14 binding=global
+symbol 3 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 4 _main sec=.text value=0 size=227 binding=global
+symbol 5 .text sec=.text value=227 size=12491 binding=global
+symbol 6 .data sec=.data value=14 size=124 binding=global
+symbol 7 __wfr_m0_global_letters sec=.data value=14 size=2 binding=global
+symbol 8 __wfr_m0_$str_0 sec=.data value=16 size=6 binding=global
+symbol 9 __wfr_m0_$str_1 sec=.data value=22 size=4 binding=global
+symbol 10 __wfr_m0_$str_2 sec=.data value=26 size=4 binding=global
+symbol 11 __wfr_m0_$str_3 sec=.data value=30 size=8 binding=global
+symbol 12 __wfr_m0_$str_4 sec=.data value=38 size=7 binding=global
+symbol 13 __wfr_m0_$str_5 sec=.data value=45 size=14 binding=global
+symbol 14 __wfr_m0_$str_6 sec=.data value=59 size=4 binding=global
+symbol 15 __wfr_m0_$str_7 sec=.data value=63 size=4 binding=global
+symbol 16 __wfr_m0_$str_8 sec=.data value=67 size=7 binding=global
+symbol 17 __wfr_m0_$str_9 sec=.data value=74 size=4 binding=global
+symbol 18 __wfr_m0_$str_10 sec=.data value=78 size=3 binding=global
+symbol 19 __wfr_m0_$str_11 sec=.data value=81 size=4 binding=global
+symbol 20 __wfr_m0_$str_12 sec=.data value=85 size=21 binding=global
+symbol 21 __wfr_m0_$str_13 sec=.data value=106 size=21 binding=global
+symbol 22 __wfr_m0_$str_14 sec=.data value=127 size=11 binding=global
+symbol 23 wfr_std_string_compare sec=- value=0 size=0 binding=global
+symbol 24 wfr_std_string_concat sec=- value=0 size=0 binding=global
+symbol 25 wfr_std_string_len sec=- value=0 size=0 binding=global
+symbol 26 wfr_std_string_eq sec=- value=0 size=0 binding=global
+symbol 27 wfr_std_itoa sec=- value=0 size=0 binding=global
+symbol 28 wfr_std_utoa sec=- value=0 size=0 binding=global
+symbol 29 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 30 ___wfr_m0_byte_sum sec=.text value=227 size=733 binding=global
+symbol 31 _main sec=.text value=960 size=11758 binding=global
+relocations 52
+reloc 0 sec=1 off=28 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 1 sec=1 off=181 sym=wfr_std_print kind=pc32 addend=-4
+reloc 2 sec=1 off=1018 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 3 sec=1 off=2716 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 4 sec=1 off=2871 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 5 sec=1 off=3031 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 6 sec=1 off=3214 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 7 sec=1 off=3369 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 8 sec=1 off=3529 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 9 sec=1 off=3689 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 10 sec=1 off=3844 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 11 sec=1 off=4004 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 12 sec=1 off=4154 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 13 sec=1 off=4309 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 14 sec=1 off=4469 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 15 sec=1 off=4652 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 16 sec=1 off=4807 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 17 sec=1 off=4967 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 18 sec=1 off=5169 sym=__wfr_m0_$str_3 kind=pc32 addend=-4
+reloc 19 sec=1 off=5324 sym=__wfr_m0_$str_4 kind=pc32 addend=-4
+reloc 20 sec=1 off=5484 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 21 sec=1 off=5901 sym=__wfr_m0_$str_5 kind=pc32 addend=-4
+reloc 22 sec=1 off=6061 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 23 sec=1 off=6209 sym=wfr_std_string_len kind=pc32 addend=-4
+reloc 24 sec=1 off=6351 sym=__wfr_m0_$str_1 kind=pc32 addend=-4
+reloc 25 sec=1 off=6506 sym=__wfr_m0_$str_2 kind=pc32 addend=-4
+reloc 26 sec=1 off=6666 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 27 sec=1 off=6816 sym=__wfr_m0_$str_5 kind=pc32 addend=-4
+reloc 28 sec=1 off=6976 sym=wfr_std_string_eq kind=pc32 addend=-4
+reloc 29 sec=1 off=7163 sym=__wfr_m0_$str_6 kind=pc32 addend=-4
+reloc 30 sec=1 off=7318 sym=__wfr_m0_$str_7 kind=pc32 addend=-4
+reloc 31 sec=1 off=7478 sym=wfr_std_string_concat kind=pc32 addend=-4
+reloc 32 sec=1 off=7733 sym=__wfr_m0_$str_8 kind=pc32 addend=-4
+reloc 33 sec=1 off=7893 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 34 sec=1 off=8028 sym=__wfr_m0_$str_9 kind=pc32 addend=-4
+reloc 35 sec=1 off=8284 sym=___wfr_m0_byte_sum kind=pc32 addend=-4
+reloc 36 sec=1 off=8416 sym=__wfr_m0_global_letters kind=pc32 addend=-4
+reloc 37 sec=1 off=9005 sym=__wfr_m0_$str_10 kind=pc32 addend=-4
+reloc 38 sec=1 off=9165 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 39 sec=1 off=10776 sym=__wfr_m0_$str_11 kind=pc32 addend=-4
+reloc 40 sec=1 off=10936 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 41 sec=1 off=11191 sym=wfr_std_itoa kind=pc32 addend=-4
+reloc 42 sec=1 off=11575 sym=wfr_std_utoa kind=pc32 addend=-4
+reloc 43 sec=1 off=11830 sym=__wfr_m0_$str_12 kind=pc32 addend=-4
+reloc 44 sec=1 off=11990 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 45 sec=1 off=12125 sym=__wfr_m0_$str_13 kind=pc32 addend=-4
+reloc 46 sec=1 off=12285 sym=wfr_std_string_compare kind=pc32 addend=-4
+reloc 47 sec=1 off=12418 sym=wfr_std_print kind=pc32 addend=-4
+reloc 48 sec=1 off=12451 sym=wfr_std_print kind=pc32 addend=-4
+reloc 49 sec=1 off=12484 sym=wfr_std_print kind=pc32 addend=-4
+reloc 50 sec=1 off=12519 sym=__wfr_m0_$str_14 kind=pc32 addend=-4
+reloc 51 sec=1 off=12672 sym=wfr_std_print kind=pc32 addend=-4
+case mixed_formats archive
+wfr-ferro-object 1
+format elf64
+sections 2
+section 0 .text off=0 size=440 flags=0 type=0 align=1 content=440
+section 1 .data off=0 size=28 flags=0 type=0 align=1 content=28
+symbols 8
+symbol 0 __wfr_m0_$str_0 sec=.data value=0 size=14 binding=global
+symbol 1 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 2 _main sec=.text value=0 size=213 binding=global
+symbol 3 .text sec=.text value=213 size=227 binding=global
+symbol 4 .data sec=.data value=14 size=14 binding=global
+symbol 5 __wfr_m0_$str_0 sec=.data value=14 size=14 binding=global
+symbol 6 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 7 _main sec=.text value=213 size=227 binding=global
+relocations 4
+reloc 0 sec=1 off=28 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 1 sec=1 off=174 sym=wfr_std_print kind=pc32 addend=-4
+reloc 2 sec=1 off=241 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
+reloc 3 sec=1 off=394 sym=wfr_std_print kind=pc32 addend=-4
+case missing object
+wfr-ferro-object 1
+status ObjectMissing
+case empty_wfir object
+wfr-ferro-object 1
+status ObjectReadFailed
+case text_wfir object
+wfr-ferro-object 1
+status ObjectReadFailed
