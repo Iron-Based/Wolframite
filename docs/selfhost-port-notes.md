@@ -1303,3 +1303,29 @@ offset, symbol, kind, addend) in file order. The seed producer is
 byte-equal before writing); the manifest check is
 `zig build ore -- test libs/backend/src/wfr/be_ferro_parity.wfr`, which also
 verifies ambient-region release.
+
+### 5.21 Ferro link inputs (linker)
+
+`libs/backend/src/wfr/be_ferro_link_parity.manifest` maps 20 cases to one
+combined seed-generated `wfr-ferro-link 1` record in
+`tests/parity/ferro/link_expected.txt`. Twelve positive cases link corpus
+program objects (hello, a two-object program with colliding globals, closures,
+strings, regions, the aggregate ABI — ELF64 and PE/COFF) against a runtime
+object compiled from the checked-in `tests/parity/wfir/ferro_link_runtime_*.wfir`
+stand-in, which defines every `wfr_std_*` name the corpus references, so
+resolution succeeds and the merged image is deterministic. Two `linkarch`
+cases wrap the compiled runtime and a second corpus object in synthesized
+single-member GNU `ar` containers and merge them canonically; two `linkobj`
+cases pin the UndefinedSymbol taxonomy (a runtime without `wfr_std_print`);
+`missing` and `garbage` cases pin ObjectMissing and ObjectReadFailed. Each
+record dumps the merged program and runtime objects in the reader record
+format, then the link status; on success the merged image (text/data/bss/TLS
+sizes, abs32/addr64 site counts, import thunks, descriptor address and size,
+and the name-sorted symbol map) and on UndefinedSymbol the unresolved names in
+discovery order. The seed producer is
+`zig build parity -- ferro-link <manifest> <output-file>` (two runs,
+byte-equal before writing); the manifest check is
+`zig build ore -- test libs/backend/src/wfr/be_ferro_link_parity.wfr`, which
+also verifies ambient-region release. The resolver's undefined-symbol message
+itself moves to the link driver (S7.4), which owns user-facing diagnostics;
+the ported resolver returns the name list instead of printing.

@@ -1,0 +1,33 @@
+wfr_abi 1
+target linux_x86_64
+
+type %t0 = void
+type %t1 = i64
+
+global @wfr_std_print = const data [195, 195, 195, 195]
+global @wfr_std_alloc = const data [195, 195, 195, 195]
+global @wfr_std_allocation_count = const data [195, 195, 195, 195]
+global @wfr_std_assert = const data [195, 195, 195, 195]
+global @wfr_std_file_exists = const data [195, 195, 195, 195]
+global @wfr_std_file_read = const data [195, 195, 195, 195]
+global @wfr_std_file_write = const data [195, 195, 195, 195]
+global @wfr_std_itoa = const data [195, 195, 195, 195]
+global @wfr_std_memcpy = const data [195, 195, 195, 195]
+global @wfr_std_panic = const data [195, 195, 195, 195]
+global @wfr_std_region_alloc_outer = const data [195, 195, 195, 195]
+global @wfr_std_region_new = const data [195, 195, 195, 195]
+global @wfr_std_region_reset = const data [195, 195, 195, 195]
+global @wfr_std_string_compare = const data [195, 195, 195, 195]
+global @wfr_std_string_concat = const data [195, 195, 195, 195]
+global @wfr_std_string_eq = const data [195, 195, 195, 195]
+global @wfr_std_string_len = const data [195, 195, 195, 195]
+global @wfr_std_utoa = const data [195, 195, 195, 195]
+global @wfr_std_write = const data [195, 195, 195, 195]
+
+fn @provider() {
+  .return-type %t0
+  .param-count 0
+  bb0:
+    ret_void
+}
+
