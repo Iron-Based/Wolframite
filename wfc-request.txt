@@ -1,0 +1,4 @@
+command build
+source examples/hello.wfr
+output wfr-bin/hello_linked.exe
+target x86_64-microsoft-windows

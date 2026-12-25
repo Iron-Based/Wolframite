@@ -406,14 +406,6 @@ fn find_backend_object(target: u8, out: &mut String) {
     { find_archive("wfr_backend.o", "", out) }
 }
 
-fn find_host_archive(target: u8, out: &mut String) {
-    if target == emit_ir.windows_target() {
-        { find_archive("wfr_abi_host.lib", "", out) }
-        return
-    }
-    { find_archive("libwfr_abi_host.a", "wfr_abi_host.a", out) }
-}
-
 fn eq_byte(a: u8, b: u8) -> bool {
     return a == b
 }
@@ -440,10 +432,6 @@ fn ir_uses_prefix(ir: &emit_ir.IrModule, prefix: String) -> bool {
 // undefined symbols.
 fn ir_uses_backend(ir: &emit_ir.IrModule) -> bool {
     return ir_uses_prefix(ir, host.backend_symbol_prefix())
-}
-
-fn ir_uses_host_shim(ir: &emit_ir.IrModule) -> bool {
-    return ir_uses_prefix(ir, "wfr_abi_host_")
 }
 
 // ---------------------------------------------------------------------------
@@ -494,7 +482,7 @@ fn emit_object_bytes(wfir: String, diagnostic_address: usize, out: &mut String) 
     return stage_ok()
 }
 
-fn link_executable(object_path: String, backend_object: String, runtime: String, needs_host: bool, host_archive: String, target: u8, executable_path: String, diagnostic_address: usize) -> bool {
+fn link_executable(object_path: String, backend_object: String, runtime: String, target: u8, executable_path: String, diagnostic_address: usize) -> bool {
     let objects_address = mem.alloc(32)
     let archives_address = mem.alloc(32)
     let count_slot = mem.alloc(8)
@@ -509,12 +497,7 @@ fn link_executable(object_path: String, backend_object: String, runtime: String,
     }
     host.store_u64(archives_address, unsafe { (&runtime[0]) as usize } as u64)
     host.store_u64(archives_address + 8 as usize, runtime.len as u64)
-    mut archive_count: usize = 1
-    if needs_host {
-        host.store_u64(archives_address + 16 as usize, unsafe { (&host_archive[0]) as usize } as u64)
-        host.store_u64(archives_address + 24 as usize, host_archive.len as u64)
-        archive_count = 2
-    }
+    let archive_count: usize = 1
     let status = { host.link_executable(objects_address, object_count, archives_address, archive_count, executable_path, target as u32, diagnostic_address, count_slot) }
     if status != host.status_ok() {
         { host.report_diagnostics(diagnostic_address, host.load_u64(count_slot)) }
@@ -620,9 +603,6 @@ fn cmd_build(req: &request.Request) -> i32 {
             return fail_with("error: could not find the backend object 'wfr_backend'\n       build it with 'ore build libs/backend/src/wfr/host.wfr --obj -o zig-out/lib/wfr_backend.obj'")
         }
     }
-    // The backend's link entry still forwards to the seed Ferro until the
-    // linker port, so the host archive joins with the backend object.
-    let needs_host = needs_backend || { ir_uses_host_shim(&ir) }
     mut runtime = ""
     if req.runtime_len != 0 {
         runtime = request.runtime_of(req)
@@ -632,19 +612,8 @@ fn cmd_build(req: &request.Request) -> i32 {
     if runtime.len == 0 {
         return fail_with("error: could not find the Wolframite runtime archive 'wfr_std'\n       run 'zig build' from the repository root first")
     }
-    mut host_archive = ""
-    if needs_host {
-        if req.host_len != 0 {
-            host_archive = request.host_of(req)
-        } else {
-            { find_host_archive(target, &mut host_archive) }
-        }
-        if host_archive.len == 0 {
-            return fail_with("error: could not find the wfr_abi host archive 'wfr_abi_host'\n       run 'zig build' from the repository root first")
-        }
-    }
-    if !link_executable(object_path, backend_object, runtime, needs_host, host_archive, target, executable_path, diagnostic_address) {
-        return fail_with("error: link failed (ferro link error)")
+    if !link_executable(object_path, backend_object, runtime, target, executable_path, diagnostic_address) {
+        return fail_with("error: link failed")
     }
     print("wrote " + executable_path)
     return 0
@@ -775,7 +744,7 @@ fn print_usage() {
     { write_stderr("  ir <path>               .wfir text only (build)\n") }
     { write_stderr("  target <triple>         x86_64-microsoft-windows | x86_64-unknown-linux (required)\n") }
     { write_stderr("  runtime <path>          runtime archive override (build)\n") }
-    { write_stderr("  host <path>             wfr_abi host archive override (build)\n") }
+
     { write_stderr("  expect accept|reject    snapshot outcome (snapshot)\n") }
     { write_stderr("  run | no-run            snapshot execution (rejected: no subprocess facility)\n") }
 }
