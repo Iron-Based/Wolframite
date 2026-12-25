@@ -1,1 +1,3 @@
-expected.txt text eol=lf
+﻿expected.txt text eol=lf
+link_expected.txt text eol=lf
+exec_expected.txt text eol=lf
