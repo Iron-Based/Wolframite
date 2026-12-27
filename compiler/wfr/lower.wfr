@@ -392,6 +392,8 @@ struct Lowerer {
     module_path_sid: u32,
     module_id: u32,
     entry_source_id: u32,
+    runtime_exports: u8,
+    sys_exports: u8,
 
     void_ty: u32,
     bool_ty: u32,
@@ -554,13 +556,23 @@ fn signed_to_string(value: i64) -> String {
 }
 
 // The module-qualified symbol for a source-level name; the entry module's
-// `main` keeps its bare name (R15).
+// `main` keeps its bare name (R15). The runtime program's own build uses the
+// `__wfr_rt_` prefix and the sys members the `__wfr_sy_` prefix, so their
+// module-scoped internals (the literal pools in particular) never collide
+// with a user program's `__wfr_m0_` names — or with each other's.
 fn module_symbol(lo: &mut Lowerer, name: []u8) -> []u8 {
     if lo.module_id == no_index {
         return dup_string(name)
     }
-    let qualified = "__wfr_m" + signed_to_string(lo.module_id as i64) + "_" + name
+    let prefix = module_prefix(lo)
+    let qualified = prefix + signed_to_string(lo.module_id as i64) + "_" + name
     return dup_string(qualified)
+}
+
+fn module_prefix(lo: &mut Lowerer) -> String {
+    if lo.sys_exports != 0 { return "__wfr_sy_m" }
+    if lo.runtime_exports != 0 { return "__wfr_rt_m" }
+    return "__wfr_m"
 }
 
 // Create an internal function and record its visible signature. Small
@@ -602,6 +614,8 @@ fn new(
         .module_path_sid = module.path,
         .module_id = module_id,
         .entry_source_id = entry_source_id,
+        .runtime_exports = 0,
+        .sys_exports = 0,
         .void_ty = 0,
         .bool_ty = 0,
         .i8_ty = 0,
@@ -947,7 +961,7 @@ fn b_literal_global(lo: &mut Lowerer, bytes: []u8) -> u32 {
         .tombstones = lo.literal_ids_tombstones,
     }
     mut out = emit_ir.GlobalId{ .value = 0 }
-    { let _ = emit_ir.literal_global(m, &mut ids, lo.module_id, bytes, &mut out) }
+    { let _ = emit_ir.literal_global(m, &mut ids, lo.module_id, lo.runtime_exports, lo.sys_exports, bytes, &mut out) }
     lo.literal_ids_states = ids.states
     lo.literal_ids_keys = ids.keys
     lo.literal_ids_values = ids.values
@@ -1954,6 +1968,35 @@ fn is_entry_main(lo: &mut Lowerer, decl: u32) -> bool {
     if !string_eq(name, "main") { return false }
     if lo.module_id == no_index { return true }
     return lo.entry_source_id != no_source && ast.ref0_of(&node).source_id == lo.entry_source_id
+}
+
+// The `wfr_std_` prefix of the runtime contract; the runtime program's own
+// build (runtime-exports request flag) defines these as C-ABI exports.
+fn runtime_prefix_match(name: []u8) -> bool {
+    let prefix = "wfr_std_"
+    let plen = prefix.len as usize
+    if (name.len as usize) < plen { return false }
+    mut i: usize = 0
+    while i < plen {
+        if name[i] != prefix[i] { return false }
+        i += 1 as usize
+    }
+    return true
+}
+
+// A runtime-contract export: lowered like `main` (no hidden env parameter,
+// bare symbol name) when the driver set runtime_exports.
+fn is_runtime_export(lo: &mut Lowerer, decl: u32) -> bool {
+    if lo.runtime_exports == 0 { return false }
+    let node = node_at(lo, decl)
+    if node.kind != (ast.fn_decl_kind() as u8) { return false }
+    return runtime_prefix_match(name_of(lo, ast.ref0_of(&node)))
+}
+
+// Hidden-env exemption and bare-name preservation for `main` and, in the
+// runtime's own build, the `wfr_std_*` contract functions.
+fn is_bare_abi(lo: &mut Lowerer, decl: u32) -> bool {
+    return is_entry_main(lo, decl) || is_runtime_export(lo, decl)
 }
 
 // ---------------------------------------------------------------------------

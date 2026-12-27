@@ -82,6 +82,8 @@ struct ModuleGraph {
     entry_module: u32,
     entry_path: u32,
     next_source_id: u32,
+    runtime_exports: u8,
+    sys_exports: u8,
 }
 
 fn new() -> ModuleGraph {
@@ -122,6 +124,8 @@ fn new() -> ModuleGraph {
         .entry_module = no_module,
         .entry_path = no_entry_path,
         .next_source_id = 0,
+        .runtime_exports = 0,
+        .sys_exports = 0,
     }
 }
 
@@ -497,6 +501,8 @@ fn sync_resolver_inputs(graph: &ModuleGraph, resolver: &mut resolve.Resolver) {
     { resolve.set_nodes(resolver, nodes_of(graph)) }
     { resolve.set_strings(resolver, strings_of(graph)) }
     { resolve.set_interner_ids(resolver, interner_ids_of(graph)) }
+    resolver.runtime_exports = graph.runtime_exports
+    resolver.sys_exports = graph.sys_exports
 }
 
 fn merge_resolver_diagnostics(graph: &mut ModuleGraph, resolver: &mut resolve.Resolver) -> bool {

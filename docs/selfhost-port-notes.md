@@ -125,10 +125,52 @@ own `lib/`; the wfc program root keeps only the frontend.
 
 | Zig module | wfc module | Notes |
 |---|---|---|
-| `std.zig` | `libs/std/wfr/std.wfr` | runtime entry |
-| `abi.zig` | `libs/std/wfr/abi.wfr` | `wfr_std_*` extern contract — same symbol names, so `docs/runtime.md` is unchanged |
-| `fmt.zig` | `libs/std/wfr/fmt.wfr` | itoa/utoa and text helpers |
-| `os.zig` | `libs/std/wfr/os.wfr` | alloc/free, memcpy/memset, regions, descriptor I/O, exit, assert/panic |
+| `std.zig` | `libs/std/wfr/std.wfr` | runtime entry; defines every `wfr_std_*` contract function |
+| `abi.zig` | `libs/std/wfr/abi.wfr` | descriptor layout helpers; `build_string` is the runtime-owned allocation (descriptor + copied bytes) |
+| `fmt.zig` | `libs/std/wfr/fmt.wfr` | itoa/utoa/hex and the shortest round-trip f64 renderer (Ryu over the compact power-of-five tables) |
+| `os.zig` | `libs/std/wfr/os.wfr` | alloc/free, regions, memcpy/memset, descriptor and filesystem I/O, assert/panic — portable over the `wfr_std_sys_*` seam |
+| — | `libs/std/wfr/sys_windows.wfr` | the Windows sys member: the `wfr_std_sys_*` surface over kernel32 (allowlisted imports) |
+| — | `libs/std/wfr/sys_linux.wfr` | the Linux sys member: the same surface over the raw syscall stubs |
+| — | `libs/std/wfr/pack.wfr` | the archive writer (GNU `ar` container) plus the Linux raw-syscall stub member |
+| — | `libs/std/wfr/behavior*.wfr` | the per-symbol behavior suite, linked against both runtimes and compared |
+| `build.zig` (the Zig static lib) | `scripts/build-wfc.ps1` packaging step | the archive is produced by the packer from the wfc-built members |
+
+Runtime build rules (the runtime-exports mode):
+
+- The runtime program is compiled with the `runtime-exports` request flag
+  (ore's `--runtime-exports`). The resolver exempts the program's
+  body-bearing `wfr_std_*` definitions from the runtime-symbol collision
+  check, and the lowerer emits them like `main`: no hidden environment
+  parameter and the bare symbol name, so each definition is the C-ABI
+  function the compiler's `extern_call` sites expect (docs/wfr_abi.md §13
+  keeps their exact spelling as the object symbol).
+- Contract functions never call each other through the internal ABI — a
+  bare-ABI callee would read the null environment as its first parameter —
+  so shared logic lives in internal helpers (`compare_impl`,
+  `write_stdout`, `owned_decimal`).
+- The runtime program's module-scoped names use the `__wfr_rt_` prefix
+  (functions and the literal pool alike). Two independently compiled
+  programs reuse the `__wfr_m0_` names, and the runtime joins every link —
+  without the distinct prefix its literals would resolve to the linked
+  program's.
+- Narrow (`i32`/`u8`) parameters do not survive the current backend's
+  internal-call marshaling on this path: the exit status travels as
+  `usize` through `exit_impl`, computed helpers return `u64` and cast at
+  the assignment, and call-result aggregates are hoisted to locals before
+  further use (the port conventions' call-result rule).
+- The runtime and sys members pass distinct literal-pool prefixes
+  (`runtime-exports` → `__wfr_rt_m`, `sys-exports` → `__wfr_sy_m`), so the
+  three independently compiled programs that share one link never unify
+  each other's string literals. The sys members pass both flags
+  (ore's `--sys-exports` implies the runtime export rules and swaps only
+  the pool prefix).
+- The x86 frame-size formula changed on both implementations: frames are a
+  multiple of 16, with the +8 reserved for `_main` (the entry stub calls it
+  at RSP ≡ 0 mod 16; every other function enters at ≡ 8 after the caller's
+  push). The old formula (always +8) left every non-entry function's calls
+  8 off, which surfaced as faults in the runtime's own kernel32 calls and
+  alternated with call depth. The checked-in H6 object snapshots were
+  regenerated for both targets; `.wfir` (H5) snapshots are unchanged.
 
 ### 2.4 ore (`src/ore/`)
 
@@ -943,6 +985,22 @@ The following current behaviors are recorded, not hidden by the green harness:
   wraps like the native x86-64 code it mirrors, matching the seed's
   release-mode behavior. No corpus input overflows, and the parity records
   never rely on the trap.
+- The ported linker's executable write hands the freshly built image to
+  `fs.write_file_bytes` as a raw (address, length) pair, and the ELF/PE
+  builders return through caller-owned out-params: a call-result aggregate
+  binding must not be marshaled back out by value (the port conventions'
+  call-result rule bit the exact `match bytes { Ok(buf) => write(path, buf) }`
+  shape, which produced a stale-slot length and a failed write).
+- The seed's `wfr_std_print_hex` writes undefined stack bytes for the digits
+  (the Zig 0.17 undefined pattern; no corpus input or prelude name reaches
+  the entry). The port's implementation writes the correct `0x`-prefixed
+  digits, so the two runtimes differ on this one convenience symbol; the
+  behavior suite excludes it and the divergence is recorded here.
+- The runtime swap replaces the Zig-built `wfr_std` archive with the
+  Wolframite-built one (`scripts/build-wfc.ps1` packages it after `zig
+  build`), so linked corpus binaries differ from the seed-linked ones in
+  their runtime sections while every H7 run output stays identical; the
+  gate is behavioral parity of run outputs (§4 rule 2).
 
 ## 5. Corpus manifest
 

@@ -535,6 +535,12 @@ defines `_main`, while `global @message` defines `message`. The reader and objec
 writer do not perform source-level mangling; a frontend must serialize the final
 internal names described in §14.
 
+One exception: a defined function whose serialized name starts with `wfr_std_`
+keeps that exact spelling as its object symbol, with no leading underscore.
+These are the runtime contract's entry points (`docs/runtime.md`), which
+programs reference through C-ABI `extern_call` with the exact serialized name,
+so their definitions must be equally exact. No other function name is exempt.
+
 Ferro's executable entry symbol is `_main`. Linux receives a synthesized `_start`
 stub and Windows a synthesized `main` stub; either stub calls `_main` and uses its
 integer result as the process status. A module intended for direct executable

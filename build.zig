@@ -282,6 +282,8 @@ pub fn build(b: *std.Build) void {
         .use_llvm = false,
     });
     const run_ore_tests = b.addRunArtifact(ore_tests);
+    const test_ore = b.step("test-ore", "Run ore module tests");
+    test_ore.dependOn(&run_ore_tests.step);
 
     // Printed once, before any suite starts: every test run step below
     // depends on it.

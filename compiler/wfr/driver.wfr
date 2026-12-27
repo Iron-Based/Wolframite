@@ -326,7 +326,9 @@ fn compile_entry(dir: String, base: String, target: u8, graph: &mut module_graph
     while index < module_count {
         let block = mem.alloc(lowerer_size)
         if block == 0 { return stage_lower() }
-        let lo = lower.new(graph_addr, ctx_addr, mod_addr, registry_addr, list.read_at[u32](module_nodes.data, index), index as u32, entry_source)
+        mut lo = lower.new(graph_addr, ctx_addr, mod_addr, registry_addr, list.read_at[u32](module_nodes.data, index), index as u32, entry_source)
+        lo.runtime_exports = graph.runtime_exports
+        lo.sys_exports = graph.sys_exports
         let src = unsafe { (&lo) as usize }
         if !mem.copy_bytes(block, src, lowerer_size) { return stage_lower() }
         { let _ = list.append(&mut lowerer_addrs, block) }
@@ -547,6 +549,8 @@ fn cmd_build(req: &request.Request) -> i32 {
     { split_dir(source_path, &mut dir, &mut base) }
 
     mut graph = module_graph.new()
+    graph.runtime_exports = req.runtime_exports
+    graph.sys_exports = req.sys_exports
     mut ir = emit_ir.new(target)
     let stage = { compile_entry(dir, base, target, &mut graph, &mut ir) }
     { report_diagnostics(&graph) }

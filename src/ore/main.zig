@@ -179,6 +179,8 @@ fn cmdBuild(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     var separate_objects = false;
     var target = hostTarget();
     var target_given = false;
+    var runtime_exports = false;
+    var sys_exports = false;
     var compiler_given: ?[]const u8 = null;
     var file: ?[]const u8 = null;
 
@@ -225,6 +227,11 @@ fn cmdBuild(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
             emit_bin = false;
         } else if (std.mem.eql(u8, arg, "--separate-objects")) {
             separate_objects = true;
+        } else if (std.mem.eql(u8, arg, "--runtime-exports")) {
+            runtime_exports = true;
+        } else if (std.mem.eql(u8, arg, "--sys-exports")) {
+            sys_exports = true;
+            runtime_exports = true;
         } else if (arg.len > 0 and arg[0] == '-') {
             reportErr(io, "error: unknown option '{s}'\n", .{arg});
             return 2;
@@ -276,7 +283,7 @@ fn cmdBuild(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
             reportErr(io, "error: --dump-image, --emit-annotated, and --separate-objects are not supported with --compiler\n", .{});
             return 2;
         }
-        return buildThroughCompiler(gpa, io, wfc, source_path, out_path, mode, emit_bin, target, target_given);
+        return buildThroughCompiler(gpa, io, wfc, source_path, out_path, mode, emit_bin, target, target_given, runtime_exports, sys_exports);
     }
 
     if (wfir_mod.isWfirPath(source_path)) {
@@ -408,11 +415,34 @@ fn buildRequestText(
     output_key: []const u8,
     output_path: []const u8,
     target: ferro.Target,
+    runtime_exports: bool,
+    sys_exports: bool,
 ) ![]u8 {
     const triple = switch (target) {
         .windows_x86_64 => "x86_64-microsoft-windows",
         .linux_x86_64 => "x86_64-unknown-linux",
     };
+    if (runtime_exports) {
+        if (sys_exports) {
+            return std.fmt.allocPrint(gpa,
+                \\command build
+                \\source {s}
+                \\{s} {s}
+                \\target {s}
+                \\runtime-exports
+                \\sys-exports
+                \\
+            , .{ source_path, output_key, output_path, triple });
+        }
+        return std.fmt.allocPrint(gpa,
+            \\command build
+            \\source {s}
+            \\{s} {s}
+            \\target {s}
+            \\runtime-exports
+            \\
+        , .{ source_path, output_key, output_path, triple });
+    }
     return std.fmt.allocPrint(gpa,
         \\command build
         \\source {s}
@@ -435,6 +465,8 @@ fn buildThroughCompiler(
     emit_bin: bool,
     target: ferro.Target,
     target_given: bool,
+    runtime_exports: bool,
+    sys_exports: bool,
 ) !u8 {
     if (wfir_mod.isWfirPath(source_path)) {
         reportErr(io, "error: --compiler delegation requires Wolframite source input; '{s}' is serialized IR\n", .{source_path});
@@ -448,14 +480,14 @@ fn buildThroughCompiler(
         if (out_path == null) {
             std.Io.Dir.cwd().createDirPath(io, "wfr-bin") catch {};
         }
-        return runCompilerForArtifact(gpa, io, compiler_path, source_path, "output", exe_path, target, target_given);
+        return runCompilerForArtifact(gpa, io, compiler_path, source_path, "output", exe_path, target, target_given, runtime_exports, sys_exports);
     }
     if (mode == .ir) {
         const ir_path = out_path orelse try link_mod.replaceExt(gpa, source_path, "ir");
-        return runCompilerForArtifact(gpa, io, compiler_path, source_path, "ir", ir_path, target, target_given);
+        return runCompilerForArtifact(gpa, io, compiler_path, source_path, "ir", ir_path, target, target_given, runtime_exports, sys_exports);
     }
     const obj_path = out_path orelse try link_mod.replaceExt(gpa, source_path, link_mod.targetObjectExt(target));
-    return runCompilerForArtifact(gpa, io, compiler_path, source_path, "object", obj_path, target, target_given);
+    return runCompilerForArtifact(gpa, io, compiler_path, source_path, "object", obj_path, target, target_given, runtime_exports, sys_exports);
 }
 
 fn runCompilerForArtifact(
@@ -467,21 +499,57 @@ fn runCompilerForArtifact(
     artifact_path: []const u8,
     target: ferro.Target,
     target_given: bool,
+    runtime_exports: bool,
+    sys_exports: bool,
 ) !u8 {
     _ = target_given;
-    const request_text = try buildRequestText(gpa, source_path, output_key, artifact_path, target);
+    const request_text = try buildRequestText(gpa, source_path, output_key, artifact_path, target, runtime_exports, sys_exports);
     defer gpa.free(request_text);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = wfc_request_file, .data = request_text });
     defer std.Io.Dir.cwd().deleteFile(io, wfc_request_file) catch {};
 
-    var child = spawnOrShell(io, gpa, compiler_path, &.{compiler_path}) catch |err| {
+    // The delegated compiler's stdout/stderr must NOT inherit this process's
+    // streams: under `zig build test` they are the runner's --listen pipes,
+    // and wfc's progress lines would corrupt the protocol. Route both into
+    // files next to the request, then forward what the child reported (the
+    // pipes cannot be drained after `wait`: the IO cleanup closes them).
+    const out_path = wfc_request_file ++ ".out";
+    const err_path = wfc_request_file ++ ".err";
+    defer std.Io.Dir.cwd().deleteFile(io, out_path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, err_path) catch {};
+    const out_file = std.Io.Dir.cwd().createFile(io, out_path, .{}) catch {
+        reportErr(io, "error: could not create '{s}'\n", .{out_path});
+        return 1;
+    };
+    const err_file = std.Io.Dir.cwd().createFile(io, err_path, .{}) catch {
+        out_file.close(io);
+        reportErr(io, "error: could not create '{s}'\n", .{err_path});
+        return 1;
+    };
+    var child = std.process.spawn(io, .{
+        .argv = &.{compiler_path},
+        .stdin = .ignore,
+        .stdout = .{ .file = out_file },
+        .stderr = .{ .file = err_file },
+    }) catch |err| {
+        out_file.close(io);
+        err_file.close(io);
         reportErr(io, "error: could not start '{s}': {s}\n", .{ compiler_path, @errorName(err) });
         return 1;
     };
+    out_file.close(io);
+    err_file.close(io);
     const term = child.wait(io) catch |err| {
         reportErr(io, "error: could not wait for '{s}': {s}\n", .{ compiler_path, @errorName(err) });
         return 1;
     };
+    for ([_][]const u8{ out_path, err_path }) |path| {
+        const captured = std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .unlimited) catch continue;
+        defer gpa.free(captured);
+        // Route through stderr: ore's stdout is protocol/progress surface and
+        // in test binaries doubles as the runner's listen pipe.
+        if (captured.len > 0) reportErr(io, "{s}", .{captured});
+    }
     switch (term) {
         .exited => |code| return code,
         else => {
@@ -493,17 +561,23 @@ fn runCompilerForArtifact(
 
 test "buildRequestText maps the artifact key and target triple" {
     const gpa = std.testing.allocator;
-    const request = try buildRequestText(gpa, "examples/hello.wfr", "output", "wfr-bin/hello.exe", .windows_x86_64);
+    const request = try buildRequestText(gpa, "examples/hello.wfr", "output", "wfr-bin/hello.exe", .windows_x86_64, false, false);
     defer gpa.free(request);
     try std.testing.expectEqualStrings(
         "command build\nsource examples/hello.wfr\noutput wfr-bin/hello.exe\ntarget x86_64-microsoft-windows\n",
         request,
     );
-    const linux_request = try buildRequestText(gpa, "a dir/prog.wfr", "ir", "out dir/prog.ir", .linux_x86_64);
+    const linux_request = try buildRequestText(gpa, "a dir/prog.wfr", "ir", "out dir/prog.ir", .linux_x86_64, false, false);
     defer gpa.free(linux_request);
     try std.testing.expectEqualStrings(
         "command build\nsource a dir/prog.wfr\nir out dir/prog.ir\ntarget x86_64-unknown-linux\n",
         linux_request,
+    );
+    const runtime_request = try buildRequestText(gpa, "libs/std/wfr/std.wfr", "object", "wfr_std.obj", .windows_x86_64, true, false);
+    defer gpa.free(runtime_request);
+    try std.testing.expectEqualStrings(
+        "command build\nsource libs/std/wfr/std.wfr\nobject wfr_std.obj\ntarget x86_64-microsoft-windows\nruntime-exports\n",
+        runtime_request,
     );
 }
 
@@ -549,7 +623,7 @@ test "buildThroughCompiler delegates to wfc and byte-matches the seed" {
     try std.testing.expect(seed.ok);
 
     // The delegated build: wfc compiles the same source to an object.
-    const code = try buildThroughCompiler(gpa, io, wfc_path, source, wfc_obj, .obj, false, hostTarget(), false);
+    const code = try buildThroughCompiler(gpa, io, wfc_path, source, wfc_obj, .obj, false, hostTarget(), false, false, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const delegated = try std.Io.Dir.cwd().readFileAlloc(io, wfc_obj, gpa, .unlimited);
@@ -1420,6 +1494,8 @@ fn printBuildHelp(io: Io) void {
         \\                         without asm output
         \\      --separate-objects Emit one object per source module into
         \\                         wfr-bin/<input>.modules, then link them all
+        \\      --runtime-exports  Define `wfr_std_*` functions as C-ABI exports
+        \\                         (the runtime program's own build; wfc only)
         \\  -h, --help             Show this help
         \\
         \\Exit codes:

@@ -72,6 +72,8 @@ struct Resolver {
     bindings_data: usize,
     bindings_len: usize,
     bindings_capacity: usize,
+    runtime_exports: u8,
+    sys_exports: u8,
 }
 
 fn new() -> Resolver {
@@ -107,6 +109,8 @@ fn new() -> Resolver {
         .bindings_data = 0,
         .bindings_len = 0,
         .bindings_capacity = 0,
+        .runtime_exports = 0,
+        .sys_exports = 0,
     }
 }
 
@@ -556,7 +560,7 @@ fn collect_decl(resolver: &mut Resolver, decl_id: u32, module_scope: u32) -> boo
         mut sid: u32 = 0
         if !intern_ref(resolver, reference, &mut sid) { return false }
         if check_import_collision(resolver, decl_id, sid) { return true }
-        if (declaration.flags & 1) == 0 && text.starts_with(name, "wfr_std_", eq_byte) {
+        if resolver.runtime_exports == 0 && (declaration.flags & 1) == 0 && text.starts_with(name, "wfr_std_", eq_byte) {
             error_at(resolver, decl_id, "RuntimeSymbolCollision", "cannot redefine runtime symbol '" + name + "'")
             return true
         }

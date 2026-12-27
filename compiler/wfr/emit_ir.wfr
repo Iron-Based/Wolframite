@@ -1399,8 +1399,11 @@ fn eq_bytes(a: String, b: String) -> bool {
 // Interns literal bytes into a string global so equal literals share one
 // copy. `ids` maps payload content to the global; names follow the seed's
 // `__wfr_$str_N` (or `__wfr_m<module>_$str_N`) scheme, which cannot collide
-// with source identifiers. The pool key is copied so it stays stable.
-fn literal_global(mod: &mut IrModule, ids: &mut map.Map[String, u32], module_id: u32, bytes: []u8, out: &mut GlobalId) -> bool {
+// with source identifiers — except across independently compiled programs,
+// so the runtime program's own build passes `runtime_exports` (pool
+// `__wfr_rt_...`) and the sys members pass `sys_exports` (pool
+// `__wfr_sy_...`). The pool key is copied so it stays stable.
+fn literal_global(mod: &mut IrModule, ids: &mut map.Map[String, u32], module_id: u32, runtime_exports: u8, sys_exports: u8, bytes: []u8, out: &mut GlobalId) -> bool {
     out.value = 0
     let found = { map.get(&ids.*, bytes, hash_bytes, eq_bytes) }
     match found {
@@ -1412,7 +1415,11 @@ fn literal_global(mod: &mut IrModule, ids: &mut map.Map[String, u32], module_id:
     }
     let count = { map.len(&ids.*) }
     mut name = ""
-    if module_id != no_index {
+    if sys_exports != 0 {
+        name = "__wfr_sy_m" + itoa(module_id as i64) + "_$str_" + itoa(count as i64)
+    } else if runtime_exports != 0 {
+        name = "__wfr_rt_m" + itoa(module_id as i64) + "_$str_" + itoa(count as i64)
+    } else if module_id != no_index {
         name = "__wfr_m" + itoa(module_id as i64) + "_$str_" + itoa(count as i64)
     } else {
         name = "__wfr_$str_" + itoa(count as i64)

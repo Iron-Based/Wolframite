@@ -9,7 +9,10 @@
 // Keys: command (build|snapshot), source, output (linked executable),
 // object (relocatable object only), ir (.wfir text only), target (triple,
 // required), runtime/host (toolchain archive overrides), expect
-// (accept|reject, snapshot), run/no-run and stdin (snapshot).
+// (accept|reject, snapshot), run/no-run and stdin (snapshot), and the
+// runtime-exports / sys-exports flags (the runtime and sys members' own
+// builds; the sys prefix keeps their literal pools distinct from the
+// core's).
 
 import lib::mem
 
@@ -35,6 +38,8 @@ struct Request {
     stdin_data: usize,
     stdin_len: usize,
     run: u8,
+    runtime_exports: u8,
+    sys_exports: u8,
 }
 
 // Field selectors for set_field.
@@ -72,6 +77,8 @@ fn empty() -> Request {
         .stdin_data = 0,
         .stdin_len = 0,
         .run = 0,
+        .runtime_exports = 0,
+        .sys_exports = 0,
     }
 }
 
@@ -235,6 +242,10 @@ fn parse(text: String, out: &mut Request) -> bool {
             out.run = 1
         } else if string_eq(key, "no-run") {
             out.run = 0
+        } else if string_eq(key, "runtime-exports") {
+            out.runtime_exports = 1
+        } else if string_eq(key, "sys-exports") {
+            out.sys_exports = 1
         } else {
             return false
         }
@@ -265,6 +276,18 @@ test "request values may contain spaces and flags are bare" {
         assert(string_eq(output_of(&req), "out dir"))
         assert(req.run == 1)
         assert(string_eq(expect_of(&req), "reject"))
+    }
+}
+
+test "the runtime-exports flag parses as a bare key" {
+    region work {
+        let text = "command build\nsource libs/std/wfr/std.wfr\nobject o.obj\ntarget x86_64-microsoft-windows\nruntime-exports\n"
+        mut req = empty()
+        { assert(parse(text, &mut req)) }
+        assert(req.runtime_exports == 1)
+        mut plain = empty()
+        { assert(parse("command build\n", &mut plain)) }
+        assert(plain.runtime_exports == 0)
     }
 }
 

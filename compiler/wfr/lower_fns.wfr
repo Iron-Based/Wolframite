@@ -30,8 +30,9 @@ fn create_function(lo: &mut lower.Lowerer, decl: u32) -> u32 {
     let ret_ir = lower.ir_type_for(lo, ret_ty)
     // R14: every lowered function carries a leading hidden env parameter so
     // it can also be called through a fn value with no thunk; `main` is
-    // exempt (R15). A large aggregate's return slot follows the env slot.
-    let entry_main = lower.is_entry_main(lo, decl)
+    // exempt (R15), as are the runtime contract's own exports. A large
+    // aggregate's return slot follows the env slot.
+    let entry_main = lower.is_bare_abi(lo, decl)
     let env_hole: u32 = if entry_main { 0 as u32 } else { 1 as u32 }
     let params = ast.list1_of(&f)
     mut param_types = list.new[u32]()
@@ -386,10 +387,11 @@ fn lower_function_body(lo: &mut lower.Lowerer, entry: lower.FuncEntry) {
     let ret_ty = entry.ret_ty
     lo.current_ret_ty = ret_ty
     let sret = lower.needs_sret(lo, ret_ty)
-    // Visible parameters follow the hidden env parameter (`main` is exempt).
-    // A large aggregate's hidden return slot comes next, keeping direct and
-    // fn-value calls on the same layout.
-    let entry_main = lower.is_entry_main(lo, entry.node)
+    // Visible parameters follow the hidden env parameter (`main` and the
+    // runtime contract's own exports are exempt). A large aggregate's hidden
+    // return slot comes next, keeping direct and fn-value calls on the same
+    // layout.
+    let entry_main = lower.is_bare_abi(lo, entry.node)
     let env_hole: u32 = if entry_main { 0 as u32 } else { 1 as u32 }
     mut visible_start: u32 = env_hole
     if sret {
