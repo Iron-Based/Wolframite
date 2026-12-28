@@ -235,10 +235,15 @@ fn linkBinaryImpl(
     else
         compile_mod.compileFile(arena_alloc, io, source_path, .obj, target, test_mode) catch return error.CompileFailed;
     if (!result.ok) {
-        var buf: [4096]u8 = undefined;
-        var w: std.Io.File.Writer = .init(.stderr(), io, &buf);
-        result.diagnostics.render(&w.interface, source, source_path) catch {};
-        w.interface.flush() catch {};
+        // Tests deliberately compile invalid sources to assert CompileFailed;
+        // rendering diagnostics to stderr in a test binary makes Zig's test
+        // runner report unexpected stderr even when the test passes.
+        if (!builtin.is_test) {
+            var buf: [4096]u8 = undefined;
+            var w: std.Io.File.Writer = .init(.stderr(), io, &buf);
+            result.diagnostics.render(&w.interface, source, source_path) catch {};
+            w.interface.flush() catch {};
+        }
         return error.CompileFailed;
     }
 
