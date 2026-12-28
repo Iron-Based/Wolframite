@@ -88,7 +88,7 @@ map. Rows marked *seed-only* stay in Zig by decision.
 | `semantic/move_check.zig` | `move_check.wfr` | explicit moves, partial aggregate places, restoration, and control-flow joins |
 | comptime evaluation (within the semantic passes) | `comptime_eval.wfr` | constant blocks, function evaluation, builtin roster |
 | `codegen/lower.zig` | `lower.wfr`, `lower_fns.wfr`, `lower_flow.wfr`, `lower_calls.wfr`, `lower_aggregates.wfr`, `lower_closures.wfr` | split by feature family |
-| `src/ore/compile.zig`+`link.zig` (the compile-driving half) | `main.wfr` + `driver.wfr` + `host.wfr` + `request.wfr` + `snapshot.wfr` | the stage-1 driver: one program rooted at `main.wfr`, the host boundary behind extern declarations, the command line via the request file (§4.1.2) |
+| `src/ore/compile.zig`+`link.zig` (the compile-driving half) | `main.wfr` + `driver.wfr` + `commands.wfr` + `host.wfr` + `request.wfr` + `snapshot.wfr` | the stage-1 driver: one program rooted at `main.wfr`, the host boundary behind extern declarations, the command line via the request file (§4.1.2); the run/test/trace/disasm commands and the R62d test main land with S8.2 |
 | `codegen/string.zig` | `emit_ir.wfr` | frontend-side writer producing canonical `wfr_abi` text; shares the one spellings/canonicalization table with printer and reader (ledger row 10) |
 | `diagnostics.zig` | `lib/diagnostics.wfr` | the one `Diagnostic` model (code, span, message, notes) shared frontend-wide (ledger row 12) |
 | `prelude.zig` | `prelude.wfr` | prelude roster per ADR-0001 |
@@ -112,7 +112,7 @@ own `lib/`; the wfc program root keeps only the frontend.
 | `verify_ir.zig` | `verify.wfr` | verifier |
 | `sim/sim.zig` | `sim.wfr` | instruction semantics, memory model, trap |
 | `codegen.zig` | `x86.wfr` | x86-64 instruction encoder; seed side lands the `x86/` layer (`codegen`, `check_codegen`, `disasm`) |
-| `disasm.zig` | `disasm.wfr` | disassembler for `wfc disasm` byte-parity |
+| `disasm.zig` | `disasm.wfr` | disassembler for `wfc disasm` byte-parity; rendered through the boundary's `wfr_abi_host_disasm` entry point (§18 of docs/wfr_abi.md) |
 | `obj_elf.zig`, `obj_pe.zig` | `obj_elf.wfr`, `obj_pe.wfr` | relocatable object emission |
 | `ferro_reader.zig`, `ferro_types.zig` | `be_ferro_reader.wfr`, `be_ferro_types.wfr` | relocatable ELF/COFF reading, archive merge, and the object/relocation model |
 | `ferro.zig`, `ferro_resolver.zig`, `ferro_reloc.zig` | `be_ferro_link.wfr`, `be_ferro_resolver.wfr` | symbol resolution, section merging/layout, `wfr_std_*` runtime symbol resolution |
@@ -802,11 +802,40 @@ command inside one region.
 - ore: `ore build --compiler <path|wfc|seed>` (and the `[package] compiler`
   manifest key) delegates source builds to wfc; `--ir`, `--obj`, `-o`,
   `--target` map onto the request's `ir`/`object`/`output`/`target` keys.
-  `--dump-image`, `--emit-annotated`, `--separate-objects`, and `.wfir`
-  input stay on the in-process seed path.
+  From S8.2 the delegation **default** is wfc; `--compiler seed` falls back
+  to the in-process pipeline, and a wfc binary that cannot be found falls
+  back to the seed as well (an explicitly named missing compiler is an
+  error). `--dump-image`, `--emit-annotated`, `--separate-objects`, and
+  `.wfir` input stay on the in-process seed path.
 - Harness: `zig build parity -- --compiler-file <path>` runs the
   external-producer protocol through the request file; `--compiler <path>`
   keeps its argv contract for producers that have one.
+
+**Driver commands (S8.2).** `command` is one of `build`, `run`, `test`,
+`trace`, `disasm`, `snapshot` — ore's driver surface behind the request
+file (`commands.wfr`):
+
+- `run` / `trace` execute a previously built executable — the `output` key,
+  or `wfr-bin/<stem>.exe` derived from `source` — with the request's `arg`
+  lines as program arguments, inheriting wfc's standard streams, and exit
+  with the child's status (`run` silently, `trace` with its `trace: ...`
+  report lines).
+- `test` builds the graph under the R62d test main (the request's `test`
+  flag on `build` does the same without executing) and runs it, printing
+  ore's `test: running '<path>'` and `test result: ...` lines.
+- `disasm` renders a relocatable object through the backend boundary's
+  `wfr_abi_host_disasm` entry point (docs/wfr_abi.md §18) into the same
+  text `ore disasm` prints.
+
+The execution commands rest on the runtime's `wfr_std_process_run` contract
+(docs/runtime.md, "Process execution"): spawn with inherited standard
+streams, wait, and map the result to an exit status (0..255), `-1` (could
+not start), or `-2` (abnormal termination). ore's message texts are
+reproduced where the runtime can know them; OS error names (e.g. the Zig
+error in `ore run`'s "could not start" line) and the `ore`-prefixed usage
+spelling are the recorded divergences. A child whose exec fails on Linux
+exits 127, which the parent reports as that exit status; the pre-check
+keeps missing paths on the `-1` result.
 
 The stage-1 binary is built from source with the seed (`scripts/build-wfc.ps1`
 runs all three commands):
@@ -820,12 +849,13 @@ zig build ore -- build compiler/wfr/main.wfr --emit-bin -o wfr-bin/wfc.exe
 **snapshot command.** wfc implements the external-producer `snapshot`
 protocol (§4.1) for source entries (H1–H6) and checked-in `.wfir` modules
 (H4–H6), producing every artifact twice and comparing (the determinism
-lock). `run` is rejected: wfc has no subprocess facility, so it cannot
-capture the built program's termination and streams — run cases stay on
-the seed producer until the driver gains one. The doc-fence corpus (§5.4)
-is verified through wfc's snapshot by `scripts/verify-wfc-snapshot.ps1`;
-the binary-parity gate over every example is
-`scripts/verify-wfc-parity.ps1`.
+lock). `run` is still rejected: the driver's process contract inherits the
+standard streams rather than capturing them, so snapshot run cases (which
+compare captured output) stay on the seed producer. The doc-fence corpus
+(§5.4) is verified through wfc's snapshot by
+`scripts/verify-wfc-snapshot.ps1`; the binary-parity gate over every
+example is `scripts/verify-wfc-parity.ps1`, and the driver-command gate
+(build/run/test/disasm against ore) is `scripts/verify-wfc-driver.ps1`.
 
 On 2026-12-21, the gates over the full corpus (Windows x86_64):
 `ore build --compiler wfc` produces binaries **byte-identical to the

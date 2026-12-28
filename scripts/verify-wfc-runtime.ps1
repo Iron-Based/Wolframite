@@ -32,6 +32,38 @@ output zig-out/lib/wfr_std_ported.lib
 if ($LASTEXITCODE -ne 0) { Write-Output "FAILED: archive"; exit 1 }
 Remove-Item pack-request.txt -ErrorAction SilentlyContinue
 
+Write-Output "building the behavior suite ..."
+& $ore build libs/std/wfr/behavior_exit3.wfr -o wfr-bin\behavior-exit3.exe *> $null
+if ($LASTEXITCODE -ne 0) { Write-Output "FAILED: exit3 helper"; exit 1 }
+& $ore build libs/std/wfr/behavior.wfr -o "zig-out\rt-parity\behavior.zig-rt.exe" *> $null
+if ($LASTEXITCODE -ne 0) { Write-Output "FAILED: behavior suite (default runtime)"; exit 1 }
+@"
+command build
+source libs/std/wfr/behavior.wfr
+output zig-out/rt-parity/behavior.wfr-rt.exe
+target $target
+runtime zig-out/lib/wfr_std_ported.lib
+"@ | Set-Content -Path wfc-request.txt -Encoding ascii
+& wfr-bin\wfc.exe *> $null
+$suiteCode = $LASTEXITCODE
+Remove-Item wfc-request.txt -ErrorAction SilentlyContinue
+if ($suiteCode -ne 0) { Write-Output "FAILED: behavior suite (ported runtime)"; exit 1 }
+$suiteZigOut = "zig-out\rt-parity\behavior.zig.out"
+$suiteZigErr = "zig-out\rt-parity\behavior.zig.err"
+$suiteWfrOut = "zig-out\rt-parity\behavior.wfr.out"
+$suiteWfrErr = "zig-out\rt-parity\behavior.wfr.err"
+$bp1 = Start-Process -FilePath "zig-out\rt-parity\behavior.zig-rt.exe" -Wait -PassThru -RedirectStandardOutput $suiteZigOut -RedirectStandardError $suiteZigErr
+$bp2 = Start-Process -FilePath "zig-out\rt-parity\behavior.wfr-rt.exe" -Wait -PassThru -RedirectStandardOutput $suiteWfrOut -RedirectStandardError $suiteWfrErr
+$suiteOk = $true
+if ($bp1.ExitCode -ne $bp2.ExitCode) { $suiteOk = $false; Write-Output "SUITE-STATUS-DIFF (zig=$($bp1.ExitCode) wfr=$($bp2.ExitCode))" }
+foreach ($pair in @(@($suiteZigOut, $suiteWfrOut), @($suiteZigErr, $suiteWfrErr))) {
+    $a = [System.IO.File]::ReadAllBytes((Resolve-Path $pair[0]))
+    $b = [System.IO.File]::ReadAllBytes((Resolve-Path $pair[1]))
+    if (-not [System.Linq.Enumerable]::SequenceEqual($a, $b)) { $suiteOk = $false; Write-Output "SUITE-OUTPUT-DIFF: $($pair[0])" }
+}
+if (-not $suiteOk) { exit 1 }
+Write-Output "behavior suite identical across both runtimes"
+
 $entries = Get-ChildItem examples -Filter *.wfr | ForEach-Object { "examples/" + $_.Name }
 $entries += "examples/bootstrap/main.wfr"
 

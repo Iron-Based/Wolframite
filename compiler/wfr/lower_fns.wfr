@@ -292,11 +292,21 @@ fn declare_module(lo: &mut lower.Lowerer) {
         if decl.kind == (ast.fn_decl_kind() as u8) {
             let generic_params = ast.list0_of(&decl)
             if (decl.flags & 1) == 0 && generic_params.len == 0 {
-                { let _ = create_function(lo, decl_id.value) }
+                // In test mode the runner synthesizes `main`; the entry
+                // module's own main is left un-lowered to avoid a duplicate.
+                if lo.test_mode == 0 || !lower.is_bare_abi(lo, decl_id.value) {
+                    { let _ = create_function(lo, decl_id.value) }
+                }
             }
         } else if decl.kind == (ast.test_decl_kind() as u8) {
             let test_name = "__test_" + lower.signed_to_string(index as i64)
-            { let _ = create_test_function(lo, decl_id.value, test_name) }
+            let fidx = create_test_function(lo, decl_id.value, test_name)
+            // The display name is the optional string-literal token, raw.
+            mut display = ""
+            if (decl.flags & 1) != 0 {
+                display = lower.name_of(lo, ast.ref0_of(&decl))
+            }
+            { lower.record_test(lo, display, fidx) }
         }
         index += 1 as usize
     }
@@ -333,6 +343,112 @@ fn lower_bodies(lo: &mut lower.Lowerer) {
         { lower_function_body(lo, entry) }
         i += 1 as usize
     }
+}
+
+// ---------------------------------------------------------------------------
+// The test main (R62d)
+// ---------------------------------------------------------------------------
+
+// Generate the graph-wide test runner: one `main` that runs every test
+// declaration in source order across modules, printing each name, its ok/
+// FAILED line, and the summary — exiting nonzero through wfr_std_exit when
+// any test failed. Runs on the entry lowerer after every module's bodies.
+fn generate_test_main(lo: &mut lower.Lowerer) {
+    let fidx = lower.b_add_function(lo, "main", lo.void_ty, 0)
+    { lower.b_set_function(lo, fidx) }
+    lo.current_fn = fidx
+    { reset_body_state(lo) }
+
+    let entry_block = lower.b_append_block(lo)
+    { lower.b_set_block(lo, entry_block) }
+
+    // Per-test and overall failure flags, one stack slot each.
+    let failed_slot = lower.b_alloca_bytes(lo, lo.ptr_ty, 8)
+    let zero = lower.b_int_const(lo, lo.i64_ty, 0)
+    { let _ = lower.b_store(lo, lo.i64_ty, failed_slot, zero) }
+    let any_failed_slot = lower.b_alloca_bytes(lo, lo.ptr_ty, 8)
+    { let _ = lower.b_store(lo, lo.i64_ty, any_failed_slot, zero) }
+
+    let count = { lower.test_entry_count(lo) }
+    mut index: usize = 0
+    while index < count {
+        // "test: <name>\n"
+        let name = { lower.test_name_at(lo, index) }
+        let prefix = "test: " + name + "\n"
+        let prefix_val = lower.build_string_literal(lo, prefix)
+        mut call_args = list.new[u32]()
+        { let _ = list.append[u32](&mut call_args, prefix_val) }
+        { let _ = lower.b_extern_call(lo, "wfr_std_write_string", lo.void_ty, call_args.data, call_args.len) }
+
+        let reset = lower.b_int_const(lo, lo.i64_ty, 0)
+        { let _ = lower.b_store(lo, lo.i64_ty, failed_slot, reset) }
+
+        // Call the test function: hidden env slot 0, the failure flag out.
+        let env_val = lower.b_int_const(lo, lo.i64_ty, 0)
+        mut test_args = list.new[u32]()
+        { let _ = list.append[u32](&mut test_args, env_val) }
+        { let _ = list.append[u32](&mut test_args, failed_slot) }
+        let callee = { lower.test_fn_at(lo, index) }
+        { let _ = lower.b_call(lo, callee, lo.void_ty, test_args.data, test_args.len) }
+
+        let failed = lower.b_load(lo, lo.i64_ty, failed_slot)
+        let is_failed = lower.b_icmp(lo, emit_ir.icmp_ne_opcode(), lo.bool_ty, failed, zero)
+
+        let ok_block = lower.b_append_block(lo)
+        let fail_block = lower.b_append_block(lo)
+        let merge_block = lower.b_append_block(lo)
+        { let _ = lower.b_cond_br(lo, is_failed, fail_block, ok_block) }
+
+        { lower.b_set_block(lo, ok_block) }
+        let ok_val = lower.build_string_literal(lo, "  ok\n")
+        mut ok_args = list.new[u32]()
+        { let _ = list.append[u32](&mut ok_args, ok_val) }
+        { let _ = lower.b_extern_call(lo, "wfr_std_write_string", lo.void_ty, ok_args.data, ok_args.len) }
+        { let _ = lower.b_br(lo, merge_block) }
+        lo.block_terminated = 1
+
+        { lower.b_set_block(lo, fail_block) }
+        let fail_val = lower.build_string_literal(lo, "  FAILED\n")
+        mut fail_args = list.new[u32]()
+        { let _ = list.append[u32](&mut fail_args, fail_val) }
+        { let _ = lower.b_extern_call(lo, "wfr_std_write_string", lo.void_ty, fail_args.data, fail_args.len) }
+        let one = lower.b_int_const(lo, lo.i64_ty, 1)
+        { let _ = lower.b_store(lo, lo.i64_ty, any_failed_slot, one) }
+        { let _ = lower.b_br(lo, merge_block) }
+        lo.block_terminated = 1
+
+        { lower.b_set_block(lo, merge_block) }
+        index += 1 as usize
+    }
+
+    let any_failed = lower.b_load(lo, lo.i64_ty, any_failed_slot)
+    let failed_overall = lower.b_icmp(lo, emit_ir.icmp_ne_opcode(), lo.bool_ty, any_failed, zero)
+
+    let fail_exit_block = lower.b_append_block(lo)
+    let ok_exit_block = lower.b_append_block(lo)
+    { let _ = lower.b_cond_br(lo, failed_overall, fail_exit_block, ok_exit_block) }
+
+    { lower.b_set_block(lo, fail_exit_block) }
+    let summary_fail = lower.build_string_literal(lo, "test result: FAILED\n")
+    mut summary_fail_args = list.new[u32]()
+    { let _ = list.append[u32](&mut summary_fail_args, summary_fail) }
+    { let _ = lower.b_extern_call(lo, "wfr_std_write_string", lo.void_ty, summary_fail_args.data, summary_fail_args.len) }
+    let exit_one = lower.b_int_const(lo, lo.i32_ty, 1)
+    mut exit_fail_args = list.new[u32]()
+    { let _ = list.append[u32](&mut exit_fail_args, exit_one) }
+    { let _ = lower.b_extern_call(lo, "wfr_std_exit", lo.void_ty, exit_fail_args.data, exit_fail_args.len) }
+    lo.block_terminated = 1
+
+    { lower.b_set_block(lo, ok_exit_block) }
+    let summary_ok = lower.build_string_literal(lo, "test result: ok\n")
+    mut summary_ok_args = list.new[u32]()
+    { let _ = list.append[u32](&mut summary_ok_args, summary_ok) }
+    { let _ = lower.b_extern_call(lo, "wfr_std_write_string", lo.void_ty, summary_ok_args.data, summary_ok_args.len) }
+    let exit_zero = lower.b_int_const(lo, lo.i32_ty, 0)
+    mut exit_ok_args = list.new[u32]()
+    { let _ = list.append[u32](&mut exit_ok_args, exit_zero) }
+    { let _ = lower.b_extern_call(lo, "wfr_std_exit", lo.void_ty, exit_ok_args.data, exit_ok_args.len) }
+    lo.block_terminated = 1
 }
 
 // Reset the per-function body state.

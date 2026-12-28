@@ -5,14 +5,23 @@ module
   .decls
     [0]
       fn_decl
-        .name source=0 span=10..22 text="wfr_std_exit"
+        .name source=0 span=10..29 text="wfr_std_process_run"
         .generic_params []
         .params
           [0]
             param
-              .name source=0 span=23..27 text="code"
+              .name source=0 span=30..34 text="args"
               .ty
-                identifier source=0 span=29..32 text="i32"
-        .return_type null
+                unary_op
+                  .op ref
+                  .operand
+                    identifier source=0 span=37..43 text="String"
+          [1]
+            param
+              .name source=0 span=45..54 text="arg_count"
+              .ty
+                identifier source=0 span=56..61 text="usize"
+        .return_type
+          identifier source=0 span=66..69 text="i64"
         .is_extern true
         .body none

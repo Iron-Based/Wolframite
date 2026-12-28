@@ -531,7 +531,7 @@ fn appendDocumentationCases(gpa: Allocator, io: Io, cases: *std.ArrayList(Case))
     const documents = [_]struct { path: []const u8, id: []const u8, expected: usize }{
         .{ .path = "docs/syntax.md", .id = "syntax", .expected = 26 },
         .{ .path = "docs/semantics.md", .id = "semantics", .expected = 1 },
-        .{ .path = "docs/runtime.md", .id = "runtime", .expected = 6 },
+        .{ .path = "docs/runtime.md", .id = "runtime", .expected = 7 },
     };
     for (documents) |document| {
         const count = try extractDocument(gpa, io, document.path, document.id, cases);

@@ -37,6 +37,7 @@ extern fn ___wfr_m0_wfr_abi_host_verify(env: usize, handle: u32, diagnostics: &m
 extern fn ___wfr_m0_wfr_abi_host_emit_object(env: usize, handle: u32, output: &mut u8, output_capacity: usize, out_size: &mut usize, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
 extern fn ___wfr_m0_wfr_abi_host_destroy(env: usize, handle: u32) -> i32
 extern fn ___wfr_m0_wfr_abi_host_link_entry(env: usize, objects: &HostByteSlice, object_count: usize, archives: &HostByteSlice, archive_count: usize, output_path: &u8, output_path_len: usize, target: u32, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
+extern fn ___wfr_m0_wfr_abi_host_disasm(env: usize, path: &u8, path_len: usize, output: &mut u8, output_capacity: usize, out_size: &mut usize, diagnostics: &mut HostDiagnostic, diagnostic_capacity: usize, diagnostic_count: &mut usize) -> i32
 
 extern fn wfr_std_alloc(size: usize) -> usize
 extern fn wfr_std_write(fd: i64, source: &u8, len: usize) -> i64
@@ -148,6 +149,18 @@ fn destroy_module(handle: u32) -> i32 {
 fn link_executable(objects_address: usize, object_count: usize, archives_address: usize, archive_count: usize, output_path: String, target: u32, diagnostic_address: usize, count_slot: usize) -> i32 {
     mut count: usize = 0
     let status = { ___wfr_m0_wfr_abi_host_link_entry(0 as usize, unsafe { objects_address as &HostByteSlice }, object_count, unsafe { archives_address as &HostByteSlice }, archive_count, &output_path[0], output_path.len as usize, target, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
+    store_u64(count_slot, count as u64)
+    return status
+}
+
+// Disassemble the relocatable object at `path` into the readable dump. A
+// zero capacity is a size query (the required byte count lands in size_slot);
+// an ok status with a zero size means the object has no functions.
+fn disasm_request(path: String, output_address: usize, output_capacity: usize, diagnostic_address: usize, size_slot: usize, count_slot: usize) -> i32 {
+    mut size: usize = 0
+    mut count: usize = 0
+    let status = { ___wfr_m0_wfr_abi_host_disasm(0 as usize, &path[0], path.len as usize, unsafe { output_address as &mut u8 }, output_capacity, &mut size, unsafe { diagnostic_address as &mut HostDiagnostic }, diagnostic_capacity, &mut count) }
+    store_u64(size_slot, size as u64)
     store_u64(count_slot, count as u64)
     return status
 }

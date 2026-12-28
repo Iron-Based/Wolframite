@@ -23,7 +23,7 @@ $ore = ".\zig-out\bin\ore.exe"
 New-Item -ItemType Directory -Force -Path zig-out\lib, wfr-bin | Out-Null
 
 Write-Output "building the backend object ..."
-& $ore build libs/backend/src/wfr/host.wfr --obj -o "zig-out\lib\wfr_backend.$ext"
+& $ore build libs/backend/src/wfr/host.wfr --obj --compiler seed -o "zig-out\lib\wfr_backend.$ext"
 if ($LASTEXITCODE -ne 0) { Write-Output "FAILED: backend object"; exit 1 }
 
 Write-Output "building the runtime objects ..."
@@ -44,5 +44,5 @@ if ($LASTEXITCODE -ne 0) { Write-Output "FAILED: runtime archive"; exit 1 }
 Remove-Item pack-request.txt -ErrorAction SilentlyContinue
 
 Write-Output "building wfc ..."
-& $ore build compiler/wfr/main.wfr --emit-bin -o wfr-bin\wfc.exe
+& $ore build compiler/wfr/main.wfr --emit-bin --compiler seed -o wfr-bin\wfc.exe
 if ($LASTEXITCODE -ne 0) { Write-Output "FAILED: wfc"; exit 1 }

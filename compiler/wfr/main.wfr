@@ -12,6 +12,7 @@
 // Each invocation runs one command inside one region; nothing outlives it.
 
 import ast
+import commands
 import driver
 import host
 import lexer
@@ -53,13 +54,25 @@ import lib::parse
 import lib::string_builder
 import lib::text
 
-fn dispatch(req: &request.Request) -> i32 {
-    let command = request.command_of(req)
+fn dispatch(req: &mut request.Request) -> i32 {
+    let command = request.command_of(&req.*)
     if string_eq(command, "build") {
         return driver.cmd_build(req)
     }
+    if string_eq(command, "run") {
+        return commands.cmd_run(req)
+    }
+    if string_eq(command, "test") {
+        return commands.cmd_test(req)
+    }
+    if string_eq(command, "trace") {
+        return commands.cmd_trace(req)
+    }
+    if string_eq(command, "disasm") {
+        return commands.cmd_disasm(req)
+    }
     if string_eq(command, "snapshot") {
-        return snapshot.cmd_snapshot(req)
+        return snapshot.cmd_snapshot(&req.*)
     }
     { driver.print_usage() }
     return 2
@@ -82,7 +95,7 @@ fn main() -> i32 {
                 { driver.print_usage() }
                 code = 2
             } else {
-                code = { dispatch(&req) }
+                code = { dispatch(&mut req) }
             }
         }
     }

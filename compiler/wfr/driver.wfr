@@ -268,7 +268,7 @@ fn report_diagnostics(graph: &module_graph.ModuleGraph) {
 // Pipeline drive
 // ---------------------------------------------------------------------------
 
-fn compile_entry(dir: String, base: String, target: u8, graph: &mut module_graph.ModuleGraph, ir: &mut emit_ir.IrModule) -> u8 {
+fn compile_entry(dir: String, base: String, target: u8, test_mode: u8, graph: &mut module_graph.ModuleGraph, ir: &mut emit_ir.IrModule) -> u8 {
     { let _ = module_graph.load_from(graph, dir, base) }
     let loaded = { module_graph.diagnostics_of(&graph.*) }
     if diagnostics.has_errors(&loaded) {
@@ -329,6 +329,11 @@ fn compile_entry(dir: String, base: String, target: u8, graph: &mut module_graph
         mut lo = lower.new(graph_addr, ctx_addr, mod_addr, registry_addr, list.read_at[u32](module_nodes.data, index), index as u32, entry_source)
         lo.runtime_exports = graph.runtime_exports
         lo.sys_exports = graph.sys_exports
+        // In test mode only the entry module's lowerer hosts the synthesized
+        // test main; its own main is left un-lowered (R62d).
+        if test_mode != 0 && index == graph.entry_module as usize {
+            lo.test_mode = 1
+        }
         let src = unsafe { (&lo) as usize }
         if !mem.copy_bytes(block, src, lowerer_size) { return stage_lower() }
         { let _ = list.append(&mut lowerer_addrs, block) }
@@ -355,6 +360,25 @@ fn compile_entry(dir: String, base: String, target: u8, graph: &mut module_graph
             return stage_lower()
         }
         index += 1 as usize
+    }
+
+    // Test mode (R62d): the entry lowerer collects every module's recorded
+    // tests and generates the graph-wide test main.
+    if test_mode != 0 {
+        let entry_addr = list.read_at[usize](lowerer_addrs.data, graph.entry_module as usize) as usize
+        let entry_lo = unsafe { entry_addr as &mut lower.Lowerer }
+        mut module_index: usize = 0
+        while module_index < lowerer_addrs.len {
+            if module_index == graph.entry_module as usize {
+                module_index += 1 as usize
+                continue
+            }
+            let other_addr = list.read_at[usize](lowerer_addrs.data, module_index) as usize
+            let other_lo = unsafe { other_addr as &mut lower.Lowerer }
+            { lower.take_tests_from(entry_lo, other_lo) }
+            module_index += 1 as usize
+        }
+        { lower_fns.generate_test_main(entry_lo) }
     }
 
     return stage_ok()
@@ -527,7 +551,12 @@ fn build_usage_error() -> i32 {
     return 2
 }
 
-fn cmd_build(req: &request.Request) -> i32 {
+// Build one artifact per the request — a linked executable (`output`), a
+// relocatable object (`object`), or the serialized IR (`ir`). Silent on
+// success: the produced path lands in `artifact`, and the command wrappers
+// own their progress lines. `test_mode` lowers the graph under the R62d test
+// main instead of the entry's own. Returns 0 on success.
+fn build_request(req: &request.Request, test_mode: u8, artifact: &mut String) -> i32 {
     if req.source_len == 0 || req.target_len == 0 { return build_usage_error() }
     let has_output = req.output_len != 0
     let has_object = req.object_len != 0
@@ -552,7 +581,7 @@ fn cmd_build(req: &request.Request) -> i32 {
     graph.runtime_exports = req.runtime_exports
     graph.sys_exports = req.sys_exports
     mut ir = emit_ir.new(target)
-    let stage = { compile_entry(dir, base, target, &mut graph, &mut ir) }
+    let stage = { compile_entry(dir, base, target, test_mode, &mut graph, &mut ir) }
     { report_diagnostics(&graph) }
     if stage != stage_ok() {
         return fail_with("error: compilation failed")
@@ -569,7 +598,7 @@ fn cmd_build(req: &request.Request) -> i32 {
         if !write_file_or_fail(ir_path, wfir_text) {
             return fail_with("error: could not write '" + ir_path + "'")
         }
-        print("wrote " + ir_path)
+        artifact.* = ir_path
         return 0
     }
 
@@ -588,7 +617,7 @@ fn cmd_build(req: &request.Request) -> i32 {
         if !write_file_or_fail(object_path, object) {
             return fail_with("error: could not write '" + object_path + "'")
         }
-        print("wrote " + object_path)
+        artifact.* = object_path
         return 0
     }
 
@@ -619,8 +648,17 @@ fn cmd_build(req: &request.Request) -> i32 {
     if !link_executable(object_path, backend_object, runtime, target, executable_path, diagnostic_address) {
         return fail_with("error: link failed")
     }
-    print("wrote " + executable_path)
+    artifact.* = executable_path
     return 0
+}
+
+fn cmd_build(req: &mut request.Request) -> i32 {
+    mut artifact = ""
+    let code = { build_request(&req.*, req.test_mode, &mut artifact) }
+    if code == 0 {
+        print("wrote " + artifact)
+    }
+    return code
 }
 
 // ---------------------------------------------------------------------------
@@ -741,16 +779,18 @@ fn print_usage() {
     { write_stderr("usage: write a wfc-request.txt request file in the working directory and run the wfc binary\n") }
     { write_stderr("\n") }
     { write_stderr("request keys:\n") }
-    { write_stderr("  command build|snapshot  what to do (required)\n") }
-    { write_stderr("  source <path>           entry source (.wfr) or module (.wfir)\n") }
-    { write_stderr("  output <path>           linked executable (build)\n") }
+    { write_stderr("  command build|run|test|trace|disasm|snapshot  what to do (required)\n") }
+    { write_stderr("  source <path>           entry source (.wfr), object (disasm), or module (.wfir)\n") }
+    { write_stderr("  output <path>           linked executable (build; default wfr-bin/<stem>.exe for run/test/trace)\n") }
     { write_stderr("  object <path>           relocatable object only (build)\n") }
     { write_stderr("  ir <path>               .wfir text only (build)\n") }
-    { write_stderr("  target <triple>         x86_64-microsoft-windows | x86_64-unknown-linux (required)\n") }
+    { write_stderr("  target <triple>         x86_64-microsoft-windows | x86_64-unknown-linux (build)\n") }
     { write_stderr("  runtime <path>          runtime archive override (build)\n") }
+    { write_stderr("  arg <text>              program argument, repeatable (run/test/trace)\n") }
+    { write_stderr("  test                    build under the R62d test main (build/test)\n") }
 
     { write_stderr("  expect accept|reject    snapshot outcome (snapshot)\n") }
-    { write_stderr("  run | no-run            snapshot execution (rejected: no subprocess facility)\n") }
+    { write_stderr("  run | no-run            snapshot execution (rejected: streams cannot be captured)\n") }
 }
 
 // ---------------------------------------------------------------------------

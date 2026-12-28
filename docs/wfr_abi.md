@@ -749,6 +749,18 @@ int32_t wfr_abi_host_link(const ByteRange *objects, size_t object_count,
     const uint8_t *output_path, size_t output_path_len, uint32_t target,
     Diagnostic *diagnostics, size_t diagnostic_capacity,
     size_t *diagnostic_count);
+
+// Disassemble the relocatable object at `path` into the readable dump — one
+// line per instruction with the offset, raw bytes, mnemonic record, and
+// relocation annotations — that the drivers print for `disasm`. A
+// zero-capacity call is a size query: *out_size receives the required byte
+// count and the buffer is not written. An object the reader rejects reports
+// the reader's error name in diagnostics[0] and invalid_argument; an object
+// with an empty .text section reports ok with a zero size.
+int32_t wfr_abi_host_disasm(const uint8_t *path, size_t path_len,
+    uint8_t *output, size_t output_capacity, size_t *out_size,
+    Diagnostic *diagnostics, size_t diagnostic_capacity,
+    size_t *diagnostic_count);
 ```
 
 Diagnostics beyond `diagnostic_capacity` increment `diagnostic_count` but are

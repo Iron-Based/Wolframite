@@ -6,14 +6,17 @@
 // value is the rest of the line (paths may contain spaces). The spawner
 // owns the file lifecycle and deletes it after the child exits.
 //
-// Keys: command (build|snapshot), source, output (linked executable),
-// object (relocatable object only), ir (.wfir text only), target (triple,
-// required), runtime/host (toolchain archive overrides), expect
-// (accept|reject, snapshot), run/no-run and stdin (snapshot), and the
-// runtime-exports / sys-exports flags (the runtime and sys members' own
-// builds; the sys prefix keeps their literal pools distinct from the
-// core's).
+// Keys: command (build|run|test|trace|disasm|snapshot), source, output
+// (linked executable), object (relocatable object only), ir (.wfir text
+// only), target (triple, required by builds), runtime/host (toolchain
+// archive overrides), arg (repeatable program argument for run/test/trace),
+// test (build in test mode, replacing the entry main with the R62d test
+// runner), expect (accept|reject, snapshot), run/no-run and stdin
+// (snapshot), and the runtime-exports / sys-exports flags (the runtime and
+// sys members' own builds; the sys prefix keeps their literal pools distinct
+// from the core's).
 
+import lib::list
 import lib::mem
 
 struct Request {
@@ -37,7 +40,12 @@ struct Request {
     expect_len: usize,
     stdin_data: usize,
     stdin_len: usize,
+    // Program arguments: one flat column of {data, len} usize pairs.
+    args_data: usize,
+    args_len: usize,
+    args_capacity: usize,
     run: u8,
+    test_mode: u8,
     runtime_exports: u8,
     sys_exports: u8,
 }
@@ -53,6 +61,10 @@ let field_runtime: u8 = 6
 let field_host: u8 = 7
 let field_expect: u8 = 8
 let field_stdin: u8 = 9
+
+// The selectors as callable members: module-level lets are not visible
+// across imports.
+fn field_output_id() -> u8 { return field_output }
 
 fn empty() -> Request {
     return Request{
@@ -76,7 +88,11 @@ fn empty() -> Request {
         .expect_len = 0,
         .stdin_data = 0,
         .stdin_len = 0,
+        .args_data = 0,
+        .args_len = 0,
+        .args_capacity = 0,
         .run = 0,
+        .test_mode = 0,
         .runtime_exports = 0,
         .sys_exports = 0,
     }
@@ -120,6 +136,18 @@ fn expect_of(req: &Request) -> String {
 
 fn stdin_of(req: &Request) -> String {
     return mem.raw_slice[u8](req.stdin_data, req.stdin_len)
+}
+
+// The program-argument count and one argument's text (order preserved).
+fn arg_count(req: &Request) -> usize {
+    return req.args_len / 2
+}
+
+fn arg_of(req: &Request, index: usize) -> String {
+    let at = index * 2
+    let data = list.read_at[usize](req.args_data, at)
+    let length = list.read_at[usize](req.args_data, at + 1)
+    return mem.raw_slice[u8](data, length)
 }
 
 fn set_field(req: &mut Request, which: u8, text: String) {
@@ -238,10 +266,23 @@ fn parse(text: String, out: &mut Request) -> bool {
             set_field(out, field_expect, value)
         } else if string_eq(key, "stdin") {
             set_field(out, field_stdin, value)
+        } else if string_eq(key, "arg") {
+            // A bare `arg` line is an empty argument; its data pointer stays
+            // null (the readers never dereference a zero length).
+            mut data: usize = 0
+            if value.len as usize != 0 {
+                data = unsafe { (&value[0]) as usize }
+            }
+            mut items = { args_list(out) }
+            { let _ = list.append[usize](&mut items, data) }
+            { let _ = list.append[usize](&mut items, value.len as usize) }
+            { store_args(out, items) }
         } else if string_eq(key, "run") {
             out.run = 1
         } else if string_eq(key, "no-run") {
             out.run = 0
+        } else if string_eq(key, "test") {
+            out.test_mode = 1
         } else if string_eq(key, "runtime-exports") {
             out.runtime_exports = 1
         } else if string_eq(key, "sys-exports") {
@@ -252,6 +293,17 @@ fn parse(text: String, out: &mut Request) -> bool {
     }
     if out.command_len == 0 { return false }
     return true
+}
+
+// The flat {data, len} column behind the Request's arg triple.
+fn args_list(out: &mut Request) -> list.List[usize] {
+    return list.List[usize]{ .data = out.args_data, .len = out.args_len, .capacity = out.args_capacity }
+}
+
+fn store_args(out: &mut Request, items: list.List[usize]) {
+    out.args_data = items.data
+    out.args_len = items.len
+    out.args_capacity = items.capacity
 }
 
 test "request parse fills fields from key lines" {
@@ -288,6 +340,33 @@ test "the runtime-exports flag parses as a bare key" {
         mut plain = empty()
         { assert(parse("command build\n", &mut plain)) }
         assert(plain.runtime_exports == 0)
+    }
+}
+
+test "arg lines collect program arguments in order" {
+    region work {
+        let text = "command run\noutput wfr-bin/hello.exe\narg one\narg two words\narg\n"
+        mut req = empty()
+        { assert(parse(text, &mut req)) }
+        assert(arg_count(&req) == 3)
+        assert(string_eq(arg_of(&req, 0), "one"))
+        assert(string_eq(arg_of(&req, 1), "two words"))
+        assert(string_eq(arg_of(&req, 2), ""))
+        mut none = empty()
+        { assert(parse("command run\n", &mut none)) }
+        assert(arg_count(&none) == 0)
+    }
+}
+
+test "the test flag builds in test mode" {
+    region work {
+        let text = "command test\nsource examples/imports.wfr\ntarget x86_64-unknown-linux\ntest\n"
+        mut req = empty()
+        { assert(parse(text, &mut req)) }
+        assert(req.test_mode == 1)
+        mut plain = empty()
+        { assert(parse("command test\nsource x\n", &mut plain)) }
+        assert(plain.test_mode == 0)
     }
 }
 

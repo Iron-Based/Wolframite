@@ -473,6 +473,18 @@ struct Lowerer {
     implicit_capacity: usize,
     implicit_scanned: u8,
 
+    // Test mode (R62d): this lowerer's module hosts the synthesized test
+    // main, and its own `main` is left un-lowered. The graph's test
+    // declarations are recorded here as flat columns of {name data, name len}
+    // pairs and IR function indexes.
+    test_mode: u8,
+    test_names_data: usize,
+    test_names_len: usize,
+    test_names_capacity: usize,
+    test_fns_data: usize,
+    test_fns_len: usize,
+    test_fns_capacity: usize,
+
     test_failed_ptr: u32,
     current_fn: u32,
     current_block: u32,
@@ -687,6 +699,13 @@ fn new(
         .implicit_len = 0,
         .implicit_capacity = 0,
         .implicit_scanned = 0,
+        .test_mode = 0,
+        .test_names_data = 0,
+        .test_names_len = 0,
+        .test_names_capacity = 0,
+        .test_fns_data = 0,
+        .test_fns_len = 0,
+        .test_fns_capacity = 0,
         .test_failed_ptr = 0,
         .current_fn = 0,
         .current_block = 0,
@@ -1968,6 +1987,72 @@ fn is_entry_main(lo: &mut Lowerer, decl: u32) -> bool {
     if !string_eq(name, "main") { return false }
     if lo.module_id == no_index { return true }
     return lo.entry_source_id != no_source && ast.ref0_of(&node).source_id == lo.entry_source_id
+}
+
+// ---------------------------------------------------------------------------
+// Test-mode records (R62d)
+// ---------------------------------------------------------------------------
+
+fn test_names_of(lo: &mut Lowerer) -> list.List[usize] {
+    return list.List[usize]{ .data = lo.test_names_data, .len = lo.test_names_len, .capacity = lo.test_names_capacity }
+}
+
+fn store_test_names(lo: &mut Lowerer, items: list.List[usize]) {
+    lo.test_names_data = items.data
+    lo.test_names_len = items.len
+    lo.test_names_capacity = items.capacity
+}
+
+fn test_fns_of(lo: &mut Lowerer) -> list.List[u32] {
+    return list.List[u32]{ .data = lo.test_fns_data, .len = lo.test_fns_len, .capacity = lo.test_fns_capacity }
+}
+
+fn store_test_fns(lo: &mut Lowerer, items: list.List[u32]) {
+    lo.test_fns_data = items.data
+    lo.test_fns_len = items.len
+    lo.test_fns_capacity = items.capacity
+}
+
+// Record one test declaration: its display name (the optional string-literal
+// token, raw) and the lowered test function.
+fn record_test(lo: &mut Lowerer, name: String, fidx: u32) {
+    mut names = { test_names_of(lo) }
+    { let _ = list.append[usize](&mut names, unsafe { (&name[0]) as usize }) }
+    { let _ = list.append[usize](&mut names, name.len as usize) }
+    { store_test_names(lo, names) }
+    mut fns = { test_fns_of(lo) }
+    { let _ = list.append[u32](&mut fns, fidx) }
+    { store_test_fns(lo, fns) }
+}
+
+fn test_entry_count(lo: &mut Lowerer) -> usize {
+    let fns = { test_fns_of(lo) }
+    return fns.len
+}
+
+fn test_fn_at(lo: &mut Lowerer, index: usize) -> u32 {
+    let fns = { test_fns_of(lo) }
+    return list.read_at[u32](fns.data, index)
+}
+
+fn test_name_at(lo: &mut Lowerer, index: usize) -> String {
+    let names = { test_names_of(lo) }
+    let data = list.read_at[usize](names.data, index * 2)
+    let length = list.read_at[usize](names.data, index * 2 + 1)
+    return mem.raw_slice[u8](data, length)
+}
+
+// Move every recorded test from `source` onto this lowerer (the entry
+// lowerer collects the graph's tests before generating the test main).
+fn take_tests_from(lo: &mut Lowerer, source: &mut Lowerer) {
+    let count = { test_entry_count(source) }
+    mut index: usize = 0
+    while index < count {
+        let fidx = { test_fn_at(source, index) }
+        let name = { test_name_at(source, index) }
+        { record_test(lo, name, fidx) }
+        index += 1 as usize
+    }
 }
 
 // The `wfr_std_` prefix of the runtime contract; the runtime program's own

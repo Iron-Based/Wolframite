@@ -266,17 +266,18 @@ fn cmdBuild(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     const source_path = (try resolveSource(gpa, io, file)) orelse return 2;
 
     // The delegation path: an explicit --compiler flag wins over the
-    // manifest's `compiler` key; `seed` (or empty) means the in-process
-    // pipeline. Compilation itself then runs in the wfc binary, which reads
-    // its command line from the request file this process writes.
+    // manifest's `compiler` key; the default is the self-hosted wfc. A
+    // missing wfc binary falls back to the in-process seed pipeline so a
+    // fresh tree (and CI, which does not build wfc) keeps building; an
+    // explicitly requested compiler that is missing is an error.
     const compiler_path = blk: {
-        const given = compiler_given orelse (try manifestCompiler(gpa, io)) orelse "";
-        if (given.len == 0 or std.mem.eql(u8, given, "seed")) break :blk null;
-        break :blk resolveCompilerPath(gpa, io, given) orelse {
-            reportErr(io, "error: could not find the '{s}' compiler binary\n", .{given});
-            reportErr(io, "       build it with `ore build compiler/wfr/main.wfr --emit-bin -o wfr-bin/wfc.exe`\n", .{});
-            return 2;
-        };
+        const given = compiler_given orelse (try manifestCompiler(gpa, io)) orelse "wfc";
+        if (std.mem.eql(u8, given, "seed")) break :blk null;
+        if (resolveCompilerPath(gpa, io, given)) |wfc| break :blk wfc;
+        if (compiler_given == null and (try manifestCompiler(gpa, io)) == null) break :blk null;
+        reportErr(io, "error: could not find the '{s}' compiler binary\n", .{given});
+        reportErr(io, "       build it with `ore build compiler/wfr/main.wfr --emit-bin -o wfr-bin/wfc.exe`\n", .{});
+        return 2;
     };
     if (compiler_path) |wfc| {
         if (dump_image or emit_annotated or separate_objects) {
@@ -405,6 +406,12 @@ fn resolveCompilerPath(gpa: Allocator, io: Io, given: []const u8) ?[]const u8 {
         gpa.free(with_suffix);
     }
     return null;
+}
+
+/// The compiler a build delegates to before the binary lookup: an explicit
+/// --compiler flag, the manifest's key, or the wfc default.
+fn defaultCompilerChoice(compiler_given: ?[]const u8, manifest: ?[]const u8) []const u8 {
+    return compiler_given orelse manifest orelse "wfc";
 }
 
 /// Render the wfc request text: one `key value` pair per line, the value
@@ -594,6 +601,13 @@ test "manifest compiler key reaches buildThroughCompiler's manifest lookup" {
     // No ore.toml in the test working directory: the lookup is null.
     const compiler = try manifestCompiler(gpa, io);
     try std.testing.expect(compiler == null);
+}
+
+test "the build delegation default is wfc, with seed behind the flag" {
+    try std.testing.expectEqualStrings("wfc", defaultCompilerChoice(null, null));
+    try std.testing.expectEqualStrings("seed", defaultCompilerChoice("seed", null));
+    try std.testing.expectEqualStrings("custom", defaultCompilerChoice("custom", "wfc"));
+    try std.testing.expectEqualStrings("wfc", defaultCompilerChoice(null, "wfc"));
 }
 
 test "buildThroughCompiler delegates to wfc and byte-matches the seed" {
@@ -1483,10 +1497,11 @@ fn printBuildHelp(io: Io) void {
         \\                         without --target; incompatible with --ir)
         \\      --compiler <path>  Delegate compilation to the self-hosted wfc
         \\                         binary at <path>, or `--compiler wfc` for
-        \\                         the well-known wfr-bin location, or `seed`
-        \\                         to force the in-process pipeline. The
-        \\                         [package] compiler manifest key does the
-        \\                         same without the flag.
+        \\                         the well-known wfr-bin location. This is
+        \\                         the default; `seed` falls back to the
+        \\                         in-process seed pipeline. The [package]
+        \\                         compiler manifest key does the same
+        \\                         without the flag.
         \\      --dump-image       Print Ferro's merged image (section sizes,
         \\                         symbol addresses, relocations before/after)
         \\                         to stderr before writing the executable

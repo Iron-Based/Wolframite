@@ -184,6 +184,32 @@ Handles are closed before every entry point returns; partial writes report `-1`.
 entry points are not in the prelude — declare them explicitly with `extern fn`, like the
 allocation hooks. `examples/file_io.wfr` exercises the whole contract end to end.
 
+### Process execution
+
+```wfr
+extern fn wfr_std_process_run(args: &String, arg_count: usize) -> i64
+```
+
+`args` points at `arg_count` consecutive 16-byte `String` records (the layout above);
+record 0 is the program path and the remaining records are its arguments, in order.
+`wfr_std_process_run` starts that program with the caller's standard streams inherited,
+waits for it to finish, and reports how it ended:
+
+| Result | Meaning |
+|---|---|
+| `0..255` | the exit status as the platform reports it: the low 8 bits of the child's exit code on Windows, and the 8-bit exit status of a normal exit on Linux |
+| `-1` | the program could not be started (missing path, refused exec), or the request is empty or above the 32-argument / 512-byte-per-argument caps |
+| `-2` | Linux only: the program was killed by a signal (a crashed Windows child still reports its truncated exit code) |
+
+No libc is involved: Linux goes through `fork`/`execve`/`wait4` (the child's environment
+is this process's, read from `/proc/self/environ`, and an unreadable environment starts
+the child with an empty one), Windows through `CreateProcessW` +
+`WaitForSingleObject`/`GetExitCodeProcess` with the standard handles marked inheritable.
+A child that fails to exec exits with status 127, which the parent reports as that exit
+status; the pre-check above keeps the common missing-path case on the `-1` result.
+Like the filesystem surface, this entry point is not in the prelude — declare it with
+`extern fn`.
+
 ### Process exit
 
 ```wfr
