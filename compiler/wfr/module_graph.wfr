@@ -79,6 +79,12 @@ struct ModuleGraph {
     path_capacity: usize,
     path_count: usize,
     path_tombstones: usize,
+    binding_index_states: usize,
+    binding_index_keys: usize,
+    binding_index_values: usize,
+    binding_index_capacity: usize,
+    binding_index_count: usize,
+    binding_index_tombstones: usize,
     entry_module: u32,
     entry_path: u32,
     next_source_id: u32,
@@ -121,6 +127,12 @@ fn new() -> ModuleGraph {
         .path_capacity = 0,
         .path_count = 0,
         .path_tombstones = 0,
+        .binding_index_states = 0,
+        .binding_index_keys = 0,
+        .binding_index_values = 0,
+        .binding_index_capacity = 0,
+        .binding_index_count = 0,
+        .binding_index_tombstones = 0,
         .entry_module = no_module,
         .entry_path = no_entry_path,
         .next_source_id = 0,
@@ -184,6 +196,73 @@ fn scopes_of(graph: &ModuleGraph) -> scope.ScopeStack {
 
 fn bindings_of(graph: &ModuleGraph) -> list.List[resolve.Binding] {
     return list.List[resolve.Binding]{ .data = graph.bindings_data, .len = graph.bindings_len, .capacity = graph.bindings_capacity }
+}
+
+// The binding index maps a use node to its first binding in list order, so
+// the check passes resolve nodes in constant time instead of scanning the
+// binding list per lookup.
+fn binding_index_of(graph: &ModuleGraph) -> map.Map[u32, u32] {
+    return map.Map[u32, u32]{
+        .states = graph.binding_index_states,
+        .keys = graph.binding_index_keys,
+        .values = graph.binding_index_values,
+        .capacity = graph.binding_index_capacity,
+        .count = graph.binding_index_count,
+        .tombstones = graph.binding_index_tombstones,
+    }
+}
+
+fn set_binding_index(graph: &mut ModuleGraph, items: map.Map[u32, u32]) {
+    graph.binding_index_states = items.states
+    graph.binding_index_keys = items.keys
+    graph.binding_index_values = items.values
+    graph.binding_index_capacity = items.capacity
+    graph.binding_index_count = items.count
+    graph.binding_index_tombstones = items.tombstones
+}
+
+fn hash_index(key: u32) -> u64 {
+    return map.hash_u64(key as u64)
+}
+
+fn eq_index(a: u32, b: u32) -> bool {
+    return a == b
+}
+
+fn build_binding_index(graph: &mut ModuleGraph) -> bool {
+    let bindings = bindings_of(&graph.*)
+    mut heads = binding_index_of(&graph.*)
+    mut index: usize = 0
+    while index < bindings.len {
+        let bound = list.read_at[resolve.Binding](bindings.data, index)
+        let present = { map.contains(&heads, bound.use_node, hash_index, eq_index) }
+        if !present {
+            let inserted = { map.set(&mut heads, bound.use_node, index as u32, hash_index, eq_index) }
+            match inserted {
+                Ok(_) => {},
+                Err(_) => { return false },
+            }
+        }
+        index += 1 as usize
+    }
+    { set_binding_index(graph, heads) }
+    return true
+}
+
+// The O(1) binding lookup for the check passes; the first binding for a use
+// node wins, matching the resolver's list order.
+fn binding_for_node(graph: &ModuleGraph, idx: u32, out: &mut resolve.Binding) -> bool {
+    let heads = binding_index_of(&graph.*)
+    let found = { map.get(&heads, idx, hash_index, eq_index) }
+    mut slot: u32 = 0
+    match found {
+        Some(index) => { slot = index },
+        None => { return false },
+    }
+    let bindings = bindings_of(&graph.*)
+    let bound = list.read_at[resolve.Binding](bindings.data, slot as usize)
+    out.* = bound
+    return true
 }
 
 fn strings_of(graph: &ModuleGraph) -> list.List[String] {
@@ -847,6 +926,7 @@ fn load_from(graph: &mut ModuleGraph, directory: String, requested_entry: String
     graph.bindings_data = final_bindings.data
     graph.bindings_len = final_bindings.len
     graph.bindings_capacity = final_bindings.capacity
+    if !build_binding_index(graph) { return false }
     return loaded
 }
 

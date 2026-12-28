@@ -741,129 +741,6 @@ targets and the determinism re-runs) in **0.17 seconds** wall-clock; the
 full 47-case corpus is re-measured when the stage-1 driver lands and the
 run moves under `zig build`.
 
-### 4.1.2 The wfc driver and the delegation contract
-
-The stage-1 driver (`compiler/wfr/main.wfr` + `driver.wfr`, `host.wfr`,
-`request.wfr`, `snapshot.wfr`) turns a source entry into a linked binary:
-load the graph, run the shared checker, lower through the graph-wide
-registry, hold the canonical `wfr_abi` bytes in memory, then drive the
-`wfr_abi` host entry points (parse → verify → emit object → Ferro link) and
-write the output. Diagnostics render to stderr in the seed's
-`file:line:col` report with snippet and caret; toolchain artifacts resolve
-from `zig-out/lib` and `build/zig-out/lib`.
-
-**The backend swap (S6.6).** `host.wfr` in the frontend declares the
-boundary entry points as externs, and the link step resolves them against the
-Wolframite backend object (`libs/backend/src/wfr/host.wfr`, built into
-`zig-out/lib/wfr_backend.obj` / `.o`). Three rules govern the boundary:
-
-- **The spellings are R22-mangled.** The backend's entry module is module 0
-  of its own program, so its definitions are `__wfr_m0_wfr_abi_host_<name>`
-  in IR and `___wfr_m0_wfr_abi_host_<name>` as object symbols (native
-  emission adds the function underscore). The frontend's externs spell it
-  literally, and the driver's on-demand detection follows
-  `host.backend_symbol_prefix()`, the same prefix. The boundary names are
-  versioned with the `wfr_abi` format.
-- **The hidden environment slot is explicit.** The backend definitions are
-  ordinary Wolframite functions, so they carry the internal ABI's leading
-  environment pointer; the frontend's extern declarations carry that slot as
-  a leading `usize` and pass null. For the scalar and pointer parameters of
-  this surface the C ABI of the extern call and the internal ABI of the
-  definition assign the same registers and stack slots.
-- **The records keep C layout.** `Diagnostic` is four `u32` fields followed
-  by `message[256]` at offsets 0/4/8/12/16. Wolframite struct fields are
-  eight-byte slots, so the backend never reads records through its struct
-  fields: it writes each field at its contract offset (`put_diagnostic`).
-
-The driver joins the backend object on demand when the program itself
-declares a boundary entry point (the same rule ore applies to the program
-object), and the `wfr_abi_host` archive whenever the program declares one of
-the archive's symbols or the backend object is in the link. The link entry
-still forwards to the seed Ferro through the archive until the linker port
-(S7.4); `wfr_abi_host_link_entry` is the boundary function, and the
-`wfr_abi_host_link` extern it calls is the archive's.
-
-Two program objects compiled from independent Wolframite programs reuse
-compiler-generated global names (`__wfr_m0_$str_0`, module-prefixed
-helpers). Ferro namespaces a duplicate program definition as
-`<object-index>$<name>` together with its relocations; names some object
-references as undefined are external contract points and keep their
-spelling. Without this, the backend's string literals would resolve to the
-frontend's and vice versa.
-
-**Request file.** Wolframite programs have no argv access — Ferro's entry
-stub is `call _main; ret` and the runtime contract has no argv — so callers
-hand the driver its command line through `wfc-request.txt` in the working
-directory (one `key value` pair per line; the contract lives in
-`request.wfr`). ore and the parity harness write the file, run the wfc
-binary with no arguments, and delete it afterwards. One invocation runs one
-command inside one region.
-
-- ore: `ore build --compiler <path|wfc|seed>` (and the `[package] compiler`
-  manifest key) delegates source builds to wfc; `--ir`, `--obj`, `-o`,
-  `--target` map onto the request's `ir`/`object`/`output`/`target` keys.
-  From S8.2 the delegation **default** is wfc; `--compiler seed` falls back
-  to the in-process pipeline, and a wfc binary that cannot be found falls
-  back to the seed as well (an explicitly named missing compiler is an
-  error). `--dump-image`, `--emit-annotated`, `--separate-objects`, and
-  `.wfir` input stay on the in-process seed path.
-- Harness: `zig build parity -- --compiler-file <path>` runs the
-  external-producer protocol through the request file; `--compiler <path>`
-  keeps its argv contract for producers that have one.
-
-**Driver commands (S8.2).** `command` is one of `build`, `run`, `test`,
-`trace`, `disasm`, `snapshot` — ore's driver surface behind the request
-file (`commands.wfr`):
-
-- `run` / `trace` execute a previously built executable — the `output` key,
-  or `wfr-bin/<stem>.exe` derived from `source` — with the request's `arg`
-  lines as program arguments, inheriting wfc's standard streams, and exit
-  with the child's status (`run` silently, `trace` with its `trace: ...`
-  report lines).
-- `test` builds the graph under the R62d test main (the request's `test`
-  flag on `build` does the same without executing) and runs it, printing
-  ore's `test: running '<path>'` and `test result: ...` lines.
-- `disasm` renders a relocatable object through the backend boundary's
-  `wfr_abi_host_disasm` entry point (docs/wfr_abi.md §18) into the same
-  text `ore disasm` prints.
-
-The execution commands rest on the runtime's `wfr_std_process_run` contract
-(docs/runtime.md, "Process execution"): spawn with inherited standard
-streams, wait, and map the result to an exit status (0..255), `-1` (could
-not start), or `-2` (abnormal termination). ore's message texts are
-reproduced where the runtime can know them; OS error names (e.g. the Zig
-error in `ore run`'s "could not start" line) and the `ore`-prefixed usage
-spelling are the recorded divergences. A child whose exec fails on Linux
-exits 127, which the parent reports as that exit status; the pre-check
-keeps missing paths on the `-1` result.
-
-The stage-1 binary is built from source with the seed (`scripts/build-wfc.ps1`
-runs all three commands):
-
-```text
-zig build
-zig build ore -- build libs/backend/src/wfr/host.wfr --obj -o zig-out/lib/wfr_backend.obj
-zig build ore -- build compiler/wfr/main.wfr --emit-bin -o wfr-bin/wfc.exe
-```
-
-**snapshot command.** wfc implements the external-producer `snapshot`
-protocol (§4.1) for source entries (H1–H6) and checked-in `.wfir` modules
-(H4–H6), producing every artifact twice and comparing (the determinism
-lock). `run` is still rejected: the driver's process contract inherits the
-standard streams rather than capturing them, so snapshot run cases (which
-compare captured output) stay on the seed producer. The doc-fence corpus
-(§5.4) is verified through wfc's snapshot by
-`scripts/verify-wfc-snapshot.ps1`; the binary-parity gate over every
-example is `scripts/verify-wfc-parity.ps1`, and the driver-command gate
-(build/run/test/disasm against ore) is `scripts/verify-wfc-driver.ps1`.
-
-On 2026-12-21, the gates over the full corpus (Windows x86_64):
-`ore build --compiler wfc` produces binaries **byte-identical to the
-seed's** for all 45 runnable examples with identical run outputs (10
-non-entry support modules reject identically on both paths), and wfc's
-snapshot matches all **90** checked-in H1–H6 snapshot families byte for
-byte, including the negative corpus and every doc fence.
-
 ### 4.1.1 Backend findings recorded during the emitter port
 
 The stage-0 seed compiling the wfc tree exposed lowering/codegen pitfalls that
@@ -970,6 +847,179 @@ sources; each is a candidate backend fix, not a language change:
   message) therefore differed between the two objects. The seed normalizes
   through the same forward-slash spelling.
 
+### 4.1.2 The wfc driver and the delegation contract
+
+The stage-1 driver (`compiler/wfr/main.wfr` + `driver.wfr`, `host.wfr`,
+`request.wfr`, `snapshot.wfr`) turns a source entry into a linked binary:
+load the graph, run the shared checker, lower through the graph-wide
+registry, hold the canonical `wfr_abi` bytes in memory, then drive the
+`wfr_abi` host entry points (parse → verify → emit object → Ferro link) and
+write the output. Diagnostics render to stderr in the seed's
+`file:line:col` report with snippet and caret; toolchain artifacts resolve
+from `zig-out/lib` and `build/zig-out/lib`.
+
+**The backend swap (S6.6).** `host.wfr` in the frontend declares the
+boundary entry points as externs, and the link step resolves them against the
+Wolframite backend object (`libs/backend/src/wfr/host.wfr`, built into
+`zig-out/lib/wfr_backend.obj` / `.o`). Three rules govern the boundary:
+
+- **The spellings are R22-mangled.** The backend's entry module is module 0
+  of its own program, so its definitions are `__wfr_m0_wfr_abi_host_<name>`
+  in IR and `___wfr_m0_wfr_abi_host_<name>` as object symbols (native
+  emission adds the function underscore). The frontend's externs spell it
+  literally, and the driver's on-demand detection follows
+  `host.backend_symbol_prefix()`, the same prefix. The boundary names are
+  versioned with the `wfr_abi` format.
+- **The hidden environment slot is explicit.** The backend definitions are
+  ordinary Wolframite functions, so they carry the internal ABI's leading
+  environment pointer; the frontend's extern declarations carry that slot as
+  a leading `usize` and pass null. For the scalar and pointer parameters of
+  this surface the C ABI of the extern call and the internal ABI of the
+  definition assign the same registers and stack slots.
+- **The records keep C layout.** `Diagnostic` is four `u32` fields followed
+  by `message[256]` at offsets 0/4/8/12/16. Wolframite struct fields are
+  eight-byte slots, so the backend never reads records through its struct
+  fields: it writes each field at its contract offset (`put_diagnostic`).
+
+The driver joins the backend object on demand when the program itself
+declares a boundary entry point (the same rule ore applies to the program
+object), and passes the runtime archive to `wfr_abi_host_link_entry` in the
+ported Ferro linker. Zig's `wfr_abi_host.lib` is not part of that link; see
+§4.2 for the one corpus example that needs it.
+
+Two program objects compiled from independent Wolframite programs reuse
+compiler-generated global names (`__wfr_m0_$str_0`, module-prefixed
+helpers). Ferro namespaces a duplicate program definition as
+`<object-index>$<name>` together with its relocations; names some object
+references as undefined are external contract points and keep their
+spelling. Without this, the backend's string literals would resolve to the
+frontend's and vice versa.
+
+**Request file.** Wolframite programs have no argv access — Ferro's entry
+stub is `call _main; ret` and the runtime contract has no argv — so callers
+hand the driver its command line through `wfc-request.txt` in the working
+directory (one `key value` pair per line; the contract lives in
+`request.wfr`). ore and the parity harness write the file, run the wfc
+binary with no arguments, and delete it afterwards. One invocation runs one
+command inside one region.
+
+- ore: `ore build --compiler <path|wfc|seed>` (and the `[package] compiler`
+  manifest key) delegates source builds to wfc; `--ir`, `--obj`, `-o`,
+  `--target` map onto the request's `ir`/`object`/`output`/`target` keys.
+  From S8.2 the delegation **default** is wfc; `--compiler seed` falls back
+  to the in-process pipeline, and a wfc binary that cannot be found falls
+  back to the seed as well (an explicitly named missing compiler is an
+  error). `--dump-image`, `--emit-annotated`, `--separate-objects`, and
+  `.wfir` input stay on the in-process seed path.
+- Harness: `zig build parity -- --compiler-file <path>` runs the
+  external-producer protocol through the request file; `--compiler <path>`
+  keeps its argv contract for producers that have one.
+
+**Driver commands (S8.2).** `command` is one of `build`, `run`, `test`,
+`trace`, `disasm`, `snapshot` — ore's driver surface behind the request
+file (`commands.wfr`):
+
+- `run` / `trace` execute a previously built executable — the `output` key,
+  or `wfr-bin/<stem>.exe` derived from `source` — with the request's `arg`
+  lines as program arguments, inheriting wfc's standard streams, and exit
+  with the child's status (`run` silently, `trace` with its `trace: ...`
+  report lines).
+- `test` builds the graph under the R62d test main (the request's `test`
+  flag on `build` does the same without executing) and runs it, printing
+  ore's `test: running '<path>'` and `test result: ...` lines.
+- `disasm` renders a relocatable object through the backend boundary's
+  `wfr_abi_host_disasm` entry point (docs/wfr_abi.md §18) into the same
+  text `ore disasm` prints.
+
+The execution commands rest on the runtime's `wfr_std_process_run` contract
+(docs/runtime.md, "Process execution"): spawn with inherited standard
+streams, wait, and map the result to an exit status (0..255), `-1` (could
+not start), or `-2` (abnormal termination). ore's message texts are
+reproduced where the runtime can know them; OS error names (e.g. the Zig
+error in `ore run`'s "could not start" line) and the `ore`-prefixed usage
+spelling are the recorded divergences. A child whose exec fails on Linux
+exits 127, which the parent reports as that exit status; the pre-check
+keeps missing paths on the `-1` result.
+
+The toolchain is built from source by `scripts/build-wfc.ps1` (§4.1.3): the
+seed builds the backend object and the first wfc, that wfc builds the runtime
+objects and packer, the packer replaces the Zig-built runtime archive, and the
+first wfc rebuilds wfc against the Wolframite backend and runtime.
+
+**snapshot command.** wfc implements the external-producer `snapshot`
+protocol (§4.1) for source entries (H1–H6) and checked-in `.wfir` modules
+(H4–H6), producing every artifact twice and comparing (the determinism
+lock). `run` is still rejected: the driver's process contract inherits the
+standard streams rather than capturing them, so snapshot run cases (which
+compare captured output) stay on the seed producer. The doc-fence corpus
+(§5.4) is verified through wfc's snapshot by
+`scripts/verify-wfc-snapshot.ps1`; the binary-parity gate over every
+example is `scripts/verify-wfc-parity.ps1`, and the driver-command gate
+(build/run/test/disasm against ore) is `scripts/verify-wfc-driver.ps1`.
+
+On 2026-12-28, the gates over the full corpus (Windows x86_64):
+`ore build --compiler wfc` produces binaries **byte-identical to the
+seed's** for all 44 linked examples with identical H7 run outputs (10
+non-entry support modules reject identically on both paths, and
+`examples/wfr_abi_host.wfr` is the one documented linker divergence in
+§4.2), and wfc's snapshot matches all **91** checked-in H1–H6 snapshot
+families byte for byte, including the negative corpus and every doc fence.
+
+### 4.1.3 The whole-toolchain fixed point
+
+`scripts/build-wfc.ps1` builds every toolchain artifact from source and ends
+at a wfc whose frontend, backend, linker, and runtime are all Wolframite:
+
+1. `zig build` — the seed, plus the Zig-built runtime archive in
+   `zig-out/lib`;
+2. the seed pipeline builds the backend object;
+3. the seed pipeline builds the first wfc (it links the Zig archive);
+4. that wfc builds the runtime program's objects and the packer — the
+   runtime-exports mode is wfc-only, so no seed path exists for this step;
+5. the packer replaces the Zig-built archive with the Wolframite-built one;
+6. the packer is relinked against the final archive, so the checked packer
+   binary runs on the Wolframite runtime like every later build;
+7. the first wfc rebuilds wfc, which now links the Wolframite backend
+   object and runtime archive.
+
+The ladder needs no pre-existing wfc, so a fresh tree bootstraps from
+`zig build` alone. `scripts/verify-wfc-fixed-point.ps1` runs the ladder and
+then two more generations: each generation's wfc rebuilds the backend object,
+the runtime objects, the packer, the archive, and wfc itself, and hashes all
+eight artifacts (both wfc objects and binaries, the backend object, both
+runtime objects, the packer, and the packed archive) before the next
+generation overwrites them. All eight must hash identical across the three
+generations. The generation-1 pairs are cross-pipeline checks: the
+seed-compiled backend object against the wfc-compiled one (the same
+equality the object-level parity corpus pins per input), and the bootstrap
+wfc's runtime objects, packer, and wfc against the later ones. The
+archive is byte-stable because the packer writes zeroed member timestamps.
+
+The first full run also exposed the one performance gap that made the fixed
+point impractical: the check passes resolved every node's binding with a
+linear scan of the resolver's binding list, so checking the frontend tree
+cost hours. The graph now carries a `use_node -> binding` index built once
+when loading finishes (`module_graph.build_binding_index`), and the check
+passes look bindings up through `module_graph.binding_for_node` — the first
+binding for a use node wins, exactly matching the scan it replaces. The
+corpus records are byte-for-byte unchanged.
+
+Budgets (2026-12-28, one Windows x86_64 debug run on an AMD Ryzen 5 5625U;
+wall-clock, peak working set; `ore` drives both pipelines):
+
+| Build | Seed pipeline | wfc |
+|---|---|---|
+| frontend tree, linked binary | 10.1 s, 603 MB | 1189.25 s, 6460 MB |
+| runtime tree, core object | — | 4.06 s, 20 MB |
+
+The runtime tree has no seed path (the runtime-exports mode is wfc-only), so
+it reports the wfc build alone. The budgets enforced by
+`scripts/verify-wfc-fixed-point.ps1` are **1800 seconds** and **7500 MB peak**
+for a wfc build of the frontend tree, and **15 seconds** and **100 MB peak**
+for the runtime tree; exceeding either fails the gate. The gap against the
+seed is the debug-codegen cost of running the compiler on itself — the check
+phase dominated until the binding lookup above was indexed.
+
 ### 4.2 Explicit baseline divergences
 
 The following current behaviors are recorded, not hidden by the green harness:
@@ -1028,9 +1078,29 @@ The following current behaviors are recorded, not hidden by the green harness:
   behavior suite excludes it and the divergence is recorded here.
 - The runtime swap replaces the Zig-built `wfr_std` archive with the
   Wolframite-built one (`scripts/build-wfc.ps1` packages it after `zig
-  build`), so linked corpus binaries differ from the seed-linked ones in
-  their runtime sections while every H7 run output stays identical; the
-  gate is behavioral parity of run outputs (§4 rule 2).
+  build`); both pipelines then link that same archive, and all 44 linked
+  corpus binaries are byte-identical (`scripts/verify-wfc-parity.ps1`).
+- The memory-safety corpus loses one locationless escape diagnostic against
+  the seed on two fixtures: `tests/parity/memory_safety/local_escape_errors.wfr`
+  (13 seed errors, 12 port errors) and `region_escape_errors.wfr` (7 seed
+  errors, 6 port errors). In each, the missing seed diagnostic carries the
+  `0:0` span and follows a closure-capture `RegionReturnEscape` report (the
+  `return || text` sites), so the port's escape checker under-reports one
+  locationless finding for a captured local. The divergence predates the
+  whole-toolchain fixed point (the seed-built pipeline at the last committed
+  tree reproduces it, on both runtimes, with identical record bytes); the
+  other 128 memory-safety records and the 162 generic-sweep records match
+  byte for byte. Recorded as an open checker investigation.
+- `examples/wfr_abi_host.wfr` builds under the seed (`ore build --compiler
+  seed`) but wfc's linker rejects it with `UndefinedSymbol`: seed's
+  `src/ore/link.zig` adds Zig's multi-member `wfr_abi_host.lib` on demand when
+  the program has undefined `wfr_abi_host_*` externs, while `driver.wfr`
+  passes only the runtime archive to `link_executable` (ported Ferro's archive
+  reader also concatenates members wholesale instead of selecting by
+  undefined symbol). The object bytes are identical on both paths (0 diff
+  bytes). The self-hosted toolchain does not need that archive — it reaches
+  the backend's boundary entry directly through `wfr_backend.obj` — so the
+  divergence is recorded here and excluded from wfc's corpus link gate.
 
 ## 5. Corpus manifest
 

@@ -123,16 +123,7 @@ fn empty_binding() -> resolve.Binding {
 }
 
 fn binding_at(graph: &module_graph.ModuleGraph, idx: u32, out: &mut resolve.Binding) -> bool {
-    let bindings = module_graph.bindings_of(&graph.*)
-    mut index: usize = 0
-    while index < bindings.len {
-        let bound = list.read_at[resolve.Binding](bindings.data, index)
-        if bound.use_node == idx {
-            out.* = bound
-            return true
-        }
-        index += 1 as usize
-    }
+    if module_graph.binding_for_node(graph, idx, out) { return true }
     out.* = empty_binding()
     return false
 }

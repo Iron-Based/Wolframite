@@ -6,6 +6,9 @@ zig-out-linux/
 
 # Wolframite ignore
 wfr-bin/
+# The wfc delegation request and its captured output; normally deleted after
+# each build, left behind only when a build is killed mid-run.
+wfc-request.txt*
 
 # Tungsten's objects
 *.ir
