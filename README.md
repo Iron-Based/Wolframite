@@ -39,15 +39,31 @@ submodules of [Iron-Based/Tungsten](https://github.com/Iron-Based/Tungsten) and
 `git submodule update --init`.
 
 ```sh
-zig build                    # build everything into zig-out/ (default step)
-zig build run                # build and run the app
+zig build                    # build the seed into zig-out/ (default step)
 zig build ore -- <args>      # run the ore CLI
 zig build ore -- smelt       # run a smeltfile task
-zig build test               # run all tests
+zig build test               # run all seed tests
 zig build test-compiler      # run compiler-only tests (fast)
 zig build test-std           # run Wolframite runtime tests
-zig build install-compiler   # install Wolframite + ore to the system bin dir
+zig build install-compiler   # install ore + the runtime/toolchain archives
 ```
+
+### Self-hosted toolchain
+
+The Wolframite compiler itself is written in Wolframite (`compiler/wfr/`,
+`libs/backend/src/wfr/`, `libs/std/wfr/`). The Zig tree is the **bootstrap
+seed**: ore delegates compilation to the self-hosted `wfc` binary and builds
+it from source through the seed pipeline. One command builds the whole
+toolchain from source, ending at a `wfc` whose frontend, backend, linker, and
+runtime are all Wolframite:
+
+```sh
+pwsh scripts/build-wfc.ps1         # → wfr-bin/wfc
+zig build ore -- build --compiler wfc examples/hello.wfr   # compile through wfc
+```
+
+`ore build` defaults to `--compiler wfc`; `--compiler seed` selects the
+in-process seed pipeline.
 
 Builds and test runs print progress and a success line (e.g. `[wolframite] all tests passed (286 tests passed)`), so if no error is shown, everything passed.
 
@@ -65,10 +81,10 @@ Supported targets are x86-64 Linux and Windows (bare `linux` / `windows` also wo
 
 ### `zig build install-compiler`
 
-Compiles `Wolframite` and `ore` and installs them into the system bin directory:
+Compiles ore and the runtime/toolchain archives and installs them into the system directory:
 
 - **Windows**: `%USERPROFILE%\wolframite` (`%HOME%\wolframite` if `HOME` is set)
-- **Linux**: `/usr/local/bin`, falling back to `$HOME/.local/bin` if that location is not writable (e.g. unprivileged user)
+- **Linux**: `/usr/local/wolframite`, falling back to `$HOME/wolframite` if that location is not writable (e.g. unprivileged user)
 
 ### Embedding the git SHA
 

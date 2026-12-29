@@ -55,6 +55,10 @@ const Options = struct {
     compiler_file_path: ?[]const u8 = null,
     target: ferro.Target,
     only: ?[]const u8 = null,
+    /// Compile every case but compare only H1–H6: run cases are skipped, so
+    /// an external producer whose snapshot cannot capture output (wfc) can
+    /// still cover the whole corpus.
+    no_run: bool = false,
 };
 
 const ProducedSource = struct {
@@ -233,6 +237,8 @@ fn runMain(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
             i += 1;
             if (i >= args.len) return usageError(io, "--only requires a case-id substring");
             options.only = args[i];
+        } else if (std.mem.eql(u8, arg, "--no-run")) {
+            options.no_run = true;
         } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             printHelp(io);
             return 0;
@@ -632,8 +638,9 @@ fn processCase(gpa: Allocator, io: Io, options: Options, item: Case, target: fer
     try std.Io.Dir.cwd().createDirPath(io, actual_dir);
 
     const cross_target = target != hostTarget();
+    const skip_run = cross_target or options.no_run;
     var produced_item = item;
-    if (cross_target) produced_item.run = false;
+    if (skip_run) produced_item.run = false;
     if (options.compiler_path) |compiler_path| {
         try produceExternalSnapshot(allocator, io, compiler_path, produced_item, actual_dir, target);
     } else if (options.compiler_file_path) |compiler_path| {
@@ -654,9 +661,9 @@ fn processCase(gpa: Allocator, io: Io, options: Options, item: Case, target: fer
     }
 
     if (options.update) {
-        try replaceSnapshot(io, actual_dir, expected_dir, cross_target);
+        try replaceSnapshot(io, actual_dir, expected_dir, skip_run);
     } else {
-        try compareSnapshots(allocator, io, actual_dir, expected_dir, cross_target);
+        try compareSnapshots(allocator, io, actual_dir, expected_dir, skip_run);
     }
 }
 
@@ -1269,7 +1276,7 @@ fn printHelp(io: Io) void {
     printOut(io,
         \\Usage:
         \\  zig build parity [-- --update] [--compiler <path|seed>] [--compiler-file <path>]
-        \\                    [--target <triple>] [--only <filter>]
+        \\                    [--target <triple>] [--only <filter>] [--no-run]
         \\  zig build parity -- module-graph <source> <output-file>
         \\  zig build parity -- resolution <source> <output-file>
         \\  zig build parity -- types <source> <output-file>

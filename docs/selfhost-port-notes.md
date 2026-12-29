@@ -46,7 +46,7 @@ parallel port tree.
   the parent repo bumps the pin — the same policy as Tungsten-side work.
 - `src/ore/` — ore stays the Zig package manager and delegates compilation to
   the `wfc` binary; the stock `src/main.zig` / `src/root.zig` scaffold is
-  deleted at retirement.
+  deleted (the seed build produces ore as its only executable).
 - The **Zig seed** keeps its current shape and role (it builds the first
   generation of wfc from source). The restructures below land in the seed as
   folders in the area that owns each monolith: `compiler/parser/` gains the
@@ -92,10 +92,10 @@ map. Rows marked *seed-only* stay in Zig by decision.
 | `codegen/string.zig` | `emit_ir.wfr` | frontend-side writer producing canonical `wfr_abi` text; shares the one spellings/canonicalization table with printer and reader (ledger row 10) |
 | `diagnostics.zig` | `lib/diagnostics.wfr` | the one `Diagnostic` model (code, span, message, notes) shared frontend-wide (ledger row 12) |
 | `prelude.zig` | `prelude.wfr` | prelude roster per ADR-0001 |
-| `formatter.zig`, `fmt.zig` | — (deferred) | the source formatter port (`wfc fmt`) is dev tooling, deliberately out of scope; the `fmt.zig` alias shim is removed at retirement (ledger row 7) |
+| `formatter.zig` | — (deferred) | the source formatter port (`wfc fmt`) is dev tooling, deliberately out of scope; the `fmt.zig` alias shim was removed (ledger row 7) |
 | `coverage.zig` | — (seed-only) | coverage instrumentation is diagnostic tooling; stays in the Zig seed |
 | `smeltfile.zig`, `link_description.zig` | — (seed-only) | build/link descriptions are ore-side inputs; stay Zig with ore |
-| `root.zig` | the import graph rooted at `main.wfr` | Zig package imports as module glue are replaced by the relative-file module graph (ledger row 13); dual exports removed at retirement |
+| `root.zig` | the import graph rooted at `main.wfr` | Zig package imports as module glue are replaced by the relative-file module graph (ledger row 13); the dual `fmt`/`smelt` exports are removed (ledger row 7) |
 
 ### 2.2 Backend and linker (`libs/backend/src/`)
 
@@ -169,15 +169,17 @@ Runtime build rules (the runtime-exports mode):
   at RSP ≡ 0 mod 16; every other function enters at ≡ 8 after the caller's
   push). The old formula (always +8) left every non-entry function's calls
   8 off, which surfaced as faults in the runtime's own kernel32 calls and
-  alternated with call depth. The checked-in H6 object snapshots were
-  regenerated for both targets; `.wfir` (H5) snapshots are unchanged.
+  alternated with call depth. The checked-in H6 object snapshots and the
+  focused x86/object record corpora were regenerated for both targets;
+  `.wfir` (H5) snapshots are unchanged.
 
 ### 2.4 ore (`src/ore/`)
 
 Stays Zig. ore keeps packages/manifest/update and delegates compilation to the
-`wfc` binary; from the driver-commands step on, `wfc` owns
-`build/run/test/disasm/trace` directly. The stock `src/main.zig`/`src/root.zig`
-scaffold is deleted at retirement (ledger row 8).
+`wfc` binary — the in-process seed pipeline answers only to `--compiler seed`
+(the bootstrap path); `wfc` owns `build/run/test/disasm/trace` directly. The
+stock `src/main.zig`/`src/root.zig` scaffold is deleted (ledger row 8), so ore
+is the seed build's only executable.
 
 ## 3. Cleanup ledger
 
@@ -189,19 +191,19 @@ bootstrap seed. Status is **open** for every row at the start of the port.
 | # | Zig wart today | Cleanup decision | Seed-side target | Status |
 |---|---|---|---|---|
 | 1 | `semantic/typecheck.zig` monolith (8,737 lines) | Four independent passes over a shared checker context: expression typing; call + ABI checking; match/pattern + exhaustiveness; cast matrix. wfc mirrors them as sibling `check_*.wfr` modules | `compiler/semantic/check/` | **closed** — expression, call, shared ABI, match/pattern, and cast modules landed on both implementations; non-exhaustive fallback remains runtime behavior |
-| 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | **open** — wfc side complete: `lower.wfr` (shared state, ABI classes, records) + `lower_fns`/`lower_flow`/`lower_calls`/`lower_aggregates`/`lower_closures`, with `?`/defer/region flush in `lower_flow`; seed side landed `compiler/codegen/lower/{fns,flow,calls}.zig`; the aggregates/closures/propagation bodies are the remaining Zig-side move (the retirement sweep closes the rest) |
+| 2 | `codegen/lower.zig` monolith (6,591 lines) | Split by feature family: fn/module scaffolding, control flow, calls + ABI, aggregates, closures, `?`/defer/regions | `compiler/codegen/lower/` | **closed (re-decided)** — the wfc side carries the complete split (`lower.wfr` shared state + `lower_fns`/`lower_flow`/`lower_calls`/`lower_aggregates`/`lower_closures`, with `?`/defer/region flush in `lower_flow`); the seed side landed `{fns,flow,calls}.zig` and keeps `lower.zig` for the rest. The seed is retired to the bootstrap role, so the remaining Zig-side move is moot; the split is final on the implementation that now owns the language |
 | 3 | `parser/parser.zig` single file (2,834 lines) | Parser split by grammar level — `decls`, `types`, `stmts`, `exprs` beside the one recursive-descent driver; precedence table in exactly one place; one recovery policy | `compiler/parser/` submodules | **closed** |
-| 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | open — the `ir/` layer landed (`ir/ir.zig`, `ir/reader.zig`, `ir/verify_ir.zig`), the `sim/` layer landed (`sim/sim.zig`), the `x86/` layer landed (`x86/codegen.zig`, `x86/check_codegen.zig`, `x86/disasm.zig`), the `obj/` layer landed (`obj/obj_elf.zig`, `obj/obj_pe.zig`), and the `ferro/` layer landed (`ferro/ferro.zig`, `ferro/ferro_reader.zig`, `ferro/ferro_types.zig`, `ferro/ferro_reloc.zig`, `ferro/ferro_resolver.zig`, `ferro/ferro_elf.zig`, `ferro/ferro_pe.zig`) with the reader port |
-| 5 | Enum-backed handle pools (`@backingInt`/`@fromBackingInt` idioms) | Plain u32-index newtype structs with checked constructors | `types`/symbols on both sides | open |
-| 6 | Anonymous struct namespaces for helper fns | Module-level free functions or closures | throughout | open |
-| 7 | Alias shims: `fmt.zig`, `smelt` alias, dual exports in `root.zig` | One formatter module, explicit names, no re-export chains | at retirement | open |
-| 8 | Stock scaffold `src/main.zig` / `src/root.zig` | Deleted at retirement | `src/` | open |
-| 9 | Frontend ↔ Tungsten coupled by the in-process Zig `api.zig` | Only `wfr_abi` text crosses the boundary, in both the host-shim and post-port configurations | host shim + backend swap | **closed for parse/verify/emit** — wfc links the Wolframite backend object and calls its mangled entry points; the link entry still forwards to the seed Ferro archive until the linker port (S7.4) |
+| 4 | `libs/backend/src/` flat 20-file directory | Layered folders: `ir/`, `sim/`, `x86/`, `obj/`, `ferro/`; `api.zig`/`root.zig` stay at `src/` root | `libs/backend/src/` layers | **closed** — `ir/` (ir, reader, verify_ir), `sim/`, `x86/` (codegen, check_codegen, disasm), `obj/` (obj_elf, obj_pe), and `ferro/` (ferro, ferro_reader, ferro_types, ferro_reloc, ferro_resolver, ferro_elf, ferro_pe) all landed; `api.zig`/`root.zig` remain at the root |
+| 5 | Enum-backed handle pools (`@backingInt`/`@fromBackingInt` idioms) | Plain u32-index newtype structs with checked constructors | `types`/symbols on both sides | **closed (re-decided)** — every ported pool uses checked u32-index handles with bounds-checked constructors (`ast.wfr`, `types.wfr`, IR module); the seed keeps its enum-backed handles as-is, since the seed is retired to the bootstrap role |
+| 6 | Anonymous struct namespaces for helper fns | Module-level free functions or closures | throughout | **closed (re-decided)** — the wfc modules use module-level free functions throughout (with small closures for loop-local state); the seed's struct namespaces stay with the retired seed |
+| 7 | Alias shims: `fmt.zig`, `smelt` alias, dual exports in `root.zig` | One formatter module, explicit names, no re-export chains | at retirement | **closed** — `compiler/fmt.zig`, the `fmt`/`smelt` aliases, and the dual test imports were removed; `formatter` and `smeltfile` are the only names |
+| 8 | Stock scaffold `src/main.zig` / `src/root.zig` | Deleted at retirement | `src/` | **closed** — the stock hello-world executable, its library module, the `run` step, and their test suites are deleted; the build graph now has ore as its only binary |
+| 9 | Frontend ↔ Tungsten coupled by the in-process Zig `api.zig` | Only `wfr_abi` text crosses the boundary, in both the host-shim and post-port configurations | host shim + backend swap | **closed** — wfc links the Wolframite backend object and drives parse → verify → emit object → link through its mangled boundary entry points; the Zig `api.zig` remains only inside the seed's own pipeline, which is the seed's role |
 | 10 | IR builder (`api.zig`) and printer as separate canonicalization paths | One spellings/canonicalization table shared by emitter, printer, and reader; round-trip tests keep them honest | emitter + `reader.wfr` | **closed (re-decided)** — the port trees cannot import across their roots, so each component owns a copy of the table: the frontend's in `compiler/wfr/emit_ir.wfr` (spellings, canonical writer, 160-snapshot round-trip) and the backend's in `libs/backend/src/wfr/ir.wfr` (printer) + `reader.wfr` (inverse spellings). Both copies are pinned byte-identical to the seed printer by the same corpus: the emitter manifest round-trip and the backend reader round-trip (`print∘parse` over all 160 snapshots). |
-| 11 | Ferro's seven files layered by accident of growth | Explicit layering inside `ferro/`: object reader → resolution → layout → executable emission | `libs/backend/src/ferro/` | open — the `ferro/` folder landed; the object reader (`be_ferro_reader.wfr`) and relocation model (`be_ferro_types.wfr`) are ported and pinned by the seed record corpus (§5.20); resolution/layout and executable emission follow |
+| 11 | Ferro's seven files layered by accident of growth | Explicit layering inside `ferro/`: object reader → resolution → layout → executable emission | `libs/backend/src/ferro/` | **closed** — the folder landed with the reader/relocation model (`ferro_reader`, `ferro_types`), resolution and layout (`ferro`, `ferro_resolver`, `ferro_reloc`), and executable emission (`ferro_elf`, `ferro_pe`); the wfc mirrors (`be_ferro_*.wfr`) follow the same layering and are pinned by the seed record corpora (§5.20, §5.21) |
 | 12 | Diagnostics constructed ad hoc per pass | One `Diagnostic` model (code, span, message, notes) shared frontend-wide from the first ported pass | `lib/diagnostics.wfr` | **closed** |
 | 13 | Zig package imports (`@import("Tungsten")`, `"compiler"`) as module glue | The wfc program rooted at `compiler/wfr/` as a relative-file module graph; ore builds the entry | `compiler/wfr/main.wfr` | **closed** — the driver's build command runs the wfc program from the request file; ore delegates to it (`--compiler`) |
-| 14 | Per-pass arena discipline implicit | Every pipeline stage owns a region; the driver resets per compilation unit — no global state; audited in the hardening sweep | wfc driver | **closed for the driver** — one command per process inside one region (asserted by allocation count in `main.wfr`); per-stage region reuse is audited in the hardening sweep |
+| 14 | Per-pass arena discipline implicit | Every pipeline stage owns a region; the driver resets per compilation unit — no global state; audited in the hardening sweep | wfc driver | **closed** — one command per process inside one region, asserted by allocation count in `main.wfr` and by every manifest check's region-release test; the post-retirement sweep re-audits per-stage reuse as its own gate |
 
 ## 4. Parity policy and harness levels
 
@@ -834,7 +836,11 @@ sources; each is a candidate backend fix, not a language change:
   ported reader/verifier consumed it. Both lowerers now bitcast a
   local-identifier operand to the source's IR type (float or pointer) before
   a conversion that inspects the source class; parameters and fields already
-  load at their own IR type and are untouched.
+  load at their own IR type and are untouched. The corollary the simulator
+  port hit: a **narrower-than-8-byte float local** cannot take that bitcast at
+  all (`i64 -> f32` is an illegal mixed-width bitcast the verifier rejects),
+  so such conversions must stay inline on the producing expression instead of
+  routing through a narrow local (`sim.wfr`'s `round_through_f32`).
 - **Float literals must round like `std.fmt.parseFloat`.** The first port
   accumulated digits in an f64 and divided by the fraction scale, which is an
   ULP off for long literals (the 2^63 guards in `comptime_eval.wfr`). The
@@ -906,11 +912,11 @@ command inside one region.
 - ore: `ore build --compiler <path|wfc|seed>` (and the `[package] compiler`
   manifest key) delegates source builds to wfc; `--ir`, `--obj`, `-o`,
   `--target` map onto the request's `ir`/`object`/`output`/`target` keys.
-  From S8.2 the delegation **default** is wfc; `--compiler seed` falls back
-  to the in-process pipeline, and a wfc binary that cannot be found falls
-  back to the seed as well (an explicitly named missing compiler is an
-  error). `--dump-image`, `--emit-annotated`, `--separate-objects`, and
-  `.wfir` input stay on the in-process seed path.
+  The delegation **default** is wfc, and ore does not compile on its own:
+  a wfc binary that cannot be found is an error, and the in-process
+  pipeline answers only to `--compiler seed` (the bootstrap path the
+  from-source build script uses). `--dump-image`, `--emit-annotated`,
+  `--separate-objects`, and `.wfir` input stay on the in-process seed path.
 - Harness: `zig build parity -- --compiler-file <path>` runs the
   external-producer protocol through the request file; `--compiler <path>`
   keeps its argv contract for producers that have one.
@@ -1020,6 +1026,23 @@ for the runtime tree; exceeding either fails the gate. The gap against the
 seed is the debug-codegen cost of running the compiler on itself — the check
 phase dominated until the binding lookup above was indexed.
 
+### 4.1.4 The retirement gate
+
+CI runs two pipelines per OS: the seed gate (`zig build test`) and the
+self-hosted gate. The self-hosted gate is two scripts:
+
+- `scripts/build-wfc.ps1` — build the seed, then the whole toolchain from
+  source (§4.1.3's ladder). Runs under PowerShell/pwsh on Windows and Linux.
+- `scripts/verify-selfhost.ps1` — the self-hosted toolchain tests itself:
+  `wfc test` over every parity suite under `compiler/wfr/` and
+  `libs/backend/src/wfr/` (each suite is compiled by wfc and its test decls
+  run against the Wolframite-built runtime), then the whole parity corpus
+  through the harness's external producer,
+  `wolframite-parity --compiler-file <wfc> --no-run` — every case compiled
+  twice by wfc, H1–H6 snapshots compared byte for byte against the
+  seed-generated baselines. Run cases stay on the seed producer (§4.1.2):
+  `--no-run` compares only the non-run artifacts.
+
 ### 4.2 Explicit baseline divergences
 
 The following current behaviors are recorded, not hidden by the green harness:
@@ -1028,13 +1051,18 @@ The following current behaviors are recorded, not hidden by the green harness:
   name. It is an H1–H3 rejection snapshot; the other runtime fences use H1–H6.
 - `examples/link_description.wfr` intentionally has no `main`, so it ends at
   H6. Documentation snippets likewise have no linked-run requirement.
-- Thirteen Linux example runs currently terminate with `SEGV`:
-  `aggregate_args`, `aggregate_returns`, `bootstrap/main`, `closures`,
-  `composition`, `definite_initialization`, `error_propagation`, `file_io`,
-  `pipeline`, `regions`, `runtime`, `strings`, and `wfr_abi_host`. Their actual
-  status and streams are locked as baselines; this does not claim intended
-  behavioral correctness. The bootstrap `golden.out` equality assertion is
-  therefore native-Windows-only until that seed behavior is fixed.
+- Thirteen Linux example runs terminate with `SEGV` when linked against the
+  **Zig-built** runtime (the fresh-tree seed link): `aggregate_args`,
+  `aggregate_returns`, `bootstrap/main`, `closures`, `composition`,
+  `definite_initialization`, `error_propagation`, `file_io`, `pipeline`,
+  `regions`, `runtime`, `strings`, and `wfr_abi_host`. Their status and
+  streams are locked as baselines because the harness on a fresh tree links
+  the Zig archive. The **Wolframite-built** runtime does not reproduce the
+  fault: every listed program linked against it runs the intended behavior,
+  matching the Windows baselines (status and streams included; verified over
+  the whole list). The bootstrap `golden.out` equality assertion therefore
+  stays native-Windows-only — it must hold on a fresh tree, where the Zig
+  runtime is what links.
 - `array_bounds`, `slice_bounds`, and `slice_range_bounds` terminate with
   `TRAP` on Linux. Those are the examples' intended bounds-failure paths, not
   divergences.
@@ -1080,17 +1108,16 @@ The following current behaviors are recorded, not hidden by the green harness:
   Wolframite-built one (`scripts/build-wfc.ps1` packages it after `zig
   build`); both pipelines then link that same archive, and all 44 linked
   corpus binaries are byte-identical (`scripts/verify-wfc-parity.ps1`).
-- The memory-safety corpus loses one locationless escape diagnostic against
-  the seed on two fixtures: `tests/parity/memory_safety/local_escape_errors.wfr`
-  (13 seed errors, 12 port errors) and `region_escape_errors.wfr` (7 seed
-  errors, 6 port errors). In each, the missing seed diagnostic carries the
-  `0:0` span and follows a closure-capture `RegionReturnEscape` report (the
-  `return || text` sites), so the port's escape checker under-reports one
-  locationless finding for a captured local. The divergence predates the
-  whole-toolchain fixed point (the seed-built pipeline at the last committed
-  tree reproduces it, on both runtimes, with identical record bytes); the
-  other 128 memory-safety records and the 162 generic-sweep records match
-  byte for byte. Recorded as an open checker investigation.
+- ~~The memory-safety corpus loses one locationless escape diagnostic against
+  the seed on two fixtures~~ **fixed.** The escape checker re-derived a
+  closure's captures by walking its body, and that walk mistook the node's
+  recorded env list (the capture set the checker stores for the lowerer) for
+  closure-local bindings — so every captured binding was excluded and a
+  returning closure never carried an origin. `escape_check.wfr` now reads the
+  recorded env list the way the seed reads `cl.env`, and the two fixtures
+  (`local_escape_errors.wfr`, `region_escape_errors.wfr`) match the seed
+  records byte for byte; the other 128 memory-safety records and the 162
+  generic-sweep records are unchanged.
 - `examples/wfr_abi_host.wfr` builds under the seed (`ore build --compiler
   seed`) but wfc's linker rejects it with `UndefinedSymbol`: seed's
   `src/ore/link.zig` adds Zig's multi-member `wfr_abi_host.lib` on demand when
@@ -1487,3 +1514,16 @@ byte-equal before writing); the manifest check is
 also verifies ambient-region release. The resolver's undefined-symbol message
 itself moves to the link driver (S7.4), which owns user-facing diagnostics;
 the ported resolver returns the name list instead of printing.
+
+### 5.22 Ferro executable-emission inputs (linker)
+
+`libs/backend/src/wfr/be_ferro_exec_parity.manifest` maps five cases to one
+combined seed-generated `wfr-ferro-exec 1` record in
+`tests/parity/ferro/exec_expected.txt`: the hello program as an ELF64 and a
+PE/COFF executable, a two-object program for both formats, and the PE GUI
+flavor. Each case merges the corpus program objects with a runtime stand-in
+(`ferro_link_runtime_*.wfir`), builds the executable image through
+`be_ferro_elf`/`be_ferro_pe`, and pins the complete image bytes. The seed
+producer is `zig build parity -- ferro-exec <manifest> <output-file>` (two
+runs, byte-equal before writing); the manifest check is
+`zig build ore -- test libs/backend/src/wfr/be_ferro_exec_parity.wfr`.

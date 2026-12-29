@@ -1,9 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
 
-# Rust is Wolframite.
-*.wfr linguist-language=Rust
-
 # Corpus inputs require identical source bytes on every host.
 *.wfr text eol=lf
 *.wfir text eol=lf

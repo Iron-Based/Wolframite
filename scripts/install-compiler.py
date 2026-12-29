@@ -3,9 +3,9 @@
 
 Copies the built artifacts from zig-out/ to the platform install location:
 
-* Windows: %USERPROFILE%\wolframite\{bin,lib}  (ore.exe, Wolframite.exe, runtime/toolchain .lib files)
+* Windows: %USERPROFILE%\wolframite\{bin,lib}  (ore.exe, runtime/toolchain .lib files)
 * Unix:    /usr/local/wolframite\{bin,lib} when root, else $HOME/wolframite\{bin,lib}
-           (ore, Wolframite, runtime/toolchain .a files)
+           (ore, runtime/toolchain .a files)
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ ZIG_OUT = Path("zig-out")
 BIN_SRC = ZIG_OUT / "bin"
 LIB_SRC = ZIG_OUT / "lib"
 
-BINARIES = ("ore", "Wolframite")
+BINARIES = ("ore",)
 LIB_NAMES = {
     "windows": ("wfr_std.lib", "wfr_abi_host.lib"),
     "posix": ("libwfr_std.a", "libwfr_abi_host.a"),

@@ -275,96 +275,14 @@ fn is_string_type(ctx: &check_context.Checker, ty: types.TypeIdx) -> bool {
     return elem.kind == types.int_kind() as u8 && elem.signed == 0 && elem.bits == 8
 }
 
-fn append_unique(items: &mut list.List[u32], value: u32) -> bool {
-    mut index: usize = 0
-    while index < items.len {
-        if list.read_at[u32](items.data, index) == value { return true }
-        index += 1 as usize
-    }
-    let appended = { list.append(items, value) }
-    return match appended { Ok(_) => true, Err(_) => false }
-}
-
-fn contains(items: &list.List[u32], value: u32) -> bool {
-    mut index: usize = 0
-    while index < items.len {
-        if list.read_at[u32](items.data, index) == value { return true }
-        index += 1 as usize
-    }
-    return false
-}
-
-fn collect_locals(analyzer: &mut EscapeAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, locals: &mut list.List[u32]) {
-    if idx == 0 { return }
-    let node = check_context.node_at(&graph.*, idx)
-    if node.kind == ast.fn_decl_kind() as u8 { return }
-    if node.kind == ast.let_stmt_kind() as u8 || node.kind == ast.for_range_kind() as u8 || node.kind == ast.for_each_kind() as u8 || node.kind == ast.param_kind() as u8 {
-        if !append_unique(locals, idx) { analyzer.failed = 1 }
-    } else if node.kind == ast.identifier_kind() as u8 {
-        {
-            mut decl: u32 = 0
-            if canonical_decl(&ctx.*, &graph.*, idx, &mut decl) && decl == idx {
-                if !append_unique(locals, idx) { analyzer.failed = 1 }
-            }
-        }
-    }
-    if node.child0 != 0 { collect_locals(analyzer, ctx, graph, node.child0, locals) }
-    if node.child1 != 0 { collect_locals(analyzer, ctx, graph, node.child1, locals) }
-    if node.child2 != 0 { collect_locals(analyzer, ctx, graph, node.child2, locals) }
-    if node.child3 != 0 { collect_locals(analyzer, ctx, graph, node.child3, locals) }
-    if node.child4 != 0 { collect_locals(analyzer, ctx, graph, node.child4, locals) }
-    let list0 = check_context.list0_value(node)
-    let list1 = check_context.list1_value(node)
-    mut index: usize = 0
-    while index < list0.len {
-        collect_locals(analyzer, ctx, graph, list.read_at[ast.NodeIdx](list0.data, index).value, locals)
-        index += 1 as usize
-    }
-    index = 0
-    while index < list1.len {
-        collect_locals(analyzer, ctx, graph, list.read_at[ast.NodeIdx](list1.data, index).value, locals)
-        index += 1 as usize
-    }
-}
-
-fn collect_captures_walk(analyzer: &mut EscapeAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, locals: &list.List[u32], captures: &mut list.List[u32]) {
-    if idx == 0 { return }
-    let node = check_context.node_at(&graph.*, idx)
-    if node.kind == ast.fn_decl_kind() as u8 { return }
-    if node.kind == ast.identifier_kind() as u8 {
-        {
-            mut decl: u32 = 0
-            if canonical_decl(&ctx.*, &graph.*, idx, &mut decl) && !contains(&locals.*, decl) {
-                if !append_unique(captures, decl) { analyzer.failed = 1 }
-            }
-        }
-    }
-    if node.child0 != 0 { collect_captures_walk(analyzer, ctx, graph, node.child0, locals, captures) }
-    if node.child1 != 0 { collect_captures_walk(analyzer, ctx, graph, node.child1, locals, captures) }
-    if node.child2 != 0 { collect_captures_walk(analyzer, ctx, graph, node.child2, locals, captures) }
-    if node.child3 != 0 { collect_captures_walk(analyzer, ctx, graph, node.child3, locals, captures) }
-    if node.child4 != 0 { collect_captures_walk(analyzer, ctx, graph, node.child4, locals, captures) }
-    let list0 = check_context.list0_value(node)
-    let list1 = check_context.list1_value(node)
-    mut index: usize = 0
-    while index < list0.len {
-        collect_captures_walk(analyzer, ctx, graph, list.read_at[ast.NodeIdx](list0.data, index).value, locals, captures)
-        index += 1 as usize
-    }
-    index = 0
-    while index < list1.len {
-        collect_captures_walk(analyzer, ctx, graph, list.read_at[ast.NodeIdx](list1.data, index).value, locals, captures)
-        index += 1 as usize
-    }
-}
-
 fn closure_captures(analyzer: &mut EscapeAnalyzer, ctx: &check_context.Checker, graph: &module_graph.ModuleGraph, idx: u32, captures: &mut list.List[u32]) {
     captures.* = list.new[u32]()
-    {
-        mut locals = list.new[u32]()
-        { collect_locals(analyzer, ctx, graph, idx, &mut locals) }
-        let node = check_context.node_at(&graph.*, idx)
-        { collect_captures_walk(analyzer, ctx, graph, node.child0, &locals, captures) }
+    let node = check_context.node_at(&graph.*, idx)
+    let env = check_context.list1_value(node)
+    mut index: usize = 0
+    while index < env.len {
+        let _ = list.append(captures, list.read_at[ast.NodeIdx](env.data, index).value)
+        index += 1 as usize
     }
 }
 

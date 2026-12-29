@@ -23,11 +23,35 @@ jobs:
         with:
           version: 0.17.1
 
-      - name: Run all tests
+      - name: Run all seed tests
         run: zig build test
 
+  selfhost:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      # Build the seed, then the whole toolchain from source: the ladder ends
+      # at a wfc whose frontend, backend, linker, and runtime are all
+      # Wolframite.
+      - name: Build wfc from source
+        run: pwsh scripts/build-wfc.ps1
+
+      - name: Self-hosted test suite and parity corpus through wfc
+        run: pwsh scripts/verify-selfhost.ps1
+
   publish:
-    needs: test
+    needs: [test, selfhost]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:

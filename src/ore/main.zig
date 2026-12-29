@@ -1,13 +1,12 @@
 //! ore — the Wolframite package manager.
 //!
-//! A multi-file build tool wrapping the full compiler pipeline (see
-//! `compile.zig`) or the frontend-independent `.wfir` reader. Builds follow a
-//! source entry's recursive import graph, link via Ferro, and execute previously
-//! built programs with `run`. Also provides
-//! package scaffolding (`init`), zero-config cross-compilation to a target triple
+//! Builds delegate to the self-hosted wfc binary by default; the in-process
+//! seed pipeline (`compile.zig`) answers only to `--compiler seed` and
+//! bootstraps wfc from source. Also provides the frontend-independent `.wfir`
+//! path, package scaffolding (`init`), cross-compilation to a target triple
 //! (`build --target <triple>`, see `docs/cross-compilation.md`), and a
 //! self-update command that installs new ore releases (which bundle the
-//! compiler) from GitHub (`update`).
+//! seed) from GitHub (`update`).
 
 const std = @import("std");
 const Io = std.Io;
@@ -266,17 +265,16 @@ fn cmdBuild(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
     const source_path = (try resolveSource(gpa, io, file)) orelse return 2;
 
     // The delegation path: an explicit --compiler flag wins over the
-    // manifest's `compiler` key; the default is the self-hosted wfc. A
-    // missing wfc binary falls back to the in-process seed pipeline so a
-    // fresh tree (and CI, which does not build wfc) keeps building; an
-    // explicitly requested compiler that is missing is an error.
+    // manifest's `compiler` key; the default is the self-hosted wfc. ore
+    // does not compile on its own — the in-process seed pipeline answers
+    // only to `--compiler seed` (the bootstrap path).
     const compiler_path = blk: {
         const given = compiler_given orelse (try manifestCompiler(gpa, io)) orelse "wfc";
         if (std.mem.eql(u8, given, "seed")) break :blk null;
         if (resolveCompilerPath(gpa, io, given)) |wfc| break :blk wfc;
-        if (compiler_given == null and (try manifestCompiler(gpa, io)) == null) break :blk null;
         reportErr(io, "error: could not find the '{s}' compiler binary\n", .{given});
-        reportErr(io, "       build it with `ore build compiler/wfr/main.wfr --emit-bin -o wfr-bin/wfc.exe`\n", .{});
+        reportErr(io, "       build the toolchain from source with scripts/build-wfc.ps1\n", .{});
+        reportErr(io, "       or pass `--compiler seed` for the in-process seed pipeline\n", .{});
         return 2;
     };
     if (compiler_path) |wfc| {
@@ -1500,10 +1498,11 @@ fn printBuildHelp(io: Io) void {
         \\      --compiler <path>  Delegate compilation to the self-hosted wfc
         \\                         binary at <path>, or `--compiler wfc` for
         \\                         the well-known wfr-bin location. This is
-        \\                         the default; `seed` falls back to the
-        \\                         in-process seed pipeline. The [package]
-        \\                         compiler manifest key does the same
-        \\                         without the flag.
+        \\                         the default: a missing wfc binary is an
+        \\                         error, and `seed` selects the in-process
+        \\                         seed pipeline (the bootstrap path). The
+        \\                         [package] compiler manifest key does the
+        \\                         same without the flag.
         \\      --dump-image       Print Ferro's merged image (section sizes,
         \\                         symbol addresses, relocations before/after)
         \\                         to stderr before writing the executable
