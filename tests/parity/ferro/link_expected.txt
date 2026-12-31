@@ -363,7 +363,8 @@ tls 0 0 8
 sites 0 1
 thunks 0
 desc 0 0
-symbols 32
+symbols 33
+symbol 1$.bss .data 2248
 symbol 1$.data .data 2105
 symbol 1$.text .text 227
 symbol 1$__wfr_m0_$str_0 .data 2137
@@ -1691,40 +1692,42 @@ sections 3
 section 0 .text off=0 size=1864 flags=0 type=0 align=1 content=1864
 section 1 .data off=0 size=143 flags=0 type=0 align=1 content=143
 section 2 .bss off=0 size=0 flags=0 type=0 align=1 content=0
-symbols 33
+symbols 35
 symbol 0 .text sec=.text value=0 size=15 binding=global
 symbol 1 .data sec=.data value=0 size=76 binding=global
-symbol 2 wfr_std_print sec=.data value=0 size=4 binding=global
-symbol 3 wfr_std_alloc sec=.data value=4 size=4 binding=global
-symbol 4 wfr_std_allocation_count sec=.data value=8 size=4 binding=global
-symbol 5 wfr_std_assert sec=.data value=12 size=4 binding=global
-symbol 6 wfr_std_file_exists sec=.data value=16 size=4 binding=global
-symbol 7 wfr_std_file_read sec=.data value=20 size=4 binding=global
-symbol 8 wfr_std_file_write sec=.data value=24 size=4 binding=global
-symbol 9 wfr_std_itoa sec=.data value=28 size=4 binding=global
-symbol 10 wfr_std_memcpy sec=.data value=32 size=4 binding=global
-symbol 11 wfr_std_panic sec=.data value=36 size=4 binding=global
-symbol 12 wfr_std_region_alloc_outer sec=.data value=40 size=4 binding=global
-symbol 13 wfr_std_region_new sec=.data value=44 size=4 binding=global
-symbol 14 wfr_std_region_reset sec=.data value=48 size=4 binding=global
-symbol 15 wfr_std_string_compare sec=.data value=52 size=4 binding=global
-symbol 16 wfr_std_string_concat sec=.data value=56 size=4 binding=global
-symbol 17 wfr_std_string_eq sec=.data value=60 size=4 binding=global
-symbol 18 wfr_std_string_len sec=.data value=64 size=4 binding=global
-symbol 19 wfr_std_utoa sec=.data value=68 size=4 binding=global
-symbol 20 wfr_std_write sec=.data value=72 size=4 binding=global
-symbol 21 _provider sec=.text value=0 size=15 binding=global
-symbol 22 .text sec=.text value=15 size=1849 binding=global
-symbol 23 .data sec=.data value=76 size=67 binding=global
-symbol 24 __wfr_m0_threshold sec=.data value=76 size=8 binding=global
-symbol 25 __wfr_m0_table sec=.data value=84 size=24 binding=global
-symbol 26 __wfr_m0_$str_0 sec=.data value=108 size=11 binding=global
-symbol 27 __wfr_m0_message sec=.data value=119 size=16 binding=global
-symbol 28 __wfr_m0_counter sec=.data value=135 size=8 binding=global
-symbol 29 wfr_std_print sec=- value=0 size=0 binding=global
-symbol 30 ___wfr_m0_bump sec=.text value=15 size=136 binding=global
-symbol 31 ___wfr_m0_lookup sec=.text value=151 size=199 binding=global
-symbol 32 _main sec=.text value=350 size=1514 binding=global
+symbol 2 .bss sec=.bss value=0 size=0 binding=global
+symbol 3 wfr_std_print sec=.data value=0 size=4 binding=global
+symbol 4 wfr_std_alloc sec=.data value=4 size=4 binding=global
+symbol 5 wfr_std_allocation_count sec=.data value=8 size=4 binding=global
+symbol 6 wfr_std_assert sec=.data value=12 size=4 binding=global
+symbol 7 wfr_std_file_exists sec=.data value=16 size=4 binding=global
+symbol 8 wfr_std_file_read sec=.data value=20 size=4 binding=global
+symbol 9 wfr_std_file_write sec=.data value=24 size=4 binding=global
+symbol 10 wfr_std_itoa sec=.data value=28 size=4 binding=global
+symbol 11 wfr_std_memcpy sec=.data value=32 size=4 binding=global
+symbol 12 wfr_std_panic sec=.data value=36 size=4 binding=global
+symbol 13 wfr_std_region_alloc_outer sec=.data value=40 size=4 binding=global
+symbol 14 wfr_std_region_new sec=.data value=44 size=4 binding=global
+symbol 15 wfr_std_region_reset sec=.data value=48 size=4 binding=global
+symbol 16 wfr_std_string_compare sec=.data value=52 size=4 binding=global
+symbol 17 wfr_std_string_concat sec=.data value=56 size=4 binding=global
+symbol 18 wfr_std_string_eq sec=.data value=60 size=4 binding=global
+symbol 19 wfr_std_string_len sec=.data value=64 size=4 binding=global
+symbol 20 wfr_std_utoa sec=.data value=68 size=4 binding=global
+symbol 21 wfr_std_write sec=.data value=72 size=4 binding=global
+symbol 22 _provider sec=.text value=0 size=15 binding=global
+symbol 23 .text sec=.text value=15 size=1849 binding=global
+symbol 24 .data sec=.data value=76 size=67 binding=global
+symbol 25 .bss sec=.bss value=0 size=0 binding=global
+symbol 26 __wfr_m0_threshold sec=.data value=76 size=8 binding=global
+symbol 27 __wfr_m0_table sec=.data value=84 size=24 binding=global
+symbol 28 __wfr_m0_$str_0 sec=.data value=108 size=11 binding=global
+symbol 29 __wfr_m0_message sec=.data value=119 size=16 binding=global
+symbol 30 __wfr_m0_counter sec=.data value=135 size=8 binding=global
+symbol 31 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 32 ___wfr_m0_bump sec=.text value=15 size=136 binding=global
+symbol 33 ___wfr_m0_lookup sec=.text value=151 size=199 binding=global
+symbol 34 _main sec=.text value=350 size=1514 binding=global
 relocations 16
 reloc 0 sec=1 off=43 sym=__wfr_m0_counter kind=pc32 addend=-4
 reloc 1 sec=1 off=112 sym=__wfr_m0_counter kind=pc32 addend=-4

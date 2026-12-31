@@ -558,7 +558,20 @@ fn runCompilerForArtifact(
         if (captured.len > 0 and !builtin.is_test) reportErr(io, "{s}", .{captured});
     }
     switch (term) {
-        .exited => |code| return code,
+        .exited => |code| {
+            // The WFR linker writes ELF executables with the default file mode,
+            // unlike the seed's `writeExecutableElfToFile`. Mark delegated
+            // outputs executable so they can be run by the build scripts.
+            if (code == 0 and std.mem.eql(u8, output_key, "output") and builtin.os.tag != .windows) {
+                std.Io.Dir.cwd().setFilePermissions(
+                    io,
+                    artifact_path,
+                    @fromBackingInt(0o755),
+                    .{},
+                ) catch {};
+            }
+            return code;
+        },
         else => {
             reportErr(io, "error: '{s}' terminated abnormally\n", .{compiler_path});
             return 1;

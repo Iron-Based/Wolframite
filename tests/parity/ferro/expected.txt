@@ -1214,39 +1214,41 @@ format pe_coff
 sections 2
 section 0 .text off=0 size=12718 flags=0 type=0 align=1 content=12718
 section 1 .data off=0 size=138 flags=0 type=0 align=1 content=138
-symbols 32
+symbols 34
 symbol 0 .text sec=.text value=0 size=227 binding=global
 symbol 1 .data sec=.data value=0 size=14 binding=global
-symbol 2 __wfr_m0_$str_0 sec=.data value=0 size=14 binding=global
-symbol 3 wfr_std_print sec=- value=0 size=0 binding=global
-symbol 4 _main sec=.text value=0 size=227 binding=global
-symbol 5 .text sec=.text value=227 size=12491 binding=global
-symbol 6 .data sec=.data value=14 size=124 binding=global
-symbol 7 __wfr_m0_global_letters sec=.data value=14 size=2 binding=global
-symbol 8 __wfr_m0_$str_0 sec=.data value=16 size=6 binding=global
-symbol 9 __wfr_m0_$str_1 sec=.data value=22 size=4 binding=global
-symbol 10 __wfr_m0_$str_2 sec=.data value=26 size=4 binding=global
-symbol 11 __wfr_m0_$str_3 sec=.data value=30 size=8 binding=global
-symbol 12 __wfr_m0_$str_4 sec=.data value=38 size=7 binding=global
-symbol 13 __wfr_m0_$str_5 sec=.data value=45 size=14 binding=global
-symbol 14 __wfr_m0_$str_6 sec=.data value=59 size=4 binding=global
-symbol 15 __wfr_m0_$str_7 sec=.data value=63 size=4 binding=global
-symbol 16 __wfr_m0_$str_8 sec=.data value=67 size=7 binding=global
-symbol 17 __wfr_m0_$str_9 sec=.data value=74 size=4 binding=global
-symbol 18 __wfr_m0_$str_10 sec=.data value=78 size=3 binding=global
-symbol 19 __wfr_m0_$str_11 sec=.data value=81 size=4 binding=global
-symbol 20 __wfr_m0_$str_12 sec=.data value=85 size=21 binding=global
-symbol 21 __wfr_m0_$str_13 sec=.data value=106 size=21 binding=global
-symbol 22 __wfr_m0_$str_14 sec=.data value=127 size=11 binding=global
-symbol 23 wfr_std_string_compare sec=- value=0 size=0 binding=global
-symbol 24 wfr_std_string_concat sec=- value=0 size=0 binding=global
-symbol 25 wfr_std_string_len sec=- value=0 size=0 binding=global
-symbol 26 wfr_std_string_eq sec=- value=0 size=0 binding=global
-symbol 27 wfr_std_itoa sec=- value=0 size=0 binding=global
-symbol 28 wfr_std_utoa sec=- value=0 size=0 binding=global
-symbol 29 wfr_std_print sec=- value=0 size=0 binding=global
-symbol 30 ___wfr_m0_byte_sum sec=.text value=227 size=733 binding=global
-symbol 31 _main sec=.text value=960 size=11758 binding=global
+symbol 2 .bss sec=.bss value=0 size=0 binding=global
+symbol 3 __wfr_m0_$str_0 sec=.data value=0 size=14 binding=global
+symbol 4 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 5 _main sec=.text value=0 size=227 binding=global
+symbol 6 .text sec=.text value=227 size=12491 binding=global
+symbol 7 .data sec=.data value=14 size=124 binding=global
+symbol 8 .bss sec=.bss value=0 size=0 binding=global
+symbol 9 __wfr_m0_global_letters sec=.data value=14 size=2 binding=global
+symbol 10 __wfr_m0_$str_0 sec=.data value=16 size=6 binding=global
+symbol 11 __wfr_m0_$str_1 sec=.data value=22 size=4 binding=global
+symbol 12 __wfr_m0_$str_2 sec=.data value=26 size=4 binding=global
+symbol 13 __wfr_m0_$str_3 sec=.data value=30 size=8 binding=global
+symbol 14 __wfr_m0_$str_4 sec=.data value=38 size=7 binding=global
+symbol 15 __wfr_m0_$str_5 sec=.data value=45 size=14 binding=global
+symbol 16 __wfr_m0_$str_6 sec=.data value=59 size=4 binding=global
+symbol 17 __wfr_m0_$str_7 sec=.data value=63 size=4 binding=global
+symbol 18 __wfr_m0_$str_8 sec=.data value=67 size=7 binding=global
+symbol 19 __wfr_m0_$str_9 sec=.data value=74 size=4 binding=global
+symbol 20 __wfr_m0_$str_10 sec=.data value=78 size=3 binding=global
+symbol 21 __wfr_m0_$str_11 sec=.data value=81 size=4 binding=global
+symbol 22 __wfr_m0_$str_12 sec=.data value=85 size=21 binding=global
+symbol 23 __wfr_m0_$str_13 sec=.data value=106 size=21 binding=global
+symbol 24 __wfr_m0_$str_14 sec=.data value=127 size=11 binding=global
+symbol 25 wfr_std_string_compare sec=- value=0 size=0 binding=global
+symbol 26 wfr_std_string_concat sec=- value=0 size=0 binding=global
+symbol 27 wfr_std_string_len sec=- value=0 size=0 binding=global
+symbol 28 wfr_std_string_eq sec=- value=0 size=0 binding=global
+symbol 29 wfr_std_itoa sec=- value=0 size=0 binding=global
+symbol 30 wfr_std_utoa sec=- value=0 size=0 binding=global
+symbol 31 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 32 ___wfr_m0_byte_sum sec=.text value=227 size=733 binding=global
+symbol 33 _main sec=.text value=960 size=11758 binding=global
 relocations 52
 reloc 0 sec=1 off=28 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
 reloc 1 sec=1 off=181 sym=wfr_std_print kind=pc32 addend=-4
@@ -1306,15 +1308,16 @@ format elf64
 sections 2
 section 0 .text off=0 size=440 flags=0 type=0 align=1 content=440
 section 1 .data off=0 size=28 flags=0 type=0 align=1 content=28
-symbols 8
+symbols 9
 symbol 0 __wfr_m0_$str_0 sec=.data value=0 size=14 binding=global
 symbol 1 wfr_std_print sec=- value=0 size=0 binding=global
 symbol 2 _main sec=.text value=0 size=213 binding=global
 symbol 3 .text sec=.text value=213 size=227 binding=global
 symbol 4 .data sec=.data value=14 size=14 binding=global
-symbol 5 __wfr_m0_$str_0 sec=.data value=14 size=14 binding=global
-symbol 6 wfr_std_print sec=- value=0 size=0 binding=global
-symbol 7 _main sec=.text value=213 size=227 binding=global
+symbol 5 .bss sec=.bss value=0 size=0 binding=global
+symbol 6 __wfr_m0_$str_0 sec=.data value=14 size=14 binding=global
+symbol 7 wfr_std_print sec=- value=0 size=0 binding=global
+symbol 8 _main sec=.text value=213 size=227 binding=global
 relocations 4
 reloc 0 sec=1 off=28 sym=__wfr_m0_$str_0 kind=pc32 addend=-4
 reloc 1 sec=1 off=174 sym=wfr_std_print kind=pc32 addend=-4

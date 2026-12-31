@@ -147,6 +147,7 @@ than being silently redirected.
 ```wfr
 extern fn wfr_std_file_read(path: String, dst: String) -> i64
 extern fn wfr_std_file_write(path: String, data: String) -> i64
+extern fn wfr_std_file_write_executable(path: String, data: String) -> i64
 extern fn wfr_std_file_exists(path: String) -> i32
 extern fn wfr_std_file_delete(path: String) -> i64
 ```
@@ -175,6 +176,9 @@ of these negative codes on failure:
   active region, so the bytes live until that region resets.
 - `wfr_std_file_write(path, data)` creates or truncates the file at `path` and writes all
   of `data`, returning the byte count (`0` for empty input, which still creates the file).
+- `wfr_std_file_write_executable(path, data)` is the same write, but a freshly created
+  file gets mode `0755` on Linux so linked programs start; on Windows it is identical to
+  `wfr_std_file_write`. The linker's executable writers use this spelling.
 - `wfr_std_file_exists(path)` returns `1` when the path exists and can be queried, `0`
   otherwise — any failure (missing path, unreadable parent, overlong path) reports `0`.
 - `wfr_std_file_delete(path)` removes the file, returning `1` on success or a negative

@@ -43,29 +43,48 @@ module
         .body none
     [2]
       fn_decl
-        .name source=0 span=136..155 text="wfr_std_file_exists"
+        .name source=0 span=136..165 text="wfr_std_file_write_executable"
         .generic_params []
         .params
           [0]
             param
-              .name source=0 span=156..160 text="path"
+              .name source=0 span=166..170 text="path"
               .ty
-                identifier source=0 span=162..168 text="String"
+                identifier source=0 span=172..178 text="String"
+          [1]
+            param
+              .name source=0 span=180..184 text="data"
+              .ty
+                identifier source=0 span=186..192 text="String"
         .return_type
-          identifier source=0 span=173..176 text="i32"
+          identifier source=0 span=197..200 text="i64"
         .is_extern true
         .body none
     [3]
       fn_decl
-        .name source=0 span=187..206 text="wfr_std_file_delete"
+        .name source=0 span=211..230 text="wfr_std_file_exists"
         .generic_params []
         .params
           [0]
             param
-              .name source=0 span=207..211 text="path"
+              .name source=0 span=231..235 text="path"
               .ty
-                identifier source=0 span=213..219 text="String"
+                identifier source=0 span=237..243 text="String"
         .return_type
-          identifier source=0 span=224..227 text="i64"
+          identifier source=0 span=248..251 text="i32"
+        .is_extern true
+        .body none
+    [4]
+      fn_decl
+        .name source=0 span=262..281 text="wfr_std_file_delete"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=282..286 text="path"
+              .ty
+                identifier source=0 span=288..294 text="String"
+        .return_type
+          identifier source=0 span=299..302 text="i64"
         .is_extern true
         .body none
