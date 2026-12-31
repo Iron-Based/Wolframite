@@ -172,13 +172,15 @@ fn cmd_test(req: &mut request.Request) -> i32 {
     // "error: compilation failed" line are already on stderr.
     let view = &req.*
     mut artifact = ""
-    let built = { driver.build_request(view, 1, &mut artifact) }
+    let built = { driver.build_request(view, 1, view.failures_only, &mut artifact) }
     if built != 0 {
         { write_stderr("test result: FAILED (compile/link)\n") }
         return 1
     }
 
-    { print("test: running '" + artifact + "'") }
+    if view.failures_only == 0 {
+        { print("test: running '" + artifact + "'") }
+    }
     let status = { run_program(artifact, view.args_data, request.arg_count(view)) }
     if status == spawn_failed() {
         { write_stderr("error: could not start '" + artifact + "'\n") }
@@ -190,7 +192,9 @@ fn cmd_test(req: &mut request.Request) -> i32 {
         return 1
     }
     if status == 0 {
-        { print("test result: ok") }
+        if view.failures_only == 0 {
+            { print("test result: ok") }
+        }
         return 0
     }
     { write_stderr("test result: FAILED (exit code " + itoa(status) + ")\n") }

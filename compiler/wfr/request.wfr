@@ -46,6 +46,7 @@ struct Request {
     args_capacity: usize,
     run: u8,
     test_mode: u8,
+    failures_only: u8,
     runtime_exports: u8,
     sys_exports: u8,
 }
@@ -93,6 +94,7 @@ fn empty() -> Request {
         .args_capacity = 0,
         .run = 0,
         .test_mode = 0,
+        .failures_only = 0,
         .runtime_exports = 0,
         .sys_exports = 0,
     }
@@ -283,6 +285,8 @@ fn parse(text: String, out: &mut Request) -> bool {
             out.run = 0
         } else if string_eq(key, "test") {
             out.test_mode = 1
+        } else if string_eq(key, "failures-only") {
+            out.failures_only = 1
         } else if string_eq(key, "runtime-exports") {
             out.runtime_exports = 1
         } else if string_eq(key, "sys-exports") {
@@ -367,6 +371,18 @@ test "the test flag builds in test mode" {
         mut plain = empty()
         { assert(parse("command test\nsource x\n", &mut plain)) }
         assert(plain.test_mode == 0)
+    }
+}
+
+test "failures-only parses as a bare key" {
+    region work {
+        let text = "command test\nsource examples/imports.wfr\ntarget x86_64-unknown-linux\ntest\nfailures-only\n"
+        mut req = empty()
+        { assert(parse(text, &mut req)) }
+        assert(req.failures_only == 1)
+        mut plain = empty()
+        { assert(parse("command test\nsource x\n", &mut plain)) }
+        assert(plain.failures_only == 0)
     }
 }
 

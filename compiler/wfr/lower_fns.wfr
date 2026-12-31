@@ -376,9 +376,12 @@ fn generate_test_main(lo: &mut lower.Lowerer) {
         let name = { lower.test_name_at(lo, index) }
         let prefix = "test: " + name + "\n"
         let prefix_val = lower.build_string_literal(lo, prefix)
-        mut call_args = list.new[u32]()
-        { let _ = list.append[u32](&mut call_args, prefix_val) }
-        { let _ = lower.b_extern_call(lo, "wfr_std_write_string", lo.void_ty, call_args.data, call_args.len) }
+
+        if lo.failures_only == 0 {
+            mut call_args = list.new[u32]()
+            { let _ = list.append[u32](&mut call_args, prefix_val) }
+            { let _ = lower.b_extern_call(lo, "wfr_std_write_string", lo.void_ty, call_args.data, call_args.len) }
+        }
 
         let reset = lower.b_int_const(lo, lo.i64_ty, 0)
         { let _ = lower.b_store(lo, lo.i64_ty, failed_slot, reset) }
@@ -400,14 +403,21 @@ fn generate_test_main(lo: &mut lower.Lowerer) {
         { let _ = lower.b_cond_br(lo, is_failed, fail_block, ok_block) }
 
         { lower.b_set_block(lo, ok_block) }
-        let ok_val = lower.build_string_literal(lo, "  ok\n")
-        mut ok_args = list.new[u32]()
-        { let _ = list.append[u32](&mut ok_args, ok_val) }
-        { let _ = lower.b_extern_call(lo, "wfr_std_write_string", lo.void_ty, ok_args.data, ok_args.len) }
+        if lo.failures_only == 0 {
+            let ok_val = lower.build_string_literal(lo, "  ok\n")
+            mut ok_args = list.new[u32]()
+            { let _ = list.append[u32](&mut ok_args, ok_val) }
+            { let _ = lower.b_extern_call(lo, "wfr_std_write_string", lo.void_ty, ok_args.data, ok_args.len) }
+        }
         { let _ = lower.b_br(lo, merge_block) }
         lo.block_terminated = 1
 
         { lower.b_set_block(lo, fail_block) }
+        if lo.failures_only != 0 {
+            mut name_args = list.new[u32]()
+            { let _ = list.append[u32](&mut name_args, prefix_val) }
+            { let _ = lower.b_extern_call(lo, "wfr_std_write_string", lo.void_ty, name_args.data, name_args.len) }
+        }
         let fail_val = lower.build_string_literal(lo, "  FAILED\n")
         mut fail_args = list.new[u32]()
         { let _ = list.append[u32](&mut fail_args, fail_val) }
@@ -440,10 +450,12 @@ fn generate_test_main(lo: &mut lower.Lowerer) {
     lo.block_terminated = 1
 
     { lower.b_set_block(lo, ok_exit_block) }
-    let summary_ok = lower.build_string_literal(lo, "test result: ok\n")
-    mut summary_ok_args = list.new[u32]()
-    { let _ = list.append[u32](&mut summary_ok_args, summary_ok) }
-    { let _ = lower.b_extern_call(lo, "wfr_std_write_string", lo.void_ty, summary_ok_args.data, summary_ok_args.len) }
+    if lo.failures_only == 0 {
+        let summary_ok = lower.build_string_literal(lo, "test result: ok\n")
+        mut summary_ok_args = list.new[u32]()
+        { let _ = list.append[u32](&mut summary_ok_args, summary_ok) }
+        { let _ = lower.b_extern_call(lo, "wfr_std_write_string", lo.void_ty, summary_ok_args.data, summary_ok_args.len) }
+    }
     let exit_zero = lower.b_int_const(lo, lo.i32_ty, 0)
     mut exit_ok_args = list.new[u32]()
     { let _ = list.append[u32](&mut exit_ok_args, exit_zero) }

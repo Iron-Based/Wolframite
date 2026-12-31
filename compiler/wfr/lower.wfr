@@ -478,6 +478,7 @@ struct Lowerer {
     // declarations are recorded here as flat columns of {name data, name len}
     // pairs and IR function indexes.
     test_mode: u8,
+    failures_only: u8,
     test_names_data: usize,
     test_names_len: usize,
     test_names_capacity: usize,
@@ -700,6 +701,7 @@ fn new(
         .implicit_capacity = 0,
         .implicit_scanned = 0,
         .test_mode = 0,
+        .failures_only = 0,
         .test_names_data = 0,
         .test_names_len = 0,
         .test_names_capacity = 0,

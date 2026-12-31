@@ -268,7 +268,7 @@ fn report_diagnostics(graph: &module_graph.ModuleGraph) {
 // Pipeline drive
 // ---------------------------------------------------------------------------
 
-fn compile_entry(dir: String, base: String, target: u8, test_mode: u8, graph: &mut module_graph.ModuleGraph, ir: &mut emit_ir.IrModule) -> u8 {
+fn compile_entry(dir: String, base: String, target: u8, test_mode: u8, failures_only: u8, graph: &mut module_graph.ModuleGraph, ir: &mut emit_ir.IrModule) -> u8 {
     { let _ = module_graph.load_from(graph, dir, base) }
     let loaded = { module_graph.diagnostics_of(&graph.*) }
     if diagnostics.has_errors(&loaded) {
@@ -333,6 +333,7 @@ fn compile_entry(dir: String, base: String, target: u8, test_mode: u8, graph: &m
         // test main; its own main is left un-lowered (R62d).
         if test_mode != 0 && index == graph.entry_module as usize {
             lo.test_mode = 1
+            lo.failures_only = failures_only
         }
         let src = unsafe { (&lo) as usize }
         if !mem.copy_bytes(block, src, lowerer_size) { return stage_lower() }
@@ -556,7 +557,7 @@ fn build_usage_error() -> i32 {
 // success: the produced path lands in `artifact`, and the command wrappers
 // own their progress lines. `test_mode` lowers the graph under the R62d test
 // main instead of the entry's own. Returns 0 on success.
-fn build_request(req: &request.Request, test_mode: u8, artifact: &mut String) -> i32 {
+fn build_request(req: &request.Request, test_mode: u8, failures_only: u8, artifact: &mut String) -> i32 {
     if req.source_len == 0 || req.target_len == 0 { return build_usage_error() }
     let has_output = req.output_len != 0
     let has_object = req.object_len != 0
@@ -581,7 +582,7 @@ fn build_request(req: &request.Request, test_mode: u8, artifact: &mut String) ->
     graph.runtime_exports = req.runtime_exports
     graph.sys_exports = req.sys_exports
     mut ir = emit_ir.new(target)
-    let stage = { compile_entry(dir, base, target, test_mode, &mut graph, &mut ir) }
+    let stage = { compile_entry(dir, base, target, test_mode, failures_only, &mut graph, &mut ir) }
     { report_diagnostics(&graph) }
     if stage != stage_ok() {
         return fail_with("error: compilation failed")
@@ -654,7 +655,7 @@ fn build_request(req: &request.Request, test_mode: u8, artifact: &mut String) ->
 
 fn cmd_build(req: &mut request.Request) -> i32 {
     mut artifact = ""
-    let code = { build_request(&req.*, req.test_mode, &mut artifact) }
+    let code = { build_request(&req.*, req.test_mode, req.failures_only, &mut artifact) }
     if code == 0 {
         print("wrote " + artifact)
     }
@@ -788,6 +789,7 @@ fn print_usage() {
     { write_stderr("  runtime <path>          runtime archive override (build)\n") }
     { write_stderr("  arg <text>              program argument, repeatable (run/test/trace)\n") }
     { write_stderr("  test                    build under the R62d test main (build/test)\n") }
+    { write_stderr("  failures-only           suppress passing test lines in the test runner\n") }
 
     { write_stderr("  expect accept|reject    snapshot outcome (snapshot)\n") }
     { write_stderr("  run | no-run            snapshot execution (rejected: streams cannot be captured)\n") }

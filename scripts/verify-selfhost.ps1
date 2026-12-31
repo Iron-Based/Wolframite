@@ -17,7 +17,7 @@ $target = if ([Environment]::OSVersion.Platform -eq "Win32NT") { "x86_64-microso
 foreach ($dir in @("compiler/wfr", "libs/backend/src/wfr")) {
     foreach ($suite in Get-ChildItem $dir -Filter *_parity.wfr) {
         $count += 1
-        Set-Content -Path wfc-request.txt -Value "command test`nsource $dir/$($suite.Name)`ntarget $target`n" -NoNewline -Encoding ascii
+        Set-Content -Path wfc-request.txt -Value "command test`nsource $dir/$($suite.Name)`ntarget $target`nfailures-only`n" -NoNewline -Encoding ascii
         & $wfc
         $code = $LASTEXITCODE
         Remove-Item wfc-request.txt -ErrorAction SilentlyContinue
