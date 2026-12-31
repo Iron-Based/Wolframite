@@ -198,7 +198,7 @@ fn compile_artifacts(
 ) -> u8 {
     mut graph = module_graph.new()
     mut ir = emit_ir.new(target)
-    let stage = { driver.compile_entry(dir, base, target, 0, &mut graph, &mut ir) }
+    let stage = { driver.compile_entry(dir, base, target, 0, 0, &mut graph, &mut ir) }
     let token_ok = { write_token_dump(&graph, tokens) }
     if !token_ok { return driver.artifact_failed() }
     let ast_ok = { write_ast_dump(&graph, ast_out) }
