@@ -44,6 +44,14 @@ const Case = struct {
     run: bool = false,
     fixed_target: ?ferro.Target = null,
     stdin_path: ?[]const u8 = null,
+    /// Tree-scale inputs (the toolchain's own sources): skipped by the
+    /// external producers unless `--heavy` selects them.
+    heavy: bool = false,
+    /// When false the producer still compiles twice and asserts determinism
+    /// and the expected accept/reject outcome, but no snapshot is compared
+    /// or written — the dumps of a compiler-scale input are too large to
+    /// check in.
+    snapshot: bool = true,
 };
 
 const Options = struct {
@@ -59,6 +67,8 @@ const Options = struct {
     /// an external producer whose snapshot cannot capture output (wfc) can
     /// still cover the whole corpus.
     no_run: bool = false,
+    /// Include the tree-scale heavy cases on an external-producer run.
+    heavy: bool = false,
 };
 
 const ProducedSource = struct {
@@ -239,6 +249,8 @@ fn runMain(gpa: Allocator, io: Io, args: []const []const u8) !u8 {
             options.only = args[i];
         } else if (std.mem.eql(u8, arg, "--no-run")) {
             options.no_run = true;
+        } else if (std.mem.eql(u8, arg, "--heavy")) {
+            options.heavy = true;
         } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
             printHelp(io);
             return 0;
@@ -474,10 +486,12 @@ fn runHarness(gpa: Allocator, io: Io, options: Options) !u8 {
 
     var passed: usize = 0;
     var failed: usize = 0;
+    const external = options.compiler_path != null or options.compiler_file_path != null;
     for (cases.items) |item| {
         if (options.only) |filter| {
             if (std.mem.indexOf(u8, item.id, filter) == null) continue;
         }
+        if (item.heavy and external and !options.heavy) continue;
         const target = item.fixed_target orelse options.target;
         processCase(gpa, io, options, item, target) catch |err| {
             failed += 1;
@@ -531,6 +545,25 @@ fn appendFileCases(gpa: Allocator, cases: *std.ArrayList(Case)) !void {
             .fixed_target = target,
         });
     }
+    try cases.append(gpa, .{
+        .id = "generated/large_module",
+        .source_path = "tests/parity/generated/large_module.wfr",
+    });
+    // The toolchain's own sources: compiled twice per target with the
+    // producer's determinism and accept assertions, but no checked-in
+    // snapshots (compiler-scale dumps would outweigh the rest of the corpus).
+    try cases.append(gpa, .{
+        .id = "toolchain/frontend",
+        .source_path = "compiler/wfr/main.wfr",
+        .heavy = true,
+        .snapshot = false,
+    });
+    try cases.append(gpa, .{
+        .id = "toolchain/backend",
+        .source_path = "libs/backend/src/wfr/host.wfr",
+        .heavy = true,
+        .snapshot = false,
+    });
 }
 
 fn appendDocumentationCases(gpa: Allocator, io: Io, cases: *std.ArrayList(Case)) !void {
@@ -661,9 +694,9 @@ fn processCase(gpa: Allocator, io: Io, options: Options, item: Case, target: fer
     }
 
     if (options.update) {
-        try replaceSnapshot(io, actual_dir, expected_dir, skip_run);
+        if (item.snapshot) try replaceSnapshot(io, actual_dir, expected_dir, skip_run);
     } else {
-        try compareSnapshots(allocator, io, actual_dir, expected_dir, skip_run);
+        if (item.snapshot) try compareSnapshots(allocator, io, actual_dir, expected_dir, skip_run);
     }
 }
 
@@ -1276,7 +1309,7 @@ fn printHelp(io: Io) void {
     printOut(io,
         \\Usage:
         \\  zig build parity [-- --update] [--compiler <path|seed>] [--compiler-file <path>]
-        \\                    [--target <triple>] [--only <filter>] [--no-run]
+        \\                    [--target <triple>] [--only <filter>] [--no-run] [--heavy]
         \\  zig build parity -- module-graph <source> <output-file>
         \\  zig build parity -- resolution <source> <output-file>
         \\  zig build parity -- types <source> <output-file>

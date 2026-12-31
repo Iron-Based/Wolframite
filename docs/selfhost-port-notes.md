@@ -285,6 +285,16 @@ not a producer failure. `--compiler seed` explicitly selects the in-process
 producer. The installed `zig-out/bin/wolframite-parity` executable implements
 both sides of this protocol.
 
+Two case classes opt out of parts of this pipeline. **Heavy** cases (the
+toolchain's own trees, §5.23) are skipped by the external producers unless
+`--heavy` is passed — a wfc snapshot of a compiler-scale input costs two
+full self-compiles — while the in-process seed producer always includes
+them. **Determinism-only** cases (`snapshot = false`) are compiled twice per
+target with the producer's determinism and accept/reject assertions, but no
+snapshot is compared or written: the H1–H4 dumps of a compiler-scale input
+would outweigh the rest of the corpus checked together, and their object
+parity across pipelines is pinned by the fixed point (§4.1.3) instead.
+
 The Wolframite scanner's dedicated H1 check is run from the repository root:
 
 ```text
@@ -1041,7 +1051,76 @@ self-hosted gate. The self-hosted gate is two scripts:
   `wolframite-parity --compiler-file <wfc> --no-run` — every case compiled
   twice by wfc, H1–H6 snapshots compared byte for byte against the
   seed-generated baselines. Run cases stay on the seed producer (§4.1.2):
-  `--no-run` compares only the non-run artifacts.
+  `--no-run` compares only the non-run artifacts. The heavy toolchain cases
+  (§5.23) are skipped on this pass — a wfc snapshot of the frontend tree is
+  two full self-compiles — and run ad hoc with `--heavy` as part of the
+  hardening sweep (§4.1.5); their cross-pipeline object parity is the fixed
+  point's generation-1 comparison (§4.1.3).
+
+### 4.1.5 The hardening sweep
+
+The post-retirement sweep re-audited the whole toolchain against four
+invariants and expanded the corpus to compiler scale (§5.23). Each invariant
+has a mechanical enforcement, so the sweep stays green by construction rather
+than by a one-off manual pass.
+
+**Region discipline (zero growth on corpus runs).** `main.wfr` asserts
+`wfr_std_allocation_count` returns to its entry baseline after the command
+region closes, so every wfc invocation over the corpus — every parity-suite
+`wfc test`, every harness snapshot call — traps on a leak instead of
+reporting success. The suite `compiler/wfr/hardening_parity.wfr` re-checks
+this inside one process: the full frontend pipeline (graph load, check,
+lower, emit) runs over five accepted corpus inputs (hello, namespaces, the
+bootstrap exercise program, the generated large module, and the accepted
+runtime-trap negative) and nine rejection programs, each inside its own
+region, twice per input; the ambient allocation count must be back at the
+entry baseline after every pass, and both passes must lower each accepted
+input to identical `.wfir` hashes. The rejection inputs span the lexer,
+parser, semantic, and graph-load stages.
+
+**Diagnostic locations.** Every H3 record already pins a `file:line:col`
+per diagnostic, and none of the 180 checked-in `semantic.txt` snapshots
+contains a zero location. The hardening suite now enforces the invariant at
+the source: for all nine rejection programs, every diagnostic must carry
+`line >= 1` and `col >= 1` and resolve to a module path —
+`module_graph.path_for_source` falls back to the entry path, so a
+diagnostic can never render without a file.
+
+**Performance budgets.** `scripts/verify-wfc-budgets.ps1` re-measures the
+recorded budgets against their targets: the seed pipeline and wfc over the
+frontend tree (§4.1.3's targets), wfc over the runtime tree, and wfc over
+the whole example corpus. Measured 2026-12-31 (Windows x86_64 debug, AMD
+Ryzen 5 5625U): frontend tree seed **10.86 s / 604.7 MB**, frontend tree wfc
+**1548.46 s / 6607.6 MB**, runtime tree **4.12 s / 19.6 MB**, example corpus
+(45 programs through wfc) **48.87 s**. Targets: the §4.1.3 budgets
+unchanged (1800 s / 7500 MB frontend, 15 s / 100 MB runtime) plus **180 s**
+for the corpus sweep. One earlier run the same day measured the frontend
+build at 2002 s after hours of sustained wfc compiles on the same host;
+an immediately following isolated run returned to 1548 s, so short
+reference-host measurements should be taken on a cooled-down machine and a
+single outlier is not an exception by itself. CI does not run the script —
+the fixed-point script enforces the tree budgets there — so it is the tool
+to run whenever a performance-relevant change lands; a persistent miss
+files an exception by updating the target here with rationale.
+
+**`unsafe` audit.** Every `unsafe {` block in the three Wolframite trees is
+counted per file in `tests/parity/unsafe-inventory.txt` (58 files, 539
+blocks) and checked by `scripts/audit-unsafe.ps1`; a drift fails until the
+new blocks are re-audited and the inventory is regenerated deliberately
+(`-Regenerate`). The sanctioned idiom classes are:
+
+- raw handles to region-owned records and their reconstruction as typed
+  references — `(&x) as usize` passed into the container and checker layers,
+  `address as &T`/`&mut T` back out — the storage primitives of the checked
+  containers and pass contexts, since the language deliberately has no safe
+  raw-to-reference constructor (`docs/selfhost-checklist.md` §7);
+- raw buffer descriptors in `mem.wfr`/`fs.wfr` (`raw_slice`, bulk byte
+  copies) behind checked constructors;
+- same-width bitcasts: float bit inspection for canonical spellings and the
+  `f64`/`u64` round trips the runtime formatters need;
+- the runtime and backend byte paths themselves (`libs/std/wfr`, backend
+  objects, ELF/PE images, archives, syscalls), where explicit byte
+  serialization is the sanctioned rewrite of host-layout reinterpretation.
 
 ### 4.2 Explicit baseline divergences
 
@@ -1527,3 +1606,17 @@ flavor. Each case merges the corpus program objects with a runtime stand-in
 producer is `zig build parity -- ferro-exec <manifest> <output-file>` (two
 runs, byte-equal before writing); the manifest check is
 `zig build ore -- test libs/backend/src/wfr/be_ferro_exec_parity.wfr`.
+
+### 5.23 Generated and toolchain corpora (hardening sweep)
+
+Three cases expand the corpus past hand-written scale; all three are accepted
+inputs at H1–H6 on both targets, never run.
+
+| Input | Levels | Notes |
+|---|---|---|
+| `tests/parity/generated/large_module.wfr` | H1–H6 | a deterministic ~2,300-line single module generated by `scripts/gen-large-module.py` (edit the script, never the module): 14 structs, 8 enums, generic scaffolding, and ~200 functions covering every statement and pattern family, closures, comptime forms, propagation, regions, and pipelines, plus a checksumming `main`. Regenerate and re-`--update` the snapshots after changing the generator. The same input joined the lowering manifest (`lower_parity.manifest`, 48 cases), so the in-process Wolframite frontend must also reproduce its `.wfir` bytes. |
+| `compiler/wfr/main.wfr` (case `toolchain/frontend`) | H1–H6, determinism-only | the frontend tree as a corpus input: the producer compiles it twice per target and asserts acceptance and byte-identical products. No checked-in snapshots (the H1–H4 dumps of a 33k-line tree would outweigh the rest of the corpus; the cross-pipeline object comparison is the fixed point's generation-1 check, §4.1.3). Heavy: skipped by external producers unless `--heavy`. |
+| `libs/backend/src/wfr/host.wfr` (case `toolchain/backend`) | H1–H6, determinism-only | the backend program root under the same rules. |
+
+The generated module was compiled by both pipelines and produces byte-identical
+`.wfir` bytes (the H5 snapshots pin this per target).

@@ -198,8 +198,8 @@ test "lowering parity over the full corpus" {
             assert(check_case(source_path, linux_path, windows_path))
             count += 1 as usize
         }
-        assert(count == 47)
-        print("lower parity: 47 corpus cases matched on both targets")
+        assert(count == 48)
+        print("lower parity: 48 corpus cases matched on both targets")
     }
     assert(mem.allocation_count() == baseline)
 }

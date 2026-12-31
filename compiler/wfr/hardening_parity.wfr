@@ -1,0 +1,244 @@
+// Hardening sweep over real corpus inputs, run through the whole frontend
+// pipeline inside this binary: every accepted input compiles twice inside a
+// fresh region with zero net allocations, and every rejection carries a
+// located diagnostic that resolves back to its module path.
+
+import check_context
+import check_expr
+import comptime_eval
+import emit_ir
+import generics
+import lib::diagnostics
+import lib::list
+import lib::mem
+import lower
+import lower_aggregates
+import lower_closures
+import lower_fns
+import module_graph
+import types
+
+fn split_dir(path: String, out_dir: &mut String, out_base: &mut String) {
+    let total = path.len as usize
+    mut index = total
+    while index > 0 {
+        if path[index - 1 as usize] == '/' {
+            out_dir.* = path[0..(index - 1 as usize)]
+            out_base.* = path[index..total]
+            return
+        }
+        index -= 1 as usize
+    }
+    out_dir.* = ""
+    out_base.* = path
+}
+
+fn hash_bytes(bytes: []u8) -> u64 {
+    mut hash = 1469598103934665603 as u64
+    mut i: i32 = 0
+    while i < bytes.len {
+        hash = (hash ^ (bytes[i] as u64)) * 1099511628211
+        i += 1
+    }
+    return hash
+}
+
+// Stage codes: 0 lowered, 1 rejected at load, 2 rejected at check, 3 lower
+// failed. The graph keeps the diagnostics for whichever stage rejected.
+fn run_pipeline(dir: String, base: String, target: u8, graph: &mut module_graph.ModuleGraph, ir: &mut emit_ir.IrModule) -> u8 {
+    { let _ = module_graph.load_from(graph, dir, base) }
+    {
+        let loaded = module_graph.diagnostics_of(&graph.*)
+        if diagnostics.has_errors(&loaded) { return 1 }
+    }
+
+    mut pool = types.new()
+    let builtins = { types.init_builtins(&mut pool) }
+    mut generic_cache = generics.new_cache()
+    mut comptime_state = comptime_eval.new()
+    mut ctx = check_context.empty_checker()
+    { let _ = check_expr.build_checker(graph, 1, &mut pool, &builtins, &generic_cache, &comptime_state, &mut ctx) }
+    { check_expr.predeclare_types(graph, &mut ctx) }
+    { check_expr.check_module_decls(graph, &mut ctx, 1) }
+    if ctx.failed != 0 { return 2 }
+    {
+        let checked = module_graph.diagnostics_of(&graph.*)
+        if diagnostics.has_errors(&checked) { return 2 }
+    }
+
+    mut module_count: usize = 0
+    mut entry_found = false
+    mut entry_source: u32 = 0
+    mut module_nodes = list.new[u32]()
+    {
+        let modules = module_graph.modules_of(&graph.*)
+        module_count = modules.len
+        if graph.entry_module as usize < modules.len {
+            let entry_module = list.read_at[module_graph.Module](modules.data, graph.entry_module as usize)
+            entry_source = entry_module.source_id
+            entry_found = true
+        }
+        mut i: usize = 0
+        while i < modules.len {
+            let module = list.read_at[module_graph.Module](modules.data, i)
+            { let _ = list.append(&mut module_nodes, module.node) }
+            i += 1 as usize
+        }
+    }
+    if !entry_found { return 1 }
+
+    mut registry = lower.new_registry()
+    let graph_addr = unsafe { (graph) as usize }
+    let ctx_addr = unsafe { (&ctx) as usize }
+    let mod_addr = unsafe { (ir) as usize }
+    let registry_addr = unsafe { (&registry) as usize }
+
+    let lowerer_size = lower.size_of_lowerer()
+    mut lowerer_addrs = list.new[usize]()
+    mut i: usize = 0
+    while i < module_count {
+        let block = mem.alloc(lowerer_size)
+        if block == 0 { return 3 }
+        let lo = lower.new(graph_addr, ctx_addr, mod_addr, registry_addr, list.read_at[u32](module_nodes.data, i), i as u32, entry_source)
+        let src = unsafe { (&lo) as usize }
+        if !mem.copy_bytes(block, src, lowerer_size) { return 3 }
+        { let _ = list.append(&mut lowerer_addrs, block) }
+        i += 1 as usize
+    }
+
+    i = 0
+    while i < lowerer_addrs.len {
+        let lo = unsafe { (list.read_at[usize](lowerer_addrs.data, i)) as &mut lower.Lowerer }
+        { lower_fns.declare_module(lo) }
+        if lo.failed != 0 { return 3 }
+        i += 1 as usize
+    }
+
+    i = 0
+    while i < lowerer_addrs.len {
+        let lo = unsafe { (list.read_at[usize](lowerer_addrs.data, i)) as &mut lower.Lowerer }
+        { lower_fns.lower_bodies(lo) }
+        if lo.failed != 0 { return 3 }
+        i += 1 as usize
+    }
+    return 0
+}
+
+fn accepted_path(index: usize, out_dir: &mut String, out_base: &mut String) {
+    let path = if index == 0 {
+        "examples/hello.wfr"
+    } else if index == 1 {
+        "examples/namespaces.wfr"
+    } else if index == 2 {
+        "examples/bootstrap/main.wfr"
+    } else if index == 3 {
+        "tests/parity/generated/large_module.wfr"
+    } else {
+        "tests/parity/corpus/non_exhaustive_match.wfr"
+    }
+    { split_dir(path, out_dir, out_base) }
+}
+
+fn rejected_path(index: usize, out_dir: &mut String, out_base: &mut String) {
+    let path = if index == 0 {
+        "tests/parity/corpus/bad_cast.wfr"
+    } else if index == 1 {
+        "tests/parity/corpus/bad_escape.wfr"
+    } else if index == 2 {
+        "tests/parity/corpus/definite_init.wfr"
+    } else if index == 3 {
+        "tests/parity/corpus/import_cycle.wfr"
+    } else if index == 4 {
+        "tests/parity/corpus/invalid_byte.wfr"
+    } else if index == 5 {
+        "tests/parity/corpus/truncated_escape.wfr"
+    } else if index == 6 {
+        "tests/parity/corpus/truncated_input.wfr"
+    } else if index == 7 {
+        "tests/parity/corpus/unterminated_comment.wfr"
+    } else {
+        "tests/parity/corpus/unterminated_string.wfr"
+    }
+    { split_dir(path, out_dir, out_base) }
+}
+
+test "corpus pipeline releases every region across repeated runs" {
+    let baseline = mem.allocation_count()
+    mut first_hashes: [5]u64 = [0, 0, 0, 0, 0]
+    mut pass: usize = 0
+    while pass < 2 {
+        mut index: usize = 0
+        while index < 5 {
+            mut dir = ""
+            mut base = ""
+            { accepted_path(index, &mut dir, &mut base) }
+            region sweep {
+                mut graph = module_graph.new()
+                mut ir = emit_ir.new(emit_ir.linux_target())
+                let stage = { run_pipeline(dir, base, emit_ir.linux_target(), &mut graph, &mut ir) }
+                if stage != 0 {
+                    print("hardening: pipeline stage " + itoa(stage as i64) + " rejected " + base)
+                    assert(false)
+                }
+                mut bytes = list.new[u8]()
+                { let _ = emit_ir.write_module(&ir, &mut bytes) }
+                let text = mem.raw_slice[u8](bytes.data, bytes.len)
+                assert(text.len > 0)
+                let hash = hash_bytes(text)
+                if pass == 0 {
+                    first_hashes[index] = hash
+                } else {
+                    if first_hashes[index] != hash {
+                        print("hardening: " + base + " lowered differently on the second pass")
+                        assert(false)
+                    }
+                }
+            }
+            assert(mem.allocation_count() == baseline)
+            index += 1 as usize
+        }
+        pass += 1 as usize
+    }
+    print("hardening: 5 corpus programs compiled twice with zero region growth")
+}
+
+test "every rejection diagnostic carries a file line and column" {
+    let baseline = mem.allocation_count()
+    mut index: usize = 0
+    while index < 9 {
+        mut dir = ""
+        mut base = ""
+        { rejected_path(index, &mut dir, &mut base) }
+        region sweep {
+            mut graph = module_graph.new()
+            mut ir = emit_ir.new(emit_ir.linux_target())
+            let stage = { run_pipeline(dir, base, emit_ir.linux_target(), &mut graph, &mut ir) }
+            if stage == 0 {
+                print("hardening: " + base + " was expected to be rejected")
+                assert(false)
+            }
+            let items = module_graph.diagnostics_of(&graph)
+            if !diagnostics.has_errors(&items) {
+                print("hardening: " + base + " rejected without an error diagnostic")
+                assert(false)
+            }
+            mut d: usize = 0
+            while d < items.len {
+                let item = list.read_at[diagnostics.Diagnostic](items.data, d)
+                if item.span_line < 1 || item.span_col < 1 {
+                    print("hardening: " + base + " diagnostic " + itoa(d as i64) + " has no location")
+                    assert(false)
+                }
+                let path = { module_graph.path_for_source(&graph, item.source_id) }
+                if path.len == 0 {
+                    print("hardening: " + base + " diagnostic " + itoa(d as i64) + " has no module path")
+                    assert(false)
+                }
+                d += 1 as usize
+            }
+        }
+        assert(mem.allocation_count() == baseline)
+        index += 1 as usize
+    }
+    print("hardening: 9 rejection programs carry located diagnostics only")
+}

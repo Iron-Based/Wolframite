@@ -45,3 +45,4 @@ examples/variables.wfr|tests/parity/snapshots/linux_x86_64/examples/variables/mo
 examples/wfr_abi_host.wfr|tests/parity/snapshots/linux_x86_64/examples/wfr_abi_host/module.wfir|tests/parity/snapshots/windows_x86_64/examples/wfr_abi_host/module.wfir
 examples/bootstrap/main.wfr|tests/parity/snapshots/linux_x86_64/examples/bootstrap/main/module.wfir|tests/parity/snapshots/windows_x86_64/examples/bootstrap/main/module.wfir
 tests/parity/corpus/non_exhaustive_match.wfr|tests/parity/snapshots/linux_x86_64/negative/non_exhaustive_match/module.wfir|tests/parity/snapshots/windows_x86_64/negative/non_exhaustive_match/module.wfir
+tests/parity/generated/large_module.wfr|tests/parity/snapshots/linux_x86_64/generated/large_module/module.wfir|tests/parity/snapshots/windows_x86_64/generated/large_module/module.wfir
