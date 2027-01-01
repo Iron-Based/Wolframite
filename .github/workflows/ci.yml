@@ -7,6 +7,12 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# The self-hosted gate takes ~1-2h; a rapid push burst would otherwise run
+# several full copies at once. Superseded runs are cancelled per ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
