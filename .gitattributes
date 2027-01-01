@@ -8,5 +8,13 @@
 examples/bootstrap/golden.in text eol=lf
 examples/bootstrap/golden.out text eol=lf
 
+# Parity text records are compared byte-for-byte by the suites. These rules
+# live in the ROOT attributes file on purpose: attribute files in
+# subdirectories are not yet on disk while a fresh checkout materializes the
+# tree, so with core.autocrlf=true (the Windows runner and installer default)
+# the nested rules lose the race and the files land as CRLF. Root rules are
+# seen from the first checked-out file.
+tests/parity/**/*.txt text eol=lf
+
 # Snapshot artifacts are compared byte-for-byte, including their line endings.
 tests/parity/snapshots/** -text

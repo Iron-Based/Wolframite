@@ -21,6 +21,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
+      # The parity corpus is compared byte-for-byte; the Windows runners ship
+      # git with core.autocrlf=true, which would rewrite every text file on
+      # checkout and break the LF-normalized snapshots.
+      - name: Disable checkout line-ending conversion
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -39,6 +45,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
+      # Same as the test job: byte-exact checkouts for the parity corpus.
+      - name: Disable checkout line-ending conversion
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
         with:
           submodules: recursive
