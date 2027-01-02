@@ -1,0 +1,80 @@
+// argv and environment contract exercise (docs/runtime.md): prints the
+// argument count, a past-the-end lookup, and a probed environment variable,
+// then re-spawns itself with quoted arguments to prove the round trip. The
+// child mode (argv[1] == "report") prints its own arguments. Exits 0 when
+// every observation matches.
+//
+//   zig build ore -- run examples/argv_env.wfr
+//   zig build ore -- build examples/argv_env.wfr --target linux --emit-bin
+//     (cross link proves the argv/env symbols resolve in the target
+//     runtime archive; the binary needs its target OS to run)
+
+extern fn wfr_std_argc() -> usize
+extern fn wfr_std_arg(index: usize) -> String
+extern fn wfr_std_env_get(name: String) -> String
+extern fn wfr_std_process_run(args: &String, arg_count: usize) -> i64
+extern fn wfr_std_alloc(size: usize) -> usize
+extern fn wfr_std_free(address: usize)
+
+fn main() -> i32 {
+    if wfr_std_argc() > 1 {
+        let first = wfr_std_arg(1)
+        if first == "report" {
+            return report()
+        }
+        return 9
+    }
+    return parent()
+}
+
+fn parent() -> i32 {
+    print("argc " + itoa(wfr_std_argc() as i64))
+    // Past the end: an empty String.
+    print("arg 1 " + wfr_std_arg(1))
+    print("probe " + wfr_std_env_get("WOLFRAMITE_PARITY_PROBE"))
+    let code = spawn_report()
+    if code != 0 {
+        print("spawn " + itoa(code))
+        return 10
+    }
+    return 0
+}
+
+// Spawn this program in child mode with arguments that exercise the MSVCRT
+// quoting rules (spaces, an empty argument, embedded quotes and backslashes).
+fn spawn_report() -> i64 {
+    let records = wfr_std_alloc(6 * 16)
+    if records == 0 {
+        return 1
+    }
+    let self_path = wfr_std_arg(0)
+    write_record(records, 0, self_path)
+    write_record(records, 1, "report")
+    write_record(records, 2, "one two")
+    write_record(records, 3, "")
+    write_record(records, 4, "q\"q")
+    write_record(records, 5, "b\\s")
+    let code = wfr_std_process_run(unsafe { (records as &String) }, 6)
+    wfr_std_free(records)
+    return code
+}
+
+// One 16-byte [data pointer][length] record of the String-record array
+// wfr_std_process_run takes.
+fn write_record(array: usize, index: usize, value: String) {
+    let record = array + index * 16
+    let data: usize = if value.len == 0 { 0 as usize } else { unsafe { (&value[0]) as usize } }
+    unsafe { ((record) as &mut u64).* = data as u64 }
+    unsafe { ((record + 8) as &mut u64).* = value.len as u64 }
+}
+
+fn report() -> i32 {
+    let count = wfr_std_argc()
+    print("argc " + itoa(count as i64))
+    mut index: usize = 1
+    while index < count {
+        print("arg " + itoa(index as i64) + " " + wfr_std_arg(index))
+        index += 1 as usize
+    }
+    return 0
+}

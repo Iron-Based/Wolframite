@@ -5,14 +5,38 @@ module
   .decls
     [0]
       fn_decl
-        .name source=0 span=10..22 text="wfr_std_exit"
+        .name source=0 span=10..22 text="wfr_std_argc"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=28..33 text="usize"
+        .is_extern true
+        .body none
+    [1]
+      fn_decl
+        .name source=0 span=44..55 text="wfr_std_arg"
         .generic_params []
         .params
           [0]
             param
-              .name source=0 span=23..27 text="code"
+              .name source=0 span=56..61 text="index"
               .ty
-                identifier source=0 span=29..32 text="i32"
-        .return_type null
+                identifier source=0 span=63..68 text="usize"
+        .return_type
+          identifier source=0 span=73..79 text="String"
+        .is_extern true
+        .body none
+    [2]
+      fn_decl
+        .name source=0 span=90..105 text="wfr_std_env_get"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=106..110 text="name"
+              .ty
+                identifier source=0 span=112..118 text="String"
+        .return_type
+          identifier source=0 span=123..129 text="String"
         .is_extern true
         .body none

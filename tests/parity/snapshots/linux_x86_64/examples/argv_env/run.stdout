@@ -1,0 +1,9 @@
+argc 1
+arg 1 
+probe parity-probe-value
+argc 6
+arg 1 report
+arg 2 one two
+arg 3 
+arg 4 q"q
+arg 5 b\s

@@ -1,0 +1,744 @@
+wfr-ast-corpus 1
+module argv_env.wfr
+wfr-ast 1
+module
+  .decls
+    [0]
+      fn_decl
+        .name source=0 span=600..612 text="wfr_std_argc"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=618..623 text="usize"
+        .is_extern true
+        .body none
+    [1]
+      fn_decl
+        .name source=0 span=634..645 text="wfr_std_arg"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=646..651 text="index"
+              .ty
+                identifier source=0 span=653..658 text="usize"
+        .return_type
+          identifier source=0 span=663..669 text="String"
+        .is_extern true
+        .body none
+    [2]
+      fn_decl
+        .name source=0 span=680..695 text="wfr_std_env_get"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=696..700 text="name"
+              .ty
+                identifier source=0 span=702..708 text="String"
+        .return_type
+          identifier source=0 span=713..719 text="String"
+        .is_extern true
+        .body none
+    [3]
+      fn_decl
+        .name source=0 span=730..749 text="wfr_std_process_run"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=750..754 text="args"
+              .ty
+                unary_op
+                  .op ref
+                  .operand
+                    identifier source=0 span=757..763 text="String"
+          [1]
+            param
+              .name source=0 span=765..774 text="arg_count"
+              .ty
+                identifier source=0 span=776..781 text="usize"
+        .return_type
+          identifier source=0 span=786..789 text="i64"
+        .is_extern true
+        .body none
+    [4]
+      fn_decl
+        .name source=0 span=800..813 text="wfr_std_alloc"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=814..818 text="size"
+              .ty
+                identifier source=0 span=820..825 text="usize"
+        .return_type
+          identifier source=0 span=830..835 text="usize"
+        .is_extern true
+        .body none
+    [5]
+      fn_decl
+        .name source=0 span=846..858 text="wfr_std_free"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=859..866 text="address"
+              .ty
+                identifier source=0 span=868..873 text="usize"
+        .return_type null
+        .is_extern true
+        .body none
+    [6]
+      fn_decl
+        .name source=0 span=879..883 text="main"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=889..892 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                if_expr
+                  .cond
+                    binary_op
+                      .op gt
+                      .left
+                        call
+                          .func
+                            identifier source=0 span=902..914 text="wfr_std_argc"
+                          .args []
+                      .right
+                        int_literal 1
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          let_stmt
+                            .mutable false
+                            .name source=0 span=935..940 text="first"
+                            .ty null
+                            .init_expr
+                              call
+                                .func
+                                  identifier source=0 span=943..954 text="wfr_std_arg"
+                                .args
+                                  [0]
+                                    int_literal 1
+                        [1]
+                          if_expr
+                            .cond
+                              binary_op
+                                .op eq
+                                .left
+                                  identifier source=0 span=969..974 text="first"
+                                .right
+                                  string_literal source=0 span=978..986 text="\"report\""
+                            .then_body
+                              block
+                                .stmts
+                                  [0]
+                                    return_stmt
+                                      .value
+                                        call
+                                          .func
+                                            identifier source=0 span=1008..1014 text="report"
+                                          .args []
+                            .else_body null
+                        [2]
+                          return_stmt
+                            .value
+                              int_literal 9
+                  .else_body null
+              [1]
+                return_stmt
+                  .value
+                    call
+                      .func
+                        identifier source=0 span=1061..1067 text="parent"
+                      .args []
+    [7]
+      fn_decl
+        .name source=0 span=1076..1082 text="parent"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=1088..1091 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1098..1103 text="print"
+                      .args
+                        [0]
+                          binary_op
+                            .op add
+                            .left
+                              string_literal source=0 span=1104..1111 text="\"argc \""
+                            .right
+                              call
+                                .func
+                                  identifier source=0 span=1114..1118 text="itoa"
+                                .args
+                                  [0]
+                                    cast_expr
+                                      .operand
+                                        call
+                                          .func
+                                            identifier source=0 span=1119..1131 text="wfr_std_argc"
+                                          .args []
+                                      .target
+                                        identifier source=0 span=1137..1140 text="i64"
+              [1]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1185..1190 text="print"
+                      .args
+                        [0]
+                          binary_op
+                            .op add
+                            .left
+                              string_literal source=0 span=1191..1199 text="\"arg 1 \""
+                            .right
+                              call
+                                .func
+                                  identifier source=0 span=1202..1213 text="wfr_std_arg"
+                                .args
+                                  [0]
+                                    int_literal 1
+              [2]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1222..1227 text="print"
+                      .args
+                        [0]
+                          binary_op
+                            .op add
+                            .left
+                              string_literal source=0 span=1228..1236 text="\"probe \""
+                            .right
+                              call
+                                .func
+                                  identifier source=0 span=1239..1254 text="wfr_std_env_get"
+                                .args
+                                  [0]
+                                    string_literal source=0 span=1255..1280 text="\"WOLFRAMITE_PARITY_PROBE\""
+              [3]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=1291..1295 text="code"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=1298..1310 text="spawn_report"
+                      .args []
+              [4]
+                if_expr
+                  .cond
+                    binary_op
+                      .op ne
+                      .left
+                        identifier source=0 span=1320..1324 text="code"
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              call
+                                .func
+                                  identifier source=0 span=1340..1345 text="print"
+                                .args
+                                  [0]
+                                    binary_op
+                                      .op add
+                                      .left
+                                        string_literal source=0 span=1346..1354 text="\"spawn \""
+                                      .right
+                                        call
+                                          .func
+                                            identifier source=0 span=1357..1361 text="itoa"
+                                          .args
+                                            [0]
+                                              identifier source=0 span=1362..1366 text="code"
+                        [1]
+                          return_stmt
+                            .value
+                              int_literal 10
+                  .else_body null
+              [5]
+                return_stmt
+                  .value
+                    int_literal 0
+    [8]
+      fn_decl
+        .name source=0 span=1567..1579 text="spawn_report"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=1585..1588 text="i64"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=1599..1606 text="records"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=1609..1622 text="wfr_std_alloc"
+                      .args
+                        [0]
+                          binary_op
+                            .op mul
+                            .left
+                              int_literal 6
+                            .right
+                              int_literal 16
+              [1]
+                if_expr
+                  .cond
+                    binary_op
+                      .op eq
+                      .left
+                        identifier source=0 span=1638..1645 text="records"
+                      .right
+                        int_literal 0
+                  .then_body
+                    block
+                      .stmts
+                        [0]
+                          return_stmt
+                            .value
+                              int_literal 1
+                  .else_body null
+              [2]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=1684..1693 text="self_path"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=1696..1707 text="wfr_std_arg"
+                      .args
+                        [0]
+                          int_literal 0
+              [3]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1715..1727 text="write_record"
+                      .args
+                        [0]
+                          identifier source=0 span=1728..1735 text="records"
+                        [1]
+                          int_literal 0
+                        [2]
+                          identifier source=0 span=1740..1749 text="self_path"
+              [4]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1755..1767 text="write_record"
+                      .args
+                        [0]
+                          identifier source=0 span=1768..1775 text="records"
+                        [1]
+                          int_literal 1
+                        [2]
+                          string_literal source=0 span=1780..1788 text="\"report\""
+              [5]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1794..1806 text="write_record"
+                      .args
+                        [0]
+                          identifier source=0 span=1807..1814 text="records"
+                        [1]
+                          int_literal 2
+                        [2]
+                          string_literal source=0 span=1819..1828 text="\"one two\""
+              [6]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1834..1846 text="write_record"
+                      .args
+                        [0]
+                          identifier source=0 span=1847..1854 text="records"
+                        [1]
+                          int_literal 3
+                        [2]
+                          string_literal source=0 span=1859..1861 text="\"\""
+              [7]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1867..1879 text="write_record"
+                      .args
+                        [0]
+                          identifier source=0 span=1880..1887 text="records"
+                        [1]
+                          int_literal 4
+                        [2]
+                          string_literal source=0 span=1892..1898 text="\"q\\\"q\""
+              [8]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=1904..1916 text="write_record"
+                      .args
+                        [0]
+                          identifier source=0 span=1917..1924 text="records"
+                        [1]
+                          int_literal 5
+                        [2]
+                          string_literal source=0 span=1929..1935 text="\"b\\\\s\""
+              [9]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=1945..1949 text="code"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=1952..1971 text="wfr_std_process_run"
+                      .args
+                        [0]
+                          unsafe_block
+                            block
+                              .stmts
+                                [0]
+                                  expr_stmt
+                                    .expr
+                                      paren_expr
+                                        cast_expr
+                                          .operand
+                                            identifier source=0 span=1982..1989 text="records"
+                                          .target
+                                            unary_op
+                                              .op ref
+                                              .operand
+                                                identifier source=0 span=1994..2000 text="String"
+                        [1]
+                          int_literal 6
+              [10]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=2012..2024 text="wfr_std_free"
+                      .args
+                        [0]
+                          identifier source=0 span=2025..2032 text="records"
+              [11]
+                return_stmt
+                  .value
+                    identifier source=0 span=2045..2049 text="code"
+    [9]
+      fn_decl
+        .name source=0 span=2158..2170 text="write_record"
+        .generic_params []
+        .params
+          [0]
+            param
+              .name source=0 span=2171..2176 text="array"
+              .ty
+                identifier source=0 span=2178..2183 text="usize"
+          [1]
+            param
+              .name source=0 span=2185..2190 text="index"
+              .ty
+                identifier source=0 span=2192..2197 text="usize"
+          [2]
+            param
+              .name source=0 span=2199..2204 text="value"
+              .ty
+                identifier source=0 span=2206..2212 text="String"
+        .return_type null
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2224..2230 text="record"
+                  .ty null
+                  .init_expr
+                    binary_op
+                      .op add
+                      .left
+                        identifier source=0 span=2233..2238 text="array"
+                      .right
+                        binary_op
+                          .op mul
+                          .left
+                            identifier source=0 span=2241..2246 text="index"
+                          .right
+                            int_literal 16
+              [1]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2260..2264 text="data"
+                  .ty
+                    identifier source=0 span=2266..2271 text="usize"
+                  .init_expr
+                    if_expr
+                      .cond
+                        binary_op
+                          .op eq
+                          .left
+                            field_access
+                              .object
+                                identifier source=0 span=2277..2282 text="value"
+                              .field source=0 span=2283..2286 text="len"
+                          .right
+                            int_literal 0
+                      .then_body
+                        block
+                          .stmts
+                            [0]
+                              expr_stmt
+                                .expr
+                                  cast_expr
+                                    .operand
+                                      int_literal 0
+                                    .target
+                                      identifier source=0 span=2299..2304 text="usize"
+                      .else_body
+                        block
+                          .stmts
+                            [0]
+                              expr_stmt
+                                .expr
+                                  unsafe_block
+                                    block
+                                      .stmts
+                                        [0]
+                                          expr_stmt
+                                            .expr
+                                              cast_expr
+                                                .operand
+                                                  paren_expr
+                                                    unary_op
+                                                      .op ref
+                                                      .operand
+                                                        index_access
+                                                          .object
+                                                            identifier source=0 span=2325..2330 text="value"
+                                                          .index
+                                                            int_literal 0
+                                                .target
+                                                  identifier source=0 span=2338..2343 text="usize"
+              [2]
+                expr_stmt
+                  .expr
+                    unsafe_block
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                binary_op
+                                  .op assign
+                                  .left
+                                    deref
+                                      paren_expr
+                                        cast_expr
+                                          .operand
+                                            paren_expr
+                                              identifier source=0 span=2363..2369 text="record"
+                                          .target
+                                            unary_op
+                                              .op mut_ref
+                                              .operand
+                                                identifier source=0 span=2379..2382 text="u64"
+                                  .right
+                                    cast_expr
+                                      .operand
+                                        identifier source=0 span=2388..2392 text="data"
+                                      .target
+                                        identifier source=0 span=2396..2399 text="u64"
+              [3]
+                expr_stmt
+                  .expr
+                    unsafe_block
+                      block
+                        .stmts
+                          [0]
+                            expr_stmt
+                              .expr
+                                binary_op
+                                  .op assign
+                                  .left
+                                    deref
+                                      paren_expr
+                                        cast_expr
+                                          .operand
+                                            paren_expr
+                                              binary_op
+                                                .op add
+                                                .left
+                                                  identifier source=0 span=2417..2423 text="record"
+                                                .right
+                                                  int_literal 8
+                                          .target
+                                            unary_op
+                                              .op mut_ref
+                                              .operand
+                                                identifier source=0 span=2437..2440 text="u64"
+                                  .right
+                                    cast_expr
+                                      .operand
+                                        field_access
+                                          .object
+                                            identifier source=0 span=2446..2451 text="value"
+                                          .field source=0 span=2452..2455 text="len"
+                                      .target
+                                        identifier source=0 span=2459..2462 text="u64"
+    [10]
+      fn_decl
+        .name source=0 span=2471..2477 text="report"
+        .generic_params []
+        .params []
+        .return_type
+          identifier source=0 span=2483..2486 text="i32"
+        .is_extern false
+        .body
+          block
+            .stmts
+              [0]
+                let_stmt
+                  .mutable false
+                  .name source=0 span=2497..2502 text="count"
+                  .ty null
+                  .init_expr
+                    call
+                      .func
+                        identifier source=0 span=2505..2517 text="wfr_std_argc"
+                      .args []
+              [1]
+                expr_stmt
+                  .expr
+                    call
+                      .func
+                        identifier source=0 span=2524..2529 text="print"
+                      .args
+                        [0]
+                          binary_op
+                            .op add
+                            .left
+                              string_literal source=0 span=2530..2537 text="\"argc \""
+                            .right
+                              call
+                                .func
+                                  identifier source=0 span=2540..2544 text="itoa"
+                                .args
+                                  [0]
+                                    cast_expr
+                                      .operand
+                                        identifier source=0 span=2545..2550 text="count"
+                                      .target
+                                        identifier source=0 span=2554..2557 text="i64"
+              [2]
+                let_stmt
+                  .mutable true
+                  .name source=0 span=2568..2573 text="index"
+                  .ty
+                    identifier source=0 span=2575..2580 text="usize"
+                  .init_expr
+                    int_literal 1
+              [3]
+                while_expr
+                  .label null
+                  .cond
+                    binary_op
+                      .op lt
+                      .left
+                        identifier source=0 span=2595..2600 text="index"
+                      .right
+                        identifier source=0 span=2603..2608 text="count"
+                  .body
+                    block
+                      .stmts
+                        [0]
+                          expr_stmt
+                            .expr
+                              call
+                                .func
+                                  identifier source=0 span=2619..2624 text="print"
+                                .args
+                                  [0]
+                                    binary_op
+                                      .op add
+                                      .left
+                                        binary_op
+                                          .op add
+                                          .left
+                                            binary_op
+                                              .op add
+                                              .left
+                                                string_literal source=0 span=2625..2631 text="\"arg \""
+                                              .right
+                                                call
+                                                  .func
+                                                    identifier source=0 span=2634..2638 text="itoa"
+                                                  .args
+                                                    [0]
+                                                      cast_expr
+                                                        .operand
+                                                          identifier source=0 span=2639..2644 text="index"
+                                                        .target
+                                                          identifier source=0 span=2648..2651 text="i64"
+                                          .right
+                                            string_literal source=0 span=2655..2658 text="\" \""
+                                      .right
+                                        call
+                                          .func
+                                            identifier source=0 span=2661..2672 text="wfr_std_arg"
+                                          .args
+                                            [0]
+                                              identifier source=0 span=2673..2678 text="index"
+                        [1]
+                          expr_stmt
+                            .expr
+                              binary_op
+                                .op add_assign
+                                .left
+                                  identifier source=0 span=2689..2694 text="index"
+                                .right
+                                  cast_expr
+                                    .operand
+                                      int_literal 1
+                                    .target
+                                      identifier source=0 span=2703..2708 text="usize"
+              [4]
+                return_stmt
+                  .value
+                    int_literal 0

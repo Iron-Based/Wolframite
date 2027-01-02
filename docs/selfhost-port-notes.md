@@ -285,6 +285,13 @@ not a producer failure. `--compiler seed` explicitly selects the in-process
 producer. The installed `zig-out/bin/wolframite-parity` executable implements
 both sides of this protocol.
 
+Run invocations spawn the linked program with only its own path as `argv[0]`
+and the caller's environment plus one fixed variable,
+`WOLFRAMITE_PARITY_PROBE=parity-probe-value`, so run output that reads the
+environment stays deterministic (`examples/argv_env.wfr`). A producer whose
+snapshot mode captures child output must set the same variable to match the
+seed's H7 bytes.
+
 Two case classes opt out of parts of this pipeline. **Heavy** cases (the
 toolchain's own trees, §5.23) are skipped by the external producers unless
 `--heavy` is passed — a wfc snapshot of a compiler-scale input costs two
@@ -1226,6 +1233,7 @@ noted. Multi-file programs list their entry and imported modules.
 | `aggregate_returns.wfr` | — | H1–H7 | |
 | `array_bounds.wfr` | — | H1–H7 | traps at runtime; H7 output is the trap message |
 | `arrays.wfr` | — | H1–H7 | |
+| `argv_env.wfr` | — | H1–H7 | argv/environment contract (`wfr_std_argc`/`arg`/`env_get`); H7 output is deterministic because run cases inherit the fixed `WOLFRAMITE_PARITY_PROBE=parity-probe-value` and re-spawn the program in child mode |
 | `casts.wfr` | — | H1–H7 | see also backend fixture `casts.ir` |
 | `closures.wfr` | — | H1–H7 | |
 | `composition.wfr` | — | H1–H7 | |

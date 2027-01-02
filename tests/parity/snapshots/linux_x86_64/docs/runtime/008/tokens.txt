@@ -1,0 +1,12 @@
+wfr-tokens 1
+module main.wfr
+extern_kw span=0..6 line=1 col=1 text="extern"
+fn_kw span=7..9 line=1 col=8 text="fn"
+identifier span=10..22 line=1 col=11 text="wfr_std_exit"
+lparen span=22..23 line=1 col=23 text="("
+identifier span=23..27 line=1 col=24 text="code"
+colon span=27..28 line=1 col=28 text=":"
+identifier span=29..32 line=1 col=30 text="i32"
+rparen span=32..33 line=1 col=33 text=")"
+newline span=33..34 line=1 col=34 text="\n"
+eof span=34..34 line=2 col=1 text=""

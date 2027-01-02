@@ -214,6 +214,53 @@ status; the pre-check above keeps the common missing-path case on the `-1` resul
 Like the filesystem surface, this entry point is not in the prelude — declare it with
 `extern fn`.
 
+### Argument vector and environment
+
+```wfr
+extern fn wfr_std_argc() -> usize
+extern fn wfr_std_arg(index: usize) -> String
+extern fn wfr_std_env_get(name: String) -> String
+```
+
+- `wfr_std_argc` returns the number of command-line arguments, including the
+  program name at index `0`, or `0` before the initial stack has been captured.
+- `wfr_std_arg(index)` returns the argument at `index`. The bytes are borrowed
+  from static storage the OS provided and remain valid for the program's
+  lifetime; the returned descriptor is a fresh runtime-owned allocation. An
+  index at or past `wfr_std_argc` yields an empty `String`.
+- `wfr_std_env_get(name)` returns the value of the environment variable `name`
+  as a runtime-allocated `String` (the same ownership as `wfr_std_itoa`), and an
+  empty `String` when the variable is unset. Windows matches names
+  case-insensitively over ASCII, as the Windows environment is; Linux compares
+  exact bytes.
+- `String` is the 16-byte descriptor of the layout section; the borrowed
+  argument bytes are never NUL-terminated as far as a program is concerned, and
+  the length is authoritative.
+
+The data comes from the process start, not from libc:
+
+- **Linux** captures `argc`/`argv`/`envp` from the initial stack: the
+  synthesized `_start` stub reads the initial stack layout
+  (`[argc][argv...][null][envp...][null]`) before switching to its scratch
+  stack and records the three pointers through `wfr_std_init_args` before
+  `main` runs. The kernel stack stays mapped for the process lifetime, so the
+  recorded pointers remain valid.
+- **Windows** parses `GetCommandLineW` on first use with the MSVCRT rules
+  (whitespace separates tokens; quotes toggle in-quote mode; `2n` backslashes
+  before a quote emit `n` and let the quote toggle; `2n+1` emit `n` and make it
+  literal), converting each token from UTF-16 to UTF-8 with
+  `WideCharToMultiByte`. The tokens are process-lifetime runtime allocations.
+  `wfr_std_env_get` walks `GetEnvironmentStringsW` per lookup, converts the
+  value the same way, and releases the block before returning.
+
+These entry points are not in the prelude — declare them explicitly with
+`extern fn`. `examples/argv_env.wfr` exercises the whole contract end to end:
+it prints its argument count, a past-the-end lookup, and a probed environment
+variable, then re-spawns itself with quoted arguments and checks the child's
+report. Like the filesystem surface, the probed variable must be present for
+the set path to be observable; run-case snapshots feed the example the fixed
+`WOLFRAMITE_PARITY_PROBE=parity-probe-value`.
+
 ### Process exit
 
 ```wfr
@@ -259,8 +306,11 @@ generated match fallbacks use this same entry point with a message containing th
 | `wfr_std_panic(String)` | Write `panic: ` and the message to stderr, then exit with status `1`. |
 | `wfr_std_flush()` | No-op; runtime writes are not buffered across calls. |
 
-`wfr_std_init_tls` is a Ferro/Linux startup implementation detail, not a general program
-API. `String` is exactly `[]u8`: a 16-byte `[data pointer][i64 len]` slice descriptor.
+`wfr_std_init_tls` and `wfr_std_init_args` are Ferro/Linux startup implementation
+details, not general program APIs: the entry stub calls them before `_main` (TLS
+initialization from the program-header table, and the initial-stack
+`argc`/`argv`/`envp` capture). `String` is exactly `[]u8`: a 16-byte
+`[data pointer][i64 len]` slice descriptor.
 Runtime string calls receive the descriptor's address in the C ABI. The length is
 authoritative and embedded NUL bytes are preserved.
 
@@ -304,6 +354,14 @@ status `23`:
 ```sh
 zig build ore -- build examples/runtime.wfr
 zig build ore -- run examples/runtime.wfr   # writes "========\n", then returns 23
+```
+
+`examples/argv_env.wfr` covers the argument vector and environment:
+
+```sh
+zig build ore -- run examples/argv_env.wfr  # prints argc, a past-the-end
+                                            # lookup, the probe variable, and
+                                            # the child's argument report
 ```
 
 To prove cross-target symbol resolution, build the corresponding archive and add

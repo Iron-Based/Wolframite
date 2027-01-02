@@ -87,12 +87,17 @@ const CapturedRun = struct {
     stderr: []u8,
 };
 
+/// The environment map run cases spawn with (the caller's, plus the fixed
+/// probe variable set in main).
+var run_environ_map: ?*const std.process.Environ.Map = null;
+
 const example_entries = [_][]const u8{
     "aggregate_args.wfr",
     "aggregate_copies.wfr",
     "aggregate_returns.wfr",
     "array_bounds.wfr",
     "arrays.wfr",
+    "argv_env.wfr",
     "casts.wfr",
     "closures.wfr",
     "composition.wfr",
@@ -170,6 +175,13 @@ pub fn main(init: std.process.Init) !void {
     const gpa = init.arena.allocator();
     const io = init.io;
     const args = try init.minimal.args.toSlice(gpa);
+
+    // Every run case inherits this environment plus one fixed probe variable,
+    // so run output that reads the environment stays deterministic
+    // (examples/argv_env.wfr). External producers must do the same for
+    // byte-parity of its H7 snapshots.
+    try init.environ_map.put("WOLFRAMITE_PARITY_PROBE", "parity-probe-value");
+    run_environ_map = init.environ_map;
 
     const code = runMain(gpa, io, args[1..]) catch |err| blk: {
         printErr(io, "parity: error: {s}\n", .{@errorName(err)});
@@ -570,7 +582,7 @@ fn appendDocumentationCases(gpa: Allocator, io: Io, cases: *std.ArrayList(Case))
     const documents = [_]struct { path: []const u8, id: []const u8, expected: usize }{
         .{ .path = "docs/syntax.md", .id = "syntax", .expected = 26 },
         .{ .path = "docs/semantics.md", .id = "semantics", .expected = 1 },
-        .{ .path = "docs/runtime.md", .id = "runtime", .expected = 7 },
+        .{ .path = "docs/runtime.md", .id = "runtime", .expected = 8 },
     };
     for (documents) |document| {
         const count = try extractDocument(gpa, io, document.path, document.id, cases);
@@ -1164,6 +1176,7 @@ fn runCaptured(gpa: Allocator, io: Io, executable_path: []const u8, stdin_path: 
 
     var child = try std.process.spawn(io, .{
         .argv = &.{executable_path},
+        .environ_map = run_environ_map,
         .stdin = if (input_file) |file| .{ .file = file } else .ignore,
         .stdout = .pipe,
         .stderr = .pipe,

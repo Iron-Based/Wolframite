@@ -5,6 +5,7 @@ type %t0 = void
 type %t1 = i64
 
 global @wfr_std_print = const data [195, 195, 195, 195]
+global @wfr_std_init_args = const data [195, 195, 195, 195]
 global @wfr_std_alloc = const data [195, 195, 195, 195]
 global @wfr_std_allocation_count = const data [195, 195, 195, 195]
 global @wfr_std_assert = const data [195, 195, 195, 195]
