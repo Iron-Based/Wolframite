@@ -17,7 +17,9 @@ $raw = if ($windows) { "windows" } else { "linux" }
 $archive = if ($windows) { "zig-out/lib/wfr_std.lib" } else { "zig-out/lib/libwfr_std.a" }
 $sysObject = if ($windows) { "zig-out/lib/wfr_std_sys.obj" } else { "zig-out/lib/wfr_std_sys_linux.o" }
 $sysSource = if ($windows) { "libs/std/wfr/sys_windows.wfr" } else { "libs/std/wfr/sys_linux.wfr" }
-$ore = "zig-out/bin/ore$exe"
+# WOLFRAMITE_ORE drives the ladder with an installed ore (a stage0 archive
+# unpacked to a scratch prefix); the default is the seed ore zig builds.
+$ore = if ($env:WOLFRAMITE_ORE) { $env:WOLFRAMITE_ORE } else { "zig-out/bin/ore$exe" }
 $wfc = "wfr-bin/wfc$exe"
 
 zig build

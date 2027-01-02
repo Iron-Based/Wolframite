@@ -1,0 +1,135 @@
+name: stage0
+
+# Cuts the pinned stage0 toolchain from a green run. Dispatch only: the full
+# suite runs here first, and the pin step refuses to overwrite an existing
+# stage0-v1 tag — the pin is immutable once finalized.
+on:
+  workflow_dispatch:
+
+# Pin attempts queue instead of racing the tag creation.
+concurrency:
+  group: stage0-pin
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      # The parity corpus is compared byte-for-byte; the Windows runners ship
+      # git with core.autocrlf=true, which would rewrite every text file on
+      # checkout and break the LF-normalized snapshots.
+      - name: Disable checkout line-ending conversion
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Run all seed tests
+        run: zig build test
+
+  selfhost:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      # Same as the test job: byte-exact checkouts for the parity corpus.
+      - name: Disable checkout line-ending conversion
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      # Build the seed, then the whole toolchain from source: the ladder ends
+      # at a wfc whose frontend, backend, linker, and runtime are all
+      # Wolframite.
+      - name: Build wfc from source
+        run: pwsh scripts/build-wfc.ps1
+
+      - name: Self-hosted test suite and parity corpus through wfc
+        run: pwsh scripts/verify-selfhost.ps1
+
+  stage0:
+    needs: [test, selfhost]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Build ore (seed)
+        run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline -Dgit-sha=${{ github.sha }}
+
+      - name: Build the toolchain from source
+        run: pwsh scripts/build-wfc.ps1
+
+      - name: Stage and verify the stage0 archive
+        shell: pwsh
+        run: |
+          $plat = if ($IsWindows) { "windows-x86_64.zip" } else { "linux-x86_64.tar.gz" }
+          ./scripts/stage-toolchain.ps1 -OutDir dist/stage -Archive "dist/stage0-$plat"
+          ./scripts/verify-stage0.ps1 -Archive "dist/stage0-$plat"
+
+      - name: Upload stage0 archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage0-${{ matrix.os }}
+          path: dist/stage0-*
+
+  pin:
+    needs: [stage0]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download stage0 archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: stage0-*
+          path: dist
+          merge-multiple: true
+
+      - name: Refuse to overwrite an existing pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git ls-remote --tags origin "refs/tags/stage0-v1" | grep -q stage0-v1; then
+            echo "::error::stage0-v1 already exists; re-pinning requires an explicit recorded decision"
+            exit 1
+          fi
+
+      - name: Cut stage0-v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create stage0-v1 \
+            --target ${{ github.sha }} \
+            --title "stage0-v1" \
+            --latest=false \
+            --notes "Pinned bootstrap toolchain from commit \`${{ github.sha }}\`. Each archive holds bin/{ore,wfc} next to lib/{wfr_std, wfr_abi_host, wfr_std_sys, wfr_backend} in the layout ore resolves. Immutable pin: see docs/bootstrap.md." \
+            dist/stage0-linux-x86_64.tar.gz dist/stage0-windows-x86_64.zip

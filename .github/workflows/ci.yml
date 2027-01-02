@@ -66,8 +66,49 @@ jobs:
       - name: Self-hosted test suite and parity corpus through wfc
         run: pwsh scripts/verify-selfhost.ps1
 
+  # The dev release carries the complete toolchain, staged per platform so
+  # every archive holds a natively built wfc beside the ore it resolves from:
+  # bin/{ore,wfc} next to lib/{wfr_std, wfr_abi_host, wfr_std_sys, wfr_backend}.
   publish:
     needs: [test, selfhost]
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Build ore (seed)
+        run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline -Dgit-sha=${{ github.sha }}
+
+      - name: Build the toolchain from source
+        run: pwsh scripts/build-wfc.ps1
+
+      - name: Stage and verify the release archive
+        shell: pwsh
+        run: |
+          $plat = if ($IsWindows) { "windows-x86_64.zip" } else { "linux-x86_64.tar.gz" }
+          ./scripts/stage-toolchain.ps1 -OutDir dist/stage -Archive "dist/ore-$plat"
+          ./scripts/verify-stage0.ps1 -Archive "dist/ore-$plat"
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.os }}
+          path: dist/ore-*
+
+  release:
+    needs: [publish]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -76,31 +117,12 @@ jobs:
       group: dev-release
       cancel-in-progress: true
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Download release archives
+        uses: actions/download-artifact@v4
         with:
-          submodules: recursive
-          fetch-depth: 0
-
-      - name: Install Zig
-        uses: mlugg/setup-zig@v2
-        with:
-          version: 0.17.1
-
-      - name: Build ore (linux x86_64)
-        run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline -Dgit-sha=${{ github.sha }}
-
-      - name: Build ore (windows x86_64)
-        run: zig build -Doptimize=ReleaseSafe -Dcpu=baseline -Dtarget=x86_64-windows -p zig-out-win -Dgit-sha=${{ github.sha }}
-
-      - name: Stage release assets
-        run: |
-          mkdir -p dist
-          # Package Linux output (bin/ and lib/) into tar.gz
-          tar -czf dist/ore-linux-x86_64.tar.gz -C zig-out .
-          
-          # Package Windows output (bin/ and lib/) into zip
-          (cd zig-out-win && zip -r ../dist/ore-windows-x86_64.zip .)
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
 
       - name: Clobber dev release
         env:
