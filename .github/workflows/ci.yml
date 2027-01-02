@@ -117,6 +117,13 @@ jobs:
       group: dev-release
       cancel-in-progress: true
     steps:
+      # gh resolves the repository through git, so the release step needs a
+      # checkout even though it only uploads archives.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Download release archives
         uses: actions/download-artifact@v4
         with:

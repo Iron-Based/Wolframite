@@ -107,6 +107,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The tag guard and gh both resolve the repository through git, so the
+      # pin step needs a checkout even though it only uploads archives.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Download stage0 archives
         uses: actions/download-artifact@v4
         with:
